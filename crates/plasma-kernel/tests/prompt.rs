@@ -57,10 +57,7 @@ fn the_first_request_prefix_stays_within_the_budget() {
     let prefix = prefix(&env);
     assert!(prefix.contains(r#""name":"board""#));
     assert!(prefix.contains(r#""name":"todo""#));
-    assert_eq!(
-        prefix.contains(r#""name":"monitor""#),
-        cfg!(target_os = "macos")
-    );
+    assert!(!prefix.contains(r#""name":"monitor""#));
     let total = estimate(&prefix);
     println!("prefix: system {system} tokens, system + tools {total} tokens, budget {BUDGET}");
     assert!(system <= 390, "system prompt is {system} tokens");

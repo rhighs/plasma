@@ -57,7 +57,7 @@ Tool calls execute directly without permission prompts.
 | Command | Purpose |
 | --- | --- |
 | `plasma login <provider>` / `plasma logout <provider>` | Save or remove provider credentials. Use `chatgpt` or `anthropic` for subscription OAuth (or `anthropic --key` / another provider name for an API key). |
-| `plasma mcp` | List, add, remove, enable, disable, test, OAuth-login, or import (`--from codex`, `opencode`, `all`, with `-y`/`--yes`) MCP servers. See [MCP servers](settings.md#mcp-servers). |
+| `plasma mcp` | List, add, remove, enable, disable, test, or OAuth-login MCP servers. See [MCP servers](settings.md#mcp-servers). |
 | `plasma init` | Scaffold `.plasma/config.toml` in the current directory. |
 | `plasma config` | Inspect effective settings, read or update keys in `~/.plasma/config.toml` (`get`, `set`, `unset`, `path`), or pass `--prompt` to print the assembled system prompt. |
 | `plasma doctor` | Print version, resolved paths, providers and credential status, active model, resource limits, MCP server status, and first-request token estimate. |

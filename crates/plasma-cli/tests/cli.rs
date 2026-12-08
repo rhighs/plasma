@@ -108,40 +108,6 @@ fn monitor_is_not_a_user_command() -> R {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-fn private_worker_leaves_a_ping_without_starting_a_session() -> R {
-    let env = common::TestEnv::new()?;
-    let base = env.home().join("data/plasma");
-    let dir = base.join("monitors/ses_owner/health");
-    std::fs::create_dir_all(&dir)?;
-    std::fs::write(
-        dir.join("job.json"),
-        serde_json::to_vec(
-            &serde_json::json!({"program":"/bin/echo", "args":["test ready"], "dir":env.home(), "path":null}),
-        )?,
-    )?;
-    std::fs::write(dir.join("status.json"), r#"{"detail":""}"#)?;
-    let tick = || {
-        env.cmd()
-            .args(["_monitor-tick", "ses_owner", "health"])
-            .output()
-    };
-    let ran = tick()?;
-    assert!(
-        ran.status.success(),
-        "{}",
-        String::from_utf8_lossy(&ran.stderr)
-    );
-    let pending = std::fs::read(dir.join("pending.json"))?;
-    let notice: serde_json::Value = serde_json::from_slice(&pending)?;
-    assert_eq!(notice["detail"], "test ready");
-    assert!(tick()?.status.success());
-    assert_eq!(std::fs::read(dir.join("pending.json"))?, pending);
-    assert_eq!(std::fs::read_dir(base)?.count(), 1);
-    Ok(())
-}
-
 #[test]
 fn login_rejects_bare_key_flag_and_accepts_key_before_provider() -> R {
     use std::io::Write;

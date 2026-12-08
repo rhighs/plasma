@@ -33,7 +33,7 @@ const CONTINUE: &str =
     "Output limit reached. Continue exactly where you stopped; do not repeat or recap.";
 
 pub(crate) async fn drive(k: Kernel, sid: String) {
-    let session_lock = plasma_store::Store::claim_session_at(&k.inner.dir, &sid)
+    let _session_lock = plasma_store::Store::claim_session_at(&k.inner.dir, &sid)
         .ok()
         .flatten();
     loop {
@@ -46,12 +46,7 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             if run.deleting {
                 return;
             }
-            let monitor = session_lock.as_ref().and_then(|_| k.monitor_token(&sid));
-            let next = run
-                .queue
-                .iter()
-                .position(|job| !job.is_monitor() || monitor.is_some());
-            let Some(job) = next.and_then(|i| run.queue.remove(i)) else {
+            let Some(job) = run.queue.pop_front() else {
                 run.task = None;
                 run.active_request_id = None;
                 drop(runs);
@@ -61,19 +56,11 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             if job.steer_only {
                 Err(job.request_id)
             } else {
-                let cancel = if job.is_monitor() {
-                    monitor
-                        .as_ref()
-                        .map(CancellationToken::child_token)
-                        .unwrap_or_default()
-                } else {
-                    CancellationToken::new()
-                };
+                let cancel = CancellationToken::new();
                 run.cancel = Some(cancel.clone());
                 run.interrupted_by_user = false;
                 run.model = None;
                 run.compact_requested = false;
-                run.monitor_turn = job.is_monitor();
                 run.active_request_id = job.request_id.clone();
                 Ok((job, cancel, run.goal_generation))
             }
@@ -288,18 +275,14 @@ impl Kernel {
                 .map(|()| Outcome::default());
         }
         let mut evs = self.user_message(sid, turn_id, &job, "nextTurn")?;
-        let mut start = json!({ "turn_id": turn_id, "request_id": job.request_id });
-        if job.is_monitor() {
-            start["kind"] = json!("monitor");
-        }
+        let start = json!({ "turn_id": turn_id, "request_id": job.request_id });
         evs.push(ev(sid, kind::TURN_STARTED, start));
         evs.push(ev(
             sid,
             kind::SESSION_UPDATED,
             json!({ "status": "running", "claim": { "epoch": self.inner.epoch, "turn_id": turn_id } }),
         ));
-        let queued = job.request_id.clone().filter(|_| job.is_monitor());
-        if self.append_if(evs, queued).await?.is_empty() {
+        if self.append(evs).await?.is_empty() {
             return Ok(Outcome::default());
         }
         recorded.started = true;
@@ -771,10 +754,6 @@ impl Kernel {
         }
         if allows(crate::board::NAME) {
             tools.push(crate::board::spec());
-        }
-        #[cfg(target_os = "macos")]
-        if allows(crate::monitor::tool::NAME) && allows("shell") {
-            tools.push(crate::monitor::tool::spec());
         }
         if allows(crate::todo::NAME) {
             tools.push(crate::todo::spec());
@@ -1519,10 +1498,6 @@ impl Kernel {
         let (sid, _) = (owner.sid.as_str(), owner.turn_id.as_str());
         let name = owner.call.name.as_str();
         let input = owner.call.arguments.clone();
-        #[cfg(target_os = "macos")]
-        if name == crate::monitor::tool::NAME {
-            return self.monitor_tool(sid, &ctx.cwd, &input).await;
-        }
         if name == crate::board::NAME {
             return self.board_tool(sid, input).await;
         }
@@ -2454,20 +2429,6 @@ mod tests {
         let (_, lead_tools) = k.prefix(&k.session(&lead)?)?;
         let lead_names: Vec<String> = lead_tools.into_iter().map(|t| t.name).collect();
         assert_eq!(lead_names, vec!["read", "agent"]);
-
-        let opt = k
-            .create(crate::NewSession {
-                directory: work.display().to_string(),
-                agent: Some("harness-optimizer".into()),
-                ..Default::default()
-            })
-            .await?;
-        let (_, opt_tools) = k.prefix(&k.session(&opt)?)?;
-        assert!(
-            !opt_tools.iter().any(|t| t.name == agent::NAME),
-            "harness-optimizer must not receive agent tool: {:?}",
-            opt_tools.iter().map(|t| &t.name).collect::<Vec<_>>()
-        );
         k.shutdown().await;
         Ok(())
     }

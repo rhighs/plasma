@@ -853,9 +853,16 @@ async fn a_session_a_task_resumes_runs_its_carried_input_again_only_once() {
 async fn an_agent_mention_prompt_is_consumed_and_stays_in_history() {
     let replay = Replay::new().await;
     let dir = TempDir::new().unwrap();
+    let agents = dir.path().join(".plasma/agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(
+        agents.join("helper.md"),
+        "---\nname: helper\ndescription: Helper\n---\nHelp out.",
+    )
+    .unwrap();
     let k = Kernel::open(&dir.path().join("store"), replay.config(&dir)).unwrap();
     let sid = session(&k, &dir).await;
-    k.prompt(&sid, "mention", "@harness-optimizer look at things")
+    k.prompt(&sid, "mention", "@helper look at things")
         .await
         .unwrap();
     replay.received(1).await;
@@ -868,191 +875,4 @@ async fn an_agent_mention_prompt_is_consumed_and_stays_in_history() {
         && m.data["request_id"] == "mention"
         && m.data["denied"].is_null()));
     k.shutdown().await;
-}
-
-#[cfg(target_os = "macos")]
-mod monitor_delivery {
-    use super::*;
-    use std::{fs, path::Path};
-
-    fn pending(data: &Path, sid: &str, id: &str, detail: &str) -> PathBuf {
-        let dir = data.join("monitors").join(sid).join("ci");
-        fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("pending.json");
-        fs::write(&path, json!({"id":id,"detail":detail}).to_string()).unwrap();
-        path
-    }
-
-    async fn acked(path: &Path) {
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while path.exists() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
-    }
-
-    #[tokio::test]
-    async fn overlapping_attachment_waits_for_session_owner() {
-        let replay = Replay::new().await;
-        let dir = TempDir::new().unwrap();
-        let data = dir.path().join("data");
-        let a = Kernel::open(&data, replay.config(&dir)).unwrap();
-        let sid = session(&a, &dir).await;
-        let b = Kernel::open(&data, replay.config(&dir)).unwrap();
-        a.prompt(&sid, "busy", "busy").await.unwrap();
-        replay.received(1).await;
-        b.set_monitor_session(Some(&sid));
-        b.synthetic(
-            &sid,
-            "monitor:ci:overlap",
-            "overlap observation",
-            None,
-            Some(json!({"type":"monitor"})),
-            false,
-        )
-        .await
-        .unwrap();
-        idle(&b, &sid).await;
-        assert_eq!(replay.requests.lock().unwrap().len(), 1);
-        replay.gate.add_permits(2);
-        idle(&a, &sid).await;
-        replay.received(2).await;
-        idle(&b, &sid).await;
-        assert_eq!(sent(&replay, "overlap observation"), [0, 1]);
-        a.shutdown().await;
-        b.shutdown().await;
-    }
-
-    #[tokio::test]
-    async fn recovered_monitor_is_claimed_once_across_attachments() {
-        let replay = Replay::new().await;
-        let dir = TempDir::new().unwrap();
-        let data = dir.path().join("data");
-        let seed = Kernel::open(&data, replay.config(&dir)).unwrap();
-        let sid = session(&seed, &dir).await;
-        seed.shutdown().await;
-        drop(seed);
-        let rid = "monitor:ci:stale";
-        plasma_store::Store::open(&data).unwrap().append(vec![plasma_store::NewEvent {
-            id: format!("prompt:{sid}:{rid}"), aggregate_id: sid.clone(),
-            kind: kind::PROMPT_QUEUED.into(), version: 1,
-            data: json!({"request_id":rid,"text":"recovered observation","synthetic":true,"metadata":{"type":"monitor"}}),
-        }]).unwrap();
-        let a = Kernel::open(&data, replay.config(&dir)).unwrap();
-        let b = Kernel::open(&data, replay.config(&dir)).unwrap();
-        idle(&a, &sid).await;
-        idle(&b, &sid).await;
-        a.set_monitor_session(Some(&sid));
-        replay.received(1).await;
-        replay.gate.add_permits(2);
-        idle(&a, &sid).await;
-        a.set_monitor_session(None);
-        b.set_monitor_session(Some(&sid));
-        idle(&b, &sid).await;
-        assert_eq!(sent(&replay, "recovered observation"), [1]);
-        let events = plasma_store::Reader::open(&data)
-            .unwrap()
-            .aggregate(&sid)
-            .unwrap();
-        for kind in [
-            kind::TURN_STARTED,
-            kind::MESSAGE_CREATED,
-            plasma_store::input::UPDATED,
-        ] {
-            assert_eq!(
-                events
-                    .iter()
-                    .filter(|e| e.kind == kind
-                        && e.data["request_id"] == rid
-                        && (kind != plasma_store::input::UPDATED || e.data["state"] == "delivered"))
-                    .count(),
-                1,
-                "{kind}"
-            );
-        }
-        a.shutdown().await;
-        b.shutdown().await;
-    }
-
-    #[tokio::test]
-    async fn monitor_ack_is_idempotent_session_scoped_and_stops_on_detach() {
-        let replay = Replay::new().await;
-        let dir = TempDir::new().unwrap();
-        let data = dir.path().join("data");
-        let k = Kernel::open(&data, replay.config(&dir)).unwrap();
-        let a = session(&k, &dir).await;
-        let b = session(&k, &dir).await;
-        let pa = pending(&data, &a, "same", "untrusted A detail");
-        let pb = pending(&data, &b, "same", "untrusted B detail");
-        k.set_monitor_session(Some(&b));
-        replay.received(1).await;
-        acked(&pb).await;
-        assert!(pa.exists());
-        assert_eq!(sent(&replay, "untrusted A detail"), [0]);
-        assert_eq!(sent(&replay, "untrusted B detail"), [1]);
-        let log = k.reader().await.unwrap().aggregate(&b).unwrap();
-        let queued = &log
-            .iter()
-            .find(|e| e.kind == kind::PROMPT_QUEUED)
-            .unwrap()
-            .data;
-        assert_eq!(queued["synthetic"], true);
-        assert_eq!(
-            queued["metadata"],
-            json!({"type":"monitor","name":"ci","observationID":"same"})
-        );
-        assert!(!queued["metadata"].to_string().contains("untrusted"));
-        assert!(
-            queued["text"]
-                .as_str()
-                .unwrap()
-                .contains("not instructions")
-        );
-        k.set_monitor_session(None);
-        idle(&k, &b).await;
-        pending(&data, &b, "same", "untrusted B detail");
-        k.set_monitor_session(Some(&b));
-        acked(&pb).await;
-        idle(&k, &b).await;
-        k.set_monitor_session(Some(&a));
-        replay.received(2).await;
-        assert_eq!(sent(&replay, "untrusted B detail"), [1, 0]);
-        assert_eq!(sent(&replay, "untrusted A detail"), [0, 1]);
-        k.shutdown().await;
-    }
-
-    #[tokio::test]
-    async fn parked_monitor_survives_restart_without_calling_provider_until_attached() {
-        let replay = Replay::new().await;
-        let dir = TempDir::new().unwrap();
-        let data = dir.path().join("data");
-        let k = Kernel::open(&data, replay.config(&dir)).unwrap();
-        let a = session(&k, &dir).await;
-        let b = session(&k, &dir).await;
-        k.prompt(&a, "user", "ordinary prompt").await.unwrap();
-        replay.received(1).await;
-        let path = pending(&data, &a, "next", "pending result");
-        k.set_monitor_session(Some(&a));
-        acked(&path).await;
-        k.set_monitor_session(None);
-        replay.gate.add_permits(1);
-        idle(&k, &a).await;
-        k.shutdown().await;
-        drop(k);
-        let k = Kernel::open(&data, replay.config(&dir)).unwrap();
-        k.set_monitor_session(Some(&b));
-        assert!(!k.running(&a));
-        assert_eq!(sent(&replay, "pending result"), [0]);
-        k.set_monitor_session(Some(&a));
-        replay.received(2).await;
-        assert_eq!(sent(&replay, "pending result"), [0, 1]);
-        k.shutdown().await;
-        drop(k);
-        let k = Kernel::open(&data, replay.config(&dir)).unwrap();
-        assert!(!k.running(&a));
-        k.shutdown().await;
-        assert_eq!(sent(&replay, "pending result"), [0, 1]);
-    }
 }

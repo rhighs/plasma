@@ -263,13 +263,7 @@ pub fn arg_candidates(state: &AppState, name: &str) -> Vec<(String, Option<Strin
             .collect(),
         "review" => fixed(&[("commit", ""), ("branch", ""), ("pr", "")]),
         "goal" => fixed(&[("status", ""), ("clear", ""), ("pause", ""), ("resume", "")]),
-        "mcp" => fixed(&[
-            ("add", ""),
-            ("import", ""),
-            ("remove", ""),
-            ("login", ""),
-            ("logout", ""),
-        ]),
+        "mcp" => fixed(&[("add", ""), ("remove", ""), ("login", ""), ("logout", "")]),
         "connect" => {
             if !state.catalog.integrations.items.is_empty() {
                 state
@@ -455,16 +449,6 @@ pub(crate) fn connect_interactive(state: &mut AppState, integration: &str) -> Ve
             method: oauth,
         }];
     }
-    if let Some(method) = method("command") {
-        tell(
-            state,
-            &format!("connecting {integration} with its login command"),
-        );
-        return vec![Effect::ConnectCommand {
-            integration: integration.to_string(),
-            method,
-        }];
-    }
     if methods.iter().any(|method| method.kind == "custom") {
         return crate::manage::open_connect_custom(state);
     }
@@ -615,7 +599,6 @@ fn mcp(state: &mut AppState, arguments: &str) -> Vec<Effect> {
     match (verb, name) {
         ("", "") => push_overlay(state, Overlay::Mcp),
         ("add", "") => crate::manage::open_mcp(state, None),
-        ("import", "") => crate::manage::open_import(state),
         ("remove", n) if !n.is_empty() => {
             tell(state, &format!("removing {n}"));
             vec![Effect::RemoveMcp {
@@ -635,7 +618,7 @@ fn mcp(state: &mut AppState, arguments: &str) -> Vec<Effect> {
             }]
         }
         _ => {
-            warn(state, "usage: /mcp [add|import|remove|login|logout <name>]");
+            warn(state, "usage: /mcp [add|remove|login|logout <name>]");
             Vec::new()
         }
     }

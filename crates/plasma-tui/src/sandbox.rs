@@ -72,7 +72,6 @@ pub(crate) fn intercept(effect: &Effect) -> Option<Msg> {
         Effect::FetchCommands => Msg::CommandsLoaded(vec![]),
         Effect::FetchSkills => catalog(CatalogPart::Skills),
         Effect::FetchIntegrations => catalog(CatalogPart::Integrations),
-        Effect::FetchMcpCandidates => Msg::McpCandidates(vec![]),
         Effect::FindFiles { .. }
         | Effect::RunCommand { .. }
         | Effect::RunShell { .. }
@@ -90,14 +89,12 @@ pub(crate) fn intercept(effect: &Effect) -> Option<Msg> {
         | Effect::RemoveMcp { .. }
         | Effect::LoginMcp { .. }
         | Effect::LogoutMcp { .. }
-        | Effect::ImportMcp { .. }
         | Effect::ToggleMcp { .. }
         | Effect::ConnectKey { .. }
         | Effect::ConnectCustom { .. }
         | Effect::ConnectOAuth { .. }
         | Effect::AwaitOAuth { .. }
-        | Effect::CompleteOAuth { .. }
-        | Effect::ConnectCommand { .. } => Msg::ManageFailed {
+        | Effect::CompleteOAuth { .. } => Msg::ManageFailed {
             message: DENIED.into(),
         },
         Effect::CreateSession { .. }
@@ -232,13 +229,8 @@ mod tests {
             Effect::ChangeLocation {
                 directory: "/other".into(),
             },
-            Effect::ImportMcp { ids: vec![] },
             Effect::FetchSkills,
             Effect::FetchIntegrations,
-            Effect::ConnectCommand {
-                integration: "provider".into(),
-                method: "login".into(),
-            },
         ] {
             assert!(intercept(&effect).is_some(), "{effect:?}");
         }

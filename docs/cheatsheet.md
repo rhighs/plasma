@@ -51,7 +51,7 @@ Fixed keys active whenever no popup, form, or overlay has focus:
 | `ctrl+u` | Clear the draft. |
 | `ctrl+a` | Select all draft text when non-empty; open tasks overlay when empty. |
 | `ctrl+l` | Redraw the screen without duplicating native scrollback. |
-| `esc` | Close popups/overlays first. Otherwise interrupt a running turn (with a 400 ms cooldown), exit shell mode on an empty draft, or step back to the parent session when idle (inside a running child session, `esc` interrupts the child first; press `esc` again once idle to return to the parent, or stop child tasks from the tasks panel or `/tasks`). |
+| `esc` | Close popups/overlays first. Inside a child session (running or idle), step back to the parent without interrupting it (use `↓` → `x` or `/tasks` → `x` to stop a running child). In a top-level session, interrupt a running turn (with a 400 ms cooldown) or exit shell mode on an empty draft. |
 | `!` (empty draft) | Toggle shell mode. Submit normally, or prefix with `& command` to launch a background shell task immediately. |
 | `?` (empty draft), `f1` | Open help overlay. |
 | `↑` `↓` `←` `→` `home` `end` | Move cursor (`↑` on line 1 and `↓` on the last line cycle prompt history). |
@@ -64,14 +64,14 @@ Bracketed pastes strip control bytes so pasted text cannot accidentally submit o
 
 ## Tasks panel and background shell viewer
 
-When subagents or background shell commands run, an anchored panel lists active tasks (subagents show tree rows; background shells show a pulsing spinner, `$` prefix, and `bg` badge). On an empty draft, press `↓` to focus rows, `↑`/`↓` to move, `enter` to open (subagent session or live `ShellView` output stream), and `esc` or typing to leave the panel.
+When subagents or background shell commands run, an anchored panel lists active items (subagents show tree rows; background shells show a pulsing spinner, `$` prefix, and `bg` badge). Press `↓` from the last line of the composer to focus rows, `↑`/`↓` to move, `enter` to open (subagent session or live `ShellView` output stream), and `esc` or typing to leave the panel.
 
 With a panel row selected:
 
 | Key | Action |
 | --- | --- |
 | `x` | Prompt to stop the selected subagent or background shell. |
-| `X` | Prompt to stop all running and queued subagents of this session. |
+| `X` | Prompt to stop all running and queued subagents and background shells of this session. |
 | `y` | Confirm stop (any other key cancels). |
 
 Task states display as `queued` (waiting on `[agents] max_concurrent` or session queue), `blocked`, `needs you` (waiting for input in its session), or `stopped`. Finished tasks clear from the panel; resumed sessions cannot be stopped from here.
@@ -205,7 +205,7 @@ The tables below generate directly from `crates/plasma-tui-core/src/commands.rs`
 | Command | Key | Source | What it does |
 | --- | --- | --- | --- |
 | `/skills` | - | client | Browse skills. |
-| `/mcp [add\|import\|remove\|login\|logout <name>]` | - | client | Manage MCP servers. |
+| `/mcp [add\|remove\|login\|logout <name>]` | - | client | Manage MCP servers. |
 | `/connect [provider [key\|code]]` | - | client | Connect a model provider. |
 
 <!-- commands:end -->

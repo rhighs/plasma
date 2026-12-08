@@ -26,7 +26,7 @@ fn the_mcp_overlay_lists_state_transport_tools_and_the_failure()
     let shown = view(&state, 5_000.0, 160, theme).ok_or("the overlay is drawn")?;
     let body: String = shown.lines.iter().map(text).collect::<Vec<_>>().join("\n");
     assert!(
-        body.contains("add a server") && body.contains("import"),
+        body.contains("add a server") && !body.contains("import"),
         "{body}"
     );
 

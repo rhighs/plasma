@@ -16,7 +16,6 @@ mod flags;
 mod help;
 mod keys;
 mod mcp;
-mod monitor;
 mod paint;
 mod run;
 #[cfg(unix)]
@@ -88,7 +87,6 @@ fn main() -> ExitCode {
                 keys::run(&args[1..])
             }
             Some("config") => config(&args[1..]),
-            Some("_monitor-tick") => monitor::exec(&args[1..]).await,
             Some("mcp") => mcp::run(&args[1..]).await,
             Some("update") => update::run(&args[1..], VERSION, configured_update_channel).await,
             _ => run(&args).await,

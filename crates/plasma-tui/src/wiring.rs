@@ -358,10 +358,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             },
             Msg::McpConfigLoaded,
         ),
-        Effect::FetchMcpCandidates => client
-            .mcp_candidates(location)
-            .await
-            .map_or_else(|_| Msg::McpCandidates(Vec::new()), Msg::McpCandidates),
         Effect::SaveMcp { save } => {
             let secrets = |v: &[(String, Option<plasma_tui_core::manage::Secret>)]| {
                 v.iter()
@@ -414,12 +410,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 message: error.to_string(),
             },
             |()| Msg::McpChanged,
-        ),
-        Effect::ImportMcp { ids } => client.mcp_import(&ids, location).await.map_or_else(
-            |error| Msg::ManageFailed {
-                message: error.to_string(),
-            },
-            Msg::McpImported,
         ),
         Effect::ToggleMcp { name, connect } => client
             .mcp_connect(location, &name, connect)
@@ -490,22 +480,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             Err(error) => Msg::ManageFailed {
                 message: error.to_string(),
             },
-        },
-        Effect::ConnectCommand {
-            integration,
-            method,
-        } => match client
-            .connect_command(location, &integration, &method)
-            .await
-        {
-            Ok(started) => {
-                let status = poll_attempt(|| {
-                    client.command_status(location, &integration, &started.attempt_id)
-                })
-                .await;
-                attempt_outcome(integration, status)
-            }
-            Err(error) => failed(error.to_string()),
         },
         Effect::FetchForms {
             session_id,
@@ -687,10 +661,8 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::FetchSkillSettings
             | Effect::FetchMcp
             | Effect::FetchMcpConfig { .. }
-            | Effect::FetchMcpCandidates
             | Effect::FetchIntegrations
             | Effect::AwaitOAuth { .. }
-            | Effect::ConnectCommand { .. }
             | Effect::FetchDiff { .. }
     )
 }

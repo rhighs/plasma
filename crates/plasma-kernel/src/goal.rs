@@ -81,7 +81,7 @@ impl Job {
     }
 
     pub(crate) fn drives_goal(&self) -> bool {
-        self.shell.is_none() && self.compact.is_none() && !self.is_monitor() && !self.steer_only
+        self.shell.is_none() && self.compact.is_none() && !self.steer_only
     }
 }
 

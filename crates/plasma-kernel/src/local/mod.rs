@@ -21,10 +21,10 @@ use plasma_protocol::{
     AgentInfo, AttemptStatus, Client, CommandInfo, CompactionSettings, ConfigEntry,
     Error as ProtocolError, EventClient, FileDiff, FileEntry, FormAnswer, FormInfo, InboxUser,
     InputReceipt, IntegrationInfo, InterruptResponse, LocationInfo, LocationList, LocationQuery,
-    McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved, McpServer, MessagePage,
-    ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate, OAuthAttempt, ResourceSettings,
-    ResourceSettingsPatch, ResourceStatus, RetryResponse, SessionInfo, SessionPage, SkillInfo,
-    SkillSettings, SkillSettingsPatch, TaskInfo, VcsInfo,
+    McpConfig, McpDraft, McpLogin, McpSaved, McpServer, MessagePage, ModelInfo, ModelRef,
+    ModelSelection, ModelSelectionUpdate, OAuthAttempt, ResourceSettings, ResourceSettingsPatch,
+    ResourceStatus, RetryResponse, SessionInfo, SessionPage, SkillInfo, SkillSettings,
+    SkillSettingsPatch, TaskInfo, VcsInfo,
 };
 use plasma_provider::{Listed, Provider};
 use plasma_store::Reader;
@@ -170,17 +170,7 @@ fn model_ref_slug(m: &ModelRef) -> String {
     }
 }
 
-impl Drop for App {
-    fn drop(&mut self) {
-        self.k.set_monitor_session(None);
-    }
-}
-
 impl Backend for Local {
-    fn set_monitor_session(&self, sid: Option<&str>) {
-        self.0.k.set_monitor_session(sid);
-    }
-
     fn model_selection(&self) -> BoxFuture<'_, plasma_protocol::Result<ModelSelection>> {
         Box::pin(async move {
             let (revision, model) = self.0.k.model_selection().map_err(kernel_err)?;
@@ -740,27 +730,6 @@ impl Backend for Local {
         Box::pin(async move {
             self.0.k.require_host("MCP").map_err(kernel_err)?;
             mcp::logout(&self.0, name).await
-        })
-    }
-
-    fn mcp_candidates<'a>(
-        &'a self,
-        location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, plasma_protocol::Result<Vec<McpCandidate>>> {
-        Box::pin(async move {
-            self.0.k.require_host("MCP").map_err(kernel_err)?;
-            mcp::candidates(&dir_of(&self.0, location))
-        })
-    }
-
-    fn mcp_import<'a>(
-        &'a self,
-        ids: &'a [String],
-        location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, plasma_protocol::Result<Vec<McpImported>>> {
-        Box::pin(async move {
-            self.0.k.require_host("MCP").map_err(kernel_err)?;
-            mcp::import(&self.0, ids, &dir_of(&self.0, location)).await
         })
     }
 

@@ -1,6 +1,6 @@
 use crate::agents;
 use crate::composer::{self, Popup};
-use crate::keys::{Action, KeyContext, KeyMap, KeyState};
+use crate::keys::{Action, Chord, KeyContext, KeyMap, KeyState};
 use crate::layout::{self, StatusInput};
 use crate::logging::Logger;
 use crate::overlays;
@@ -21,7 +21,7 @@ use plasma_tui_core::{
     AppState, BlockId, BlockKind, Effect, Msg, Overlay, ScreenMode, prepare_paste, surface_rows,
     update,
 };
-use ratatui::crossterm::event::{self, KeyEvent, KeyEventKind};
+use ratatui::crossterm::event::{self, KeyCode, KeyEvent, KeyEventKind};
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
@@ -73,6 +73,7 @@ pub fn key_context(state: &AppState, popup: bool) -> KeyContext {
         form: form && !overlay,
         guard: false,
         running: active.is_some_and(|session_id| state.sessions.is_running(session_id)),
+        in_child: active.and_then(|id| state.task_parent(id)).is_some(),
         agents: false,
         draft_empty: state.composer.draft().is_empty(),
         shell: state.composer.mode() == plasma_tui_core::Mode::Shell,
@@ -237,6 +238,19 @@ impl Trail {
         Self { parents }
     }
 
+    pub fn navigate(&mut self, state: &AppState, current: Option<&str>, target: &str) {
+        let ancestry = Self::for_session(state, target);
+        if !ancestry.is_empty() {
+            *self = ancestry;
+        } else if state.task_parent(target).is_none()
+            && self.parents.first().map(String::as_str) == Some(target)
+        {
+            self.parents.clear();
+        } else {
+            self.enter(current, target);
+        }
+    }
+
     pub fn back(&mut self) -> Option<String> {
         self.parents.pop()
     }
@@ -279,6 +293,14 @@ enum AgentFocus {
 }
 
 impl View {
+    fn in_child(&self, state: &AppState) -> bool {
+        !self.trail.is_empty()
+            || state
+                .active_session()
+                .and_then(|id| state.task_parent(id))
+                .is_some()
+    }
+
     fn key_context(&self, state: &AppState) -> KeyContext {
         let mut context = key_context(state, self.popup.is_some());
         context.slash_popup = context.popup
@@ -286,6 +308,7 @@ impl View {
                 .popup
                 .as_ref()
                 .is_some_and(|popup| popup.kind != composer::PopupKind::Mention);
+        context.in_child = self.in_child(state);
         context.agents = self
             .active_agent_index(state, &agents::panel(state))
             .is_some();
@@ -413,12 +436,11 @@ impl View {
                 if surface.kind() != Overlay::Agents {
                     return None;
                 }
-                Some(
-                    surface_rows(state, surface)
-                        .items()
-                        .get(surface.selected())
-                        .map(|row| row.id.clone()),
-                )
+                let id = surface_rows(state, surface)
+                    .items()
+                    .get(surface.selected())
+                    .map(|row| row.id.clone());
+                Some(id)
             }
             _ => None,
         }
@@ -475,8 +497,6 @@ pub(crate) struct Runtime {
     inflight: Arc<Mutex<HashMap<String, bool>>>,
     effects: Vec<Effect>,
     sandbox: Option<crate::sandbox::Sandbox>,
-    monitor_dir: Option<std::path::PathBuf>,
-    monitors: crate::monitors::Monitors,
     stats_task: Option<tokio::task::JoinHandle<()>>,
     stats_directory: Option<String>,
     stats_polled: Option<Instant>,
@@ -630,9 +650,7 @@ impl Runtime {
             effect_tx: inbox_tx,
             inflight: Arc::default(),
             effects,
-            monitor_dir: args.data_dir.filter(|_| sandbox.is_none()),
             sandbox,
-            monitors: Default::default(),
             stats_task: None,
             stats_directory: None,
             stats_polled: None,
@@ -677,27 +695,13 @@ impl Runtime {
     }
 
     pub(crate) async fn run(mut self, mut events: EventClient) -> Result<(), String> {
-        let data_dir = self.monitor_dir.take();
-        let mut watching = self.state.active_session().map(str::to_owned);
-        self.track_host_session(watching.as_deref());
-        let poll = crate::monitors::poll(data_dir.as_deref(), watching.clone(), Duration::ZERO);
-        tokio::pin!(poll);
+        self.track_host_session(self.state.active_session());
         let welcome_step = welcome_tick_for(self.remote);
         let mut next_tick = tokio::time::Instant::now() + tick_period_for(true, self.remote);
         let mut next_welcome = tokio::time::Instant::now() + welcome_step;
         let mut was_animating = false;
         self.spawn_effects();
         let result = loop {
-            if self.state.active_session() != watching.as_deref() {
-                watching = self.state.active_session().map(str::to_owned);
-                self.monitors = Default::default();
-                poll.set(crate::monitors::poll(
-                    data_dir.as_deref(),
-                    watching.clone(),
-                    Duration::ZERO,
-                ));
-                self.dirty = true;
-            }
             let animate_welcome = self.focused
                 && self.banner_visible
                 && crate::home::welcome_visible(&self.state)
@@ -764,12 +768,6 @@ impl Runtime {
                     self.watch_request();
                     (draw_wait(self.drawn.elapsed()).is_zero(), None)
                 }
-                monitors = &mut poll => {
-                    self.dirty |= monitors != self.monitors;
-                    self.monitors = monitors;
-                    poll.set(crate::monitors::poll(data_dir.as_deref(), watching.clone(), Duration::from_secs(3)));
-                    (true, None)
-                }
                 event = events.next() => {
                     match event {
                         Ok(event) => self.on_message(Msg::Event(Box::new(event))),
@@ -822,9 +820,6 @@ impl Runtime {
                 break Ok(());
             }
         };
-        if self.sandbox.is_none() {
-            self.client.set_monitor_session(None);
-        }
         update(&mut self.state, Msg::Shutdown);
         if let Some(task) = self.stats_task.take() {
             task.abort();
@@ -852,7 +847,6 @@ impl Runtime {
 
     fn track_host_session(&self, id: Option<&str>) {
         if self.sandbox.is_none() {
-            self.client.set_monitor_session(id);
             terminal::record_tmux_session(id);
         }
     }
@@ -1231,7 +1225,7 @@ impl Runtime {
                     (s, b) => format!(
                         "{} background tasks ({s} {}, {b} bg)",
                         s + b,
-                        if s == 1 { "subagent" } else { "subagents" }
+                        if s == 1 { "subagent" } else { "subagents" },
                     ),
                 };
                 self.send(Msg::AskStop { tasks, label });
@@ -1509,7 +1503,7 @@ impl Runtime {
         use plasma_tui_core::Overlay;
         match self.state.overlays.top() {
             Some(Overlay::Form) => return self.send(Msg::FormInsert { value }),
-            Some(Overlay::Mcp | Overlay::Import | Overlay::Questions) => {
+            Some(Overlay::Mcp | Overlay::Questions) => {
                 return self.send(Msg::OverlayKey { key: value });
             }
             Some(overlay) if !overlay.filterable() => return,
@@ -1710,7 +1704,8 @@ impl Runtime {
     fn open_session(&mut self, session_id: String) {
         self.view
             .trail
-            .enter(self.state.active_session(), &session_id);
+            .navigate(&self.state, self.state.active_session(), &session_id);
+        self.view.last_interrupt = None;
         self.switch_session(session_id);
         self.view.popup = None;
         self.view.popup_dismissed = true;
@@ -1793,7 +1788,6 @@ impl Runtime {
         }
         if active_after != active_before {
             self.track_host_session(active_after.as_deref());
-            self.monitors = Default::default();
             self.view.agent_focus = None;
             self.view.agent_scroll = 0;
             if active_after.is_none() {
@@ -2600,8 +2594,19 @@ impl Runtime {
             ScreenMode::Fullscreen => size.height,
         };
         let now = self.state.connection.now();
-        let interrupt = self.keymap.interrupt.label();
-        let live = agents::working(&self.state, now, &interrupt, width, self.theme);
+        let live = if self.view.in_child(&self.state) {
+            let hint = if self.keymap.interrupt == Chord::Plain(KeyCode::Esc)
+                || self.keymap.interrupt == Chord::None
+            {
+                "esc back".to_owned()
+            } else {
+                format!("{} interrupt  esc back", self.keymap.interrupt.label())
+            };
+            agents::working_hint(&self.state, now, &hint, width, self.theme)
+        } else {
+            let interrupt = self.keymap.interrupt.label();
+            agents::working(&self.state, now, &interrupt, width, self.theme)
+        };
         let agent_index = self.view.active_agent_index(&self.state, panel);
         let preferred_rows = panel.preferred_rows(self.state.subagent_rows(), width);
         let requested = !self.state.requests.forms().is_empty()
@@ -2719,7 +2724,6 @@ impl Runtime {
                 }),
                 prompt,
                 prompt_cursor,
-                status_first: self.monitors.enabled(),
                 status: if include_status {
                     self.status_line(self::pending(&self.state), width, panel)
                 } else {
@@ -2772,14 +2776,18 @@ impl Runtime {
     }
 
     fn breadcrumb(&self, width: u16) -> Option<Line<'static>> {
-        if self.view.trail.is_empty() {
+        let active = self.state.active_session()?;
+        let fallback;
+        let parents = if self.view.trail.is_empty() {
+            fallback = Trail::for_session(&self.state, active);
+            fallback.parents()
+        } else {
+            self.view.trail.parents()
+        };
+        if parents.is_empty() {
             return None;
         }
-        let active = self.state.active_session()?;
-        let mut parts: Vec<String> = self
-            .view
-            .trail
-            .parents()
+        let mut parts: Vec<String> = parents
             .iter()
             .map(|session_id| self.session_label(session_id))
             .collect();
@@ -2831,7 +2839,7 @@ impl Runtime {
                 layout::status_line(&input, room, self.theme)
             });
         }
-        self.monitors.footer(input, width, self.theme)
+        layout::status_line(&input, width, self.theme)
     }
 
     fn ring_bell(&self) {
@@ -2930,17 +2938,19 @@ fn split_inline_tail(
 }
 
 fn down_reaches_agents(state: &AppState, panel: &agents::AgentPanel) -> bool {
-    panel.agents.len() > 1
+    let selectable =
+        panel.agents.len() > 1 || (panel.agents.len() == 1 && !panel.agents[0].current);
+    selectable
         && editor_at_last_line(state.composer.editor())
         && !state.composer.editor().browsing_history()
 }
 
 fn initial_agent_focus(panel: &agents::AgentPanel) -> Option<usize> {
-    if panel.agents.len() <= 1 {
+    if panel.agents.is_empty() {
         return None;
     }
     if panel.agents[0].current {
-        Some(1)
+        (panel.agents.len() > 1).then_some(1)
     } else {
         Some(0)
     }
@@ -2952,10 +2962,7 @@ fn paste_into_overlay(state: &mut AppState, text: &str) -> Option<Msg> {
         return None;
     }
     match state.overlays.top() {
-        Some(
-            Overlay::Mcp | Overlay::Import | Overlay::Questions | Overlay::Goal | Overlay::Settings,
-        )
-        | None => None,
+        Some(Overlay::Mcp | Overlay::Questions | Overlay::Goal | Overlay::Settings) | None => None,
         Some(Overlay::Form) => {
             let row = state
                 .overlays
@@ -3644,7 +3651,6 @@ mod runtime_tests {
     -> Result<(), Box<dyn std::error::Error>> {
         for overlay in [
             Overlay::Mcp,
-            Overlay::Import,
             Overlay::Questions,
             Overlay::Goal,
             Overlay::Settings,
@@ -3761,7 +3767,7 @@ mod runtime_tests {
     }
 
     #[test]
-    fn escape_in_running_child_interrupts_and_idle_escape_returns_to_parent()
+    fn escape_in_running_child_returns_safely_and_sibling_hops_keep_parent_trail()
     -> Result<(), Box<dyn std::error::Error>> {
         use plasma_tui_core::SessionStatus;
         use ratatui::crossterm::event::{KeyCode, KeyModifiers};
@@ -3784,22 +3790,26 @@ mod runtime_tests {
         let mut keys = KeyState::default();
         assert_eq!(
             keys.dispatch(esc, &map, &view.key_context(&state)),
-            Some(Action::Interrupt),
-            "Esc inside a running child session must interrupt it"
+            Some(Action::Back),
+            "Esc inside a running child session must step back instead of interrupting"
         );
-        assert_eq!(state.active_session(), Some("child"));
-
-        view.last_interrupt = Some(Instant::now());
-        state.sessions.set_status("child", SessionStatus::Idle);
-        assert_eq!(
-            keys.dispatch(esc, &map, &view.key_context(&state)),
-            Some(Action::Back)
-        );
-        assert_eq!(view.back(&state), BackOutcome::Nothing);
-        assert_eq!(view.trail.parents(), ["parent"]);
-
-        view.last_interrupt = None;
         assert_eq!(view.back(&state), BackOutcome::LeaveChild("parent".into()));
+        assert!(view.trail.is_empty());
+
+        view.trail.enter(Some("parent"), "child");
+        let custom_map = KeyMap {
+            interrupt: Chord::Ctrl(KeyCode::Char('k')),
+            ..KeyMap::default()
+        };
+        assert_eq!(
+            keys.dispatch(
+                KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL),
+                &custom_map,
+                &view.key_context(&state)
+            ),
+            Some(Action::Interrupt),
+            "non-Esc interrupt binding still interrupts a running child"
+        );
 
         let root_a: plasma_protocol::SessionInfo = serde_json::from_value(serde_json::json!({
             "id": "root_a",
@@ -3818,11 +3828,28 @@ mod runtime_tests {
             "location": { "directory": "/tmp" },
             "time": { "created": 2.0, "updated": 2.0 }
         }))?;
+        let child_c: plasma_protocol::SessionInfo = serde_json::from_value(serde_json::json!({
+            "id": "child_c",
+            "parentID": "root_a",
+            "title": "child c",
+            "cost": 0.0,
+            "tokens": { "input": 0, "output": 0, "reasoning": 0, "cache": { "read": 0, "write": 0 } },
+            "location": { "directory": "/tmp" },
+            "time": { "created": 3.0, "updated": 3.0 }
+        }))?;
         state.sessions.insert(&root_a);
         state.sessions.insert(&child_b);
+        state.sessions.insert(&child_c);
         assert!(Trail::for_session(&state, "root_a").is_empty());
         assert_eq!(Trail::for_session(&state, "child_b").parents(), ["root_a"]);
-        assert!(view.trail.is_empty());
+
+        let mut sibling_trail = Trail::default();
+        sibling_trail.navigate(&state, Some("root_a"), "child_b");
+        assert_eq!(sibling_trail.parents(), ["root_a"]);
+        sibling_trail.navigate(&state, Some("child_b"), "child_c");
+        assert_eq!(sibling_trail.parents(), ["root_a"]);
+        sibling_trail.navigate(&state, Some("child_c"), "root_a");
+        assert!(sibling_trail.is_empty());
         Ok(())
     }
 

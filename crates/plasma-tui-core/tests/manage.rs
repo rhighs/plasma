@@ -1,7 +1,7 @@
 mod common;
 
 use common::{Test, ready};
-use plasma_protocol::{McpCandidate, McpConfig, McpImported};
+use plasma_protocol::McpConfig;
 use plasma_tui_core::manage::{McpSave, Secret};
 use plasma_tui_core::{AppState, Effect, Msg, Overlay, update};
 use serde_json::json;
@@ -37,17 +37,6 @@ fn rows(state: &AppState) -> Vec<(String, Option<String>)> {
         .iter()
         .map(|r| (r.title.clone(), r.detail.clone()))
         .collect()
-}
-
-fn cand(id: &str, skip: bool) -> McpCandidate {
-    let (source, name) = id.split_once(':').unwrap_or(("", id));
-    McpCandidate {
-        id: id.into(),
-        source: source.into(),
-        name: name.into(),
-        note: skip.then(|| "already configured".to_owned()),
-        skip,
-    }
 }
 
 #[test]
@@ -155,59 +144,5 @@ fn edit_opens_the_form_filled_from_the_server_with_references_only() -> Test {
         return Err(format!("{fx:?}").into());
     };
     assert!(save.edit && save.layer.is_none() && save.name == "gh");
-    Ok(())
-}
-
-#[test]
-fn import_marks_servers_skips_known_ones_and_imports_the_marked() -> Test {
-    let mut state = ready();
-    open(&mut state, Overlay::Mcp, json!([]))?;
-    let fx = key(&mut state, 'i');
-    assert!(fx.contains(&Effect::FetchMcpCandidates));
-    assert_eq!(state.overlays.top(), Some(Overlay::Import));
-    update(
-        &mut state,
-        Msg::McpCandidates(vec![
-            cand("codex:a", true),
-            cand("codex:b", false),
-            cand("opencode:c", false),
-        ]),
-    );
-    key(&mut state, ' ');
-    assert!(
-        state.manage.picks.is_empty(),
-        "a skipped row cannot be marked"
-    );
-    update(&mut state, Msg::OverlayMove { delta: 1 });
-    key(&mut state, ' ');
-    update(&mut state, Msg::OverlayMove { delta: 1 });
-    key(&mut state, ' ');
-    assert_eq!(
-        next(&mut state),
-        [Effect::ImportMcp {
-            ids: vec!["codex:b".into(), "opencode:c".into()]
-        }]
-    );
-    let fx = update(
-        &mut state,
-        Msg::McpImported(vec![
-            McpImported {
-                id: "codex:b".into(),
-                error: None,
-            },
-            McpImported {
-                id: "opencode:c".into(),
-                error: Some("bad".into()),
-            },
-        ]),
-    );
-    assert_eq!(state.overlays.top(), Some(Overlay::Mcp));
-    assert!(fx.contains(&Effect::FetchMcp));
-    assert!(
-        state
-            .notice
-            .as_ref()
-            .is_some_and(|n| n.text.contains("imported 1") && n.text.contains("opencode:c: bad"))
-    );
     Ok(())
 }

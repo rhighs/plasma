@@ -3,13 +3,12 @@ use plasma_protocol::client::{
     SessionListQuery, SessionUpdate,
 };
 use plasma_protocol::{
-    AgentInfo, AttemptStatus, CommandAttempt, CommandInfo, CompactionSettings, ConfigEntry, Error,
-    FileDiff, FileEntry, FormAnswer, FormInfo, InboxUser, InputReceipt, IntegrationInfo,
-    InterruptResponse, LocationInfo, LocationList, LocationQuery, McpCandidate, McpConfig,
-    McpDraft, McpImported, McpLogin, McpSaved, McpServer, MessagePage, ModelInfo, ModelRef,
-    ModelSelection, ModelSelectionUpdate, OAuthAttempt, ResourceSettings, ResourceSettingsPatch,
-    ResourceStatus, Result, RetryResponse, SessionInfo, SessionPage, SkillInfo, SkillSettings,
-    SkillSettingsPatch, TaskInfo, VcsInfo,
+    AgentInfo, AttemptStatus, CommandInfo, CompactionSettings, ConfigEntry, Error, FileDiff,
+    FileEntry, FormAnswer, FormInfo, InboxUser, InputReceipt, IntegrationInfo, InterruptResponse,
+    LocationInfo, LocationList, LocationQuery, McpConfig, McpDraft, McpLogin, McpSaved, McpServer,
+    MessagePage, ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate, OAuthAttempt,
+    ResourceSettings, ResourceSettingsPatch, ResourceStatus, Result, RetryResponse, SessionInfo,
+    SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsInfo,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -334,19 +333,6 @@ impl Backend for RecordingBackend {
     ) -> BoxFuture<'a, Result<()>> {
         self.record_unit("mcp.server.logout", &[n], loc_q(l), Value::Null)
     }
-    fn mcp_candidates<'a>(
-        &'a self,
-        l: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<Vec<McpCandidate>>> {
-        self.record("mcp.import.list", &[], loc_q(l), Value::Null)
-    }
-    fn mcp_import<'a>(
-        &'a self,
-        ids: &'a [String],
-        l: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<Vec<McpImported>>> {
-        self.record("mcp.import.run", &[], loc_q(l), json!({ "ids": ids }))
-    }
     fn agents<'a>(&'a self, l: Option<&'a LocationQuery>) -> BoxFuture<'a, Result<Vec<AgentInfo>>> {
         self.record("agent.list", &[], loc_q(l), Value::Null)
     }
@@ -525,27 +511,6 @@ impl Backend for RecordingBackend {
             loc_q(l),
             json!({ "code": c }),
         )
-    }
-    fn connect_command<'a>(
-        &'a self,
-        l: Option<&'a LocationQuery>,
-        i: &'a str,
-        m: &'a str,
-    ) -> BoxFuture<'a, Result<CommandAttempt>> {
-        self.record(
-            "integration.command.connect",
-            &[i],
-            loc_q(l),
-            json!({ "methodID": m }),
-        )
-    }
-    fn command_status<'a>(
-        &'a self,
-        l: Option<&'a LocationQuery>,
-        i: &'a str,
-        a: &'a str,
-    ) -> BoxFuture<'a, Result<AttemptStatus>> {
-        self.record("integration.command.status", &[i, a], loc_q(l), Value::Null)
     }
     fn session_diff<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Vec<FileDiff>>> {
         self.record("session.diff", &[id], vec![], Value::Null)

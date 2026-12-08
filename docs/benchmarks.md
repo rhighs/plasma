@@ -6,7 +6,7 @@ Recorded measurements and commands for checking performance before and after cha
 | --- | --- |
 | `cargo test -p plasma-tui --test idle` | Confirms the TUI schedules zero idle repaints (wall-clock frame-time and RSS gates were removed because thresholds vary by host). |
 | `cargo test -p plasma-tui --test perf_2000 -- --nocapture` | Verifies zero re-wraps on typing and scrolling and 1 tail re-wrap per streaming delta across a 2,000-message session in full and compact modes, printing frame timings. |
-| `cargo test -p plasma-kernel --test prompt -- --nocapture` | Measures the first-request prompt prefix (including always-on `board` and `todo`, plus macOS `monitor`) and enforces the `<= 1,780`-token budget (`<= 1,930` on macOS, `<= 390` for the system prompt alone). |
+| `cargo test -p plasma-kernel --test prompt -- --nocapture` | Measures the first-request prompt prefix (including always-on `board` and `todo`) and enforces the `<= 1,780`-token budget (`<= 390` for the system prompt alone). |
 
 ## Rust TUI
 
@@ -40,15 +40,15 @@ Run `cargo test -p plasma-tui --test perf_2000 -- --nocapture` to print initial 
 
 ## First-request prompt prefix
 
-The prefix covers everything sent ahead of the first user turn: system prompt, environment block, and built-in tool schemas (including always-on `board` and `todo`, plus `monitor` on macOS). Every step resends it, so keeping it small lowers both latency and token bills. Estimates use `bytes.div_ceil(4)` in an empty project without user `AGENTS.md` files (`crates/plasma-kernel/tests/prompt.rs`).
+The prefix covers everything sent ahead of the first user turn: system prompt, environment block, and built-in tool schemas (including always-on `board` and `todo`). Every step resends it, so keeping it small lowers both latency and token bills. Estimates use `bytes.div_ceil(4)` in an empty project without user `AGENTS.md` files (`crates/plasma-kernel/tests/prompt.rs`).
 
 | Prefix component | Current tokens (`bytes / 4`) | Budget |
 | --- | --- | --- |
 | System prompt, environment, and date | 303 | <= 390 |
-| Built-in tool descriptions and JSON schemas (core tools, Exa `web_search`, `agent`, `board`, `todo`) | ~1,373 (1,528 on macOS with `monitor`) | - |
-| **Total** | **~1,676 (1,831 on macOS)** | **<= 1,780 (<= 1,930 on macOS)** |
+| Built-in tool descriptions and JSON schemas (core tools, Exa `web_search`, `agent`, `board`, `todo`) | ~1,373 | - |
+| **Total** | **~1,676** | **<= 1,780** |
 
-On macOS, `tests/prompt.rs` adds 150 tokens of budget headroom for the macOS-only `monitor` tool (`1,780 + 150 = 1,930`). Setting `[web.search] provider = "none"` trims ~85 tokens by omitting the `web_search` tool schema.
+Setting `[web.search] provider = "none"` trims ~85 tokens by omitting the `web_search` tool schema.
 
 ## Total request tokens per turn
 

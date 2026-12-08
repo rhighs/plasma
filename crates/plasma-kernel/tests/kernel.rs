@@ -3629,38 +3629,6 @@ async fn pending_goal_jobs_follow_goal_edits_and_ignore_the_previous_turn_result
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
-#[tokio::test]
-async fn a_queued_monitor_does_not_replace_a_goal_continuation() -> Test {
-    let e = env()?;
-    let (release, gate) = tokio::sync::oneshot::channel();
-    let (url, bodies) = serve_gated(
-        vec![text("observation noted"), text("GOAL COMPLETE")],
-        Some((|_| true, text("working"), gate)),
-    )
-    .await?;
-    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
-    k.set_monitor_session(Some(&sid));
-    k.set_metadata(&sid, goal("finish")).await?;
-    until_in(&mut rx, &sid, kind::STEP_STARTED).await?;
-    k.synthetic(
-        &sid,
-        "obs",
-        "observation",
-        None,
-        Some(json!({"type":"monitor"})),
-        false,
-    )
-    .await?;
-    release.send(()).map_err(|()| "gate closed")?;
-    goal_is(&k, &sid, "completed").await?;
-    let sent = bodies_of(&bodies)?;
-    assert_eq!(sent.len(), 3);
-    assert!(last_user(&sent[2]).contains("Continue working toward the session goal: finish"));
-    k.shutdown().await;
-    Ok(())
-}
-
 #[tokio::test]
 async fn chat_rejects_a_blocking_form_without_queuing_or_answering_it() -> Test {
     let e = env()?;
@@ -4717,70 +4685,6 @@ async fn child_with(
         ..NewSession::default()
     })
     .await?)
-}
-
-#[cfg(target_os = "macos")]
-#[tokio::test]
-async fn monitor_lists_only_the_calling_sessions_checks() -> Test {
-    let e = env()?;
-    let (url, bodies) = serve(vec![
-        tool("list", "monitor", json!({"action":"list"})),
-        text("done"),
-    ])
-    .await?;
-    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
-    for (owner, name) in [(sid.as_str(), "mine"), ("other", "theirs")] {
-        let dir = e.data.join("monitors").join(owner).join(name);
-        std::fs::create_dir_all(&dir)?;
-        std::fs::write(dir.join("status.json"), r#"{"detail":"ok"}"#)?;
-    }
-    turn(&k, &mut rx, &sid, "r1", "list").await?;
-    assert!(
-        tool_names(&bodies_of(&bodies)?[0])
-            .iter()
-            .any(|t| t == "monitor")
-    );
-    assert_eq!(tool_data(&k, &sid).await?["output"], "mine\tok");
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn monitor_requires_shell_even_when_explicitly_requested() -> Test {
-    let e = env()?;
-    let agents = e.work.join(".plasma/agents");
-    std::fs::create_dir_all(&agents)?;
-    std::fs::write(
-        agents.join("ro.md"),
-        "---\nname: ro\ndescription: Read only\ntools: Read, Monitor\n---\nRead only.",
-    )?;
-    std::fs::write(
-        agents.join("restricted.md"),
-        "---\nname: restricted\ndescription: No shell\ndisallowedTools: Bash(rm *)\n---\nNo shell.",
-    )?;
-    let scripts = ["ro", "restricted"]
-        .into_iter()
-        .flat_map(|id| [tool(id, "monitor", json!({"action":"start"})), text("done")])
-        .collect();
-    let (url, bodies) = serve(scripts).await?;
-    let (k, _, mut rx) = open(&e, cfg(&e.data, &url)).await?;
-    for name in ["ro", "restricted"] {
-        let sid = child_with(&k, &e, name).await?;
-        turn(&k, &mut rx, &sid, "r1", "watch").await?;
-        assert_eq!(
-            tool_data(&k, &sid).await?["output"],
-            "unknown tool: monitor"
-        );
-    }
-    for body in bodies_of(&bodies)? {
-        assert!(
-            !tool_names(&body)
-                .iter()
-                .any(|t| t == "monitor" || t == "shell")
-        );
-    }
-    k.shutdown().await;
-    Ok(())
 }
 
 #[tokio::test]

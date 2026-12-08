@@ -282,16 +282,22 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             sampled_at,
         } => {
             if !directory.is_empty() && sampled_at.is_finite() {
-                let stale = state
+                let prev = state
                     .system_stats
                     .as_ref()
-                    .is_some_and(|(prev_dir, _, prev_at)| {
-                        prev_dir == &directory && sampled_at < *prev_at
-                    });
+                    .filter(|(prev_dir, _, _)| prev_dir == &directory);
+                let stale = prev.is_some_and(|(_, _, prev_at)| sampled_at < *prev_at);
                 if !stale {
+                    let prev = prev.map(|(_, prev, _)| *prev);
                     let clean = crate::footer::SystemStats {
-                        cpu_percent: stats.cpu_percent.filter(|p| *p <= 100),
-                        memory_percent: stats.memory_percent.filter(|p| *p <= 100),
+                        cpu_percent: stats
+                            .cpu_percent
+                            .filter(|p| *p <= 100)
+                            .or(prev.and_then(|p| p.cpu_percent)),
+                        memory_percent: stats
+                            .memory_percent
+                            .filter(|p| *p <= 100)
+                            .or(prev.and_then(|p| p.memory_percent)),
                         disk_available: stats.disk_available,
                         disk_total: stats.disk_total.filter(|t| *t > 0),
                     };

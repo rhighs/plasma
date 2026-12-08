@@ -92,8 +92,6 @@ plasma ask "What does this project do?"
 
 `plasma run` streams the answer and saves a resumable session; `plasma ask` prints only the final reply. Inside the TUI, press `esc` to interrupt, `ctrl+c` to clear the draft, and `!` on an empty prompt for shell mode (`& cmd` starts a background shell).
 
-On macOS, ask Plasma to watch something: “Check the local build every minute and investigate if it fails.” The agent can start a monitor, see what it is watching, or stop it. A changed result pings the same conversation. Checks continue after you quit, but Plasma waits until you reopen that conversation before acting. The footer under the prompt shows its monitors alongside background commands.
-
 ## Configure a project
 
 Settings layer from `~/.plasma/` down to your working directory. Project `.plasma/config.toml` MCP servers, `[web]` settings, skills, and prompt files apply automatically; `[providers]`, `[resources]`, `[sandbox]`, `[tui]`, and `[update]` stay in `~/.plasma/config.toml`.

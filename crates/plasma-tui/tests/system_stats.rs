@@ -203,6 +203,26 @@ fn reducer_keeps_fresh_directory_stats_and_ignores_stale_or_invalid_samples() {
         Some(61)
     );
 
+    for (cpu, sampled_at) in [(Some(42), 2_500.0), (None, 2_600.0)] {
+        update(
+            &mut state,
+            Msg::SystemStatsLoaded {
+                directory: "/work/repo".into(),
+                stats: SystemStats {
+                    cpu_percent: cpu,
+                    memory_percent: Some(62),
+                    disk_available: Some(90 * GIB),
+                    disk_total: Some(200 * GIB),
+                },
+                sampled_at,
+            },
+        );
+    }
+    assert_eq!(
+        state.footer().system_stats.and_then(|s| s.cpu_percent),
+        Some(42)
+    );
+
     update(
         &mut state,
         Msg::SystemStatsLoaded {

@@ -223,7 +223,6 @@ fn page(name: &str) -> Option<Page> {
                         ("enable|disable <name>", "Turn a server on or off"),
                         ("test <name>", "Connect and print the tool count"),
                         ("login|logout <name>", "Log in to or out of a remote server"),
-                        ("import", "Import from codex or opencode"),
                     ],
                 ),
                 (
@@ -232,11 +231,6 @@ fn page(name: &str) -> Option<Page> {
                         ("--global, --project", "Config layer to write"),
                         ("--tools a,b", "Allowed tools"),
                         ("--timeout-s <n>", "Call timeout in seconds"),
-                        (
-                            "--from codex|opencode|all",
-                            "Import source for mcp import (default: all)",
-                        ),
-                        ("-y, --yes", "Import discovered servers"),
                         HELP,
                     ],
                 ),

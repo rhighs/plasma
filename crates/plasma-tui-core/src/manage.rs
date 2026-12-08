@@ -1,7 +1,6 @@
-use std::collections::BTreeSet;
 use std::fmt;
 
-use plasma_protocol::{McpCandidate, McpConfig};
+use plasma_protocol::McpConfig;
 
 use crate::app::AppState;
 use crate::msg::{Effect, Msg};
@@ -86,8 +85,6 @@ pub enum Confirm {
 #[derive(Debug, Clone, Default)]
 pub struct Manage {
     pub form: Option<Form>,
-    pub cands: Vec<McpCandidate>,
-    pub picks: BTreeSet<String>,
     pub confirm: Option<Confirm>,
 }
 
@@ -510,16 +507,6 @@ pub(crate) fn open_connect_oauth_code(
     push_overlay(state, Overlay::Form)
 }
 
-pub(crate) fn open_import(state: &mut AppState) -> Vec<Effect> {
-    state.manage.picks.clear();
-    let mut effects = push_overlay(state, Overlay::Import);
-    if let Some(s) = state.overlays.surface_mut(Overlay::Import) {
-        s.begin();
-    }
-    effects.push(Effect::FetchMcpCandidates);
-    effects
-}
-
 fn selected(state: &AppState, overlay: Overlay) -> Option<String> {
     let surface = state.overlays.surface(overlay)?;
     let row = crate::overlay::surface_rows(state, surface)
@@ -548,7 +535,6 @@ pub(crate) fn key(state: &mut AppState, overlay: Overlay, c: char) -> Vec<Effect
     }
     match (overlay, c) {
         (Overlay::Mcp, 'a') => open_mcp(state, None),
-        (Overlay::Mcp, 'i') => open_import(state),
         (Overlay::Mcp, 'r') => {
             state.catalog.mcp.begin();
             vec![Effect::FetchMcp]
@@ -570,30 +556,6 @@ pub(crate) fn key(state: &mut AppState, overlay: Overlay, c: char) -> Vec<Effect
             })
             .unwrap_or_default(),
         (Overlay::Questions, 'd') => dismiss(state, overlay),
-        (Overlay::Import, ' ') => {
-            if let Some(id) = selected(state, overlay)
-                && state.manage.cands.iter().any(|c| c.id == id && !c.skip)
-                && !state.manage.picks.remove(&id)
-            {
-                state.manage.picks.insert(id);
-            }
-            Vec::new()
-        }
-        (Overlay::Import, 'a') => {
-            let all: Vec<String> = state
-                .manage
-                .cands
-                .iter()
-                .filter(|c| !c.skip)
-                .map(|c| c.id.clone())
-                .collect();
-            if all.iter().all(|id| state.manage.picks.contains(id)) {
-                state.manage.picks.clear();
-            } else {
-                state.manage.picks.extend(all);
-            }
-            Vec::new()
-        }
         _ => Vec::new(),
     }
 }
@@ -746,22 +708,6 @@ pub(crate) fn failed(state: &mut AppState, message: String) -> Vec<Effect> {
         _ => warn(state, &message),
     }
     Vec::new()
-}
-
-pub(crate) fn import_accept(state: &mut AppState) -> Vec<Effect> {
-    let mut ids: Vec<String> = state.manage.picks.iter().cloned().collect();
-    if ids.is_empty()
-        && let Some(id) = selected(state, Overlay::Import)
-        && state.manage.cands.iter().any(|c| c.id == id && !c.skip)
-    {
-        ids.push(id);
-    }
-    if ids.is_empty() {
-        warn(state, "nothing to import; space marks servers");
-        return Vec::new();
-    }
-    tell(state, &format!("importing {}", ids.len()));
-    vec![Effect::ImportMcp { ids }]
 }
 
 enum Quote {

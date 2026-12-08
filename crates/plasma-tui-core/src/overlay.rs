@@ -31,7 +31,6 @@ pub enum Overlay {
     Skills,
     Mcp,
     Form,
-    Import,
     Connect,
     Settings,
     Goal,
@@ -50,7 +49,6 @@ impl Overlay {
             Self::Skills => "skills",
             Self::Mcp => "mcp servers",
             Self::Form => "form",
-            Self::Import => "import mcp servers",
             Self::Connect => "integrations",
             Self::Settings => "settings",
             Self::Goal => "goal",
@@ -61,7 +59,7 @@ impl Overlay {
     pub fn filterable(self) -> bool {
         !matches!(
             self,
-            Self::Mcp | Self::Form | Self::Import | Self::Questions | Self::Settings | Self::Goal
+            Self::Mcp | Self::Form | Self::Questions | Self::Settings | Self::Goal
         )
     }
 
@@ -76,7 +74,6 @@ impl Overlay {
             Self::Skills => "no skills installed",
             Self::Mcp => "no mcp servers",
             Self::Form => "no form",
-            Self::Import => "no servers found in Codex or opencode",
             Self::Connect => "no integrations",
             Self::Settings => "no settings",
             Self::Goal => "no goal set",
@@ -97,7 +94,6 @@ impl Overlay {
             Self::Skills => "no matching skills",
             Self::Mcp => "no matching mcp servers",
             Self::Form => "no matching fields",
-            Self::Import => "no matching servers",
             Self::Connect => "no matching integrations",
             Self::Settings => "no matching settings",
             Self::Goal => "no matching lines",
@@ -404,7 +400,6 @@ pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
         Overlay::Skills => skill_rows(state),
         Overlay::Mcp => mcp_rows(state),
         Overlay::Form => form_rows(state),
-        Overlay::Import => import_rows(state),
         Overlay::Connect => integration_rows(state),
         Overlay::Settings => settings_rows(state),
         Overlay::Goal => vec![Row::new(
@@ -991,10 +986,7 @@ pub fn skill_rows(state: &AppState) -> Vec<Row> {
 
 pub fn mcp_rows(state: &AppState) -> Vec<Row> {
     if state.catalog.mcp.items.is_empty() {
-        return vec![
-            Row::new("@add", "add a server").detail("a: a URL or a command"),
-            Row::new("@import", "import").detail("i: from Codex or opencode"),
-        ];
+        return vec![Row::new("@add", "add a server").detail("a: a URL or a command")];
     }
     state
         .catalog
@@ -1081,28 +1073,6 @@ pub fn form_rows(state: &AppState) -> Vec<Row> {
     };
     rows.push(Row::new("confirm", form.summary()).detail(detail).state(st));
     rows
-}
-
-pub fn import_rows(state: &AppState) -> Vec<Row> {
-    state
-        .manage
-        .cands
-        .iter()
-        .map(|c| {
-            let st = if c.skip {
-                RowState::Blocked
-            } else if state.manage.picks.contains(&c.id) {
-                RowState::Completed
-            } else {
-                RowState::Idle
-            };
-            let row = Row::new(c.id.clone(), format!("{} {}", c.source, c.name)).state(st);
-            match &c.note {
-                Some(n) => row.detail(n.clone()),
-                None => row,
-            }
-        })
-        .collect()
 }
 
 pub fn integration_rows(state: &AppState) -> Vec<Row> {

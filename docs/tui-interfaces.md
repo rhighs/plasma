@@ -91,14 +91,14 @@ Overlays stack so only the topmost overlay receives keys; typing filters rows im
 | --- | --- | --- |
 | sessions | `ctrl+s` | All saved sessions with state, agent, cost, and age, with current-directory filtering and resume actions. |
 | models | `ctrl+t` | Available `provider/model` entries for switching the active session's model. |
-| tasks | `ctrl+a`, `/tasks` | Subagents and background shells across the active session tree (open child session or `ShellView`, stop, or restart finished subagents). |
+| tasks | `ctrl+a`, `/tasks` | Subagents and background shells across the active session tree (open child session or `ShellView`, stop with `x`, or restart finished subagents). |
 | questions | `/questions` | Unanswered agent questions across sessions. |
 | commands | `ctrl+p` | Searchable palette of slash commands and skills. |
 | help | `?` (empty draft), `ctrl+g`, `f1`, `/help` | Grouped commands with live keybindings plus fixed keys. |
 | settings | `/settings` | Interactive controls (`screen`, `reasoning`, `theme`, `tool calls`, `subagent rows`, `[skills]`, `compact at`, and `[resources]` governor/memory/CPU budgets) saved to `state.toml` or `config.toml` (sandbox resource changes stay session-only), followed by active session details. |
 | theme | **Theme** row in `/settings` | Select active color tier. |
 | skills | `/skills` | User-invocable skills with scope, argument hints, and descriptions (also refreshes completion list). |
-| mcp servers | `/mcp` | Configured MCP servers for connecting/disconnecting, adding, editing, deleting, importing, and OAuth login. |
+| mcp servers | `/mcp` | Configured MCP servers for connecting/disconnecting, adding, editing, deleting, and OAuth login. |
 | integrations | `/connect` | Provider login and custom OpenAI-, Anthropic-, and Gemini-compatible gateway setup. |
 
 Typing `/` opens fuzzy slash-command and skill completion (e.g. `/toolkit`, `/toolkit:brainstorm`, `/brainstorm`); unknown leading `/paths` submit untouched as regular text. Typing `@` opens the mention popup for custom agent types and workspace files (selected files attach as `file://` while keeping `@path` in text). See [Popups](cheatsheet.md#popups) for popup keys.

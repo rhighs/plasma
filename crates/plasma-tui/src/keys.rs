@@ -204,6 +204,7 @@ pub struct KeyContext {
     pub form: bool,
     pub guard: bool,
     pub running: bool,
+    pub in_child: bool,
     pub agents: bool,
     pub draft_empty: bool,
     pub shell: bool,
@@ -507,6 +508,12 @@ fn global_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Actio
     }
     if let Some(action) = home_key(key, context) {
         return Some(action);
+    }
+    if context.in_child && key.code == KeyCode::Esc && key.modifiers.is_empty() {
+        if context.shell && context.draft_empty {
+            return Some(Action::ToggleShell);
+        }
+        return Some(Action::Back);
     }
     if context.running && map.interrupt.matches_direct(key) {
         return Some(Action::Interrupt);

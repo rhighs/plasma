@@ -1,12 +1,12 @@
 use crate::error::{Error, Result};
 use crate::location::LocationQuery;
 use crate::types::{
-    AgentInfo, AttemptStatus, CommandAttempt, CommandInfo, CompactionSettings, ConfigEntry,
-    FileDiff, FileEntry, FormAnswer, FormInfo, InboxUser, IntegrationInfo, InterruptResponse,
-    LocationInfo, LocationList, McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved,
-    McpServer, MessagePage, ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate,
-    OAuthAttempt, ResourceSettings, ResourceSettingsPatch, ResourceStatus, RetryResponse,
-    SessionInfo, SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsInfo,
+    AgentInfo, AttemptStatus, CommandInfo, CompactionSettings, ConfigEntry, FileDiff, FileEntry,
+    FormAnswer, FormInfo, InboxUser, IntegrationInfo, InterruptResponse, LocationInfo,
+    LocationList, McpConfig, McpDraft, McpLogin, McpSaved, McpServer, MessagePage, ModelInfo,
+    ModelRef, ModelSelection, ModelSelectionUpdate, OAuthAttempt, ResourceSettings,
+    ResourceSettingsPatch, ResourceStatus, RetryResponse, SessionInfo, SessionPage, SkillInfo,
+    SkillSettings, SkillSettingsPatch, TaskInfo, VcsInfo,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -27,7 +27,6 @@ fn unimplemented<T: Send + 'static>(op: &'static str) -> BoxFuture<'static, Resu
 }
 
 pub trait Backend: Send + Sync {
-    fn set_monitor_session(&self, _session_id: Option<&str>) {}
     fn model_selection(&self) -> BoxFuture<'_, Result<ModelSelection>> {
         unimplemented("model_selection")
     }
@@ -195,19 +194,6 @@ pub trait Backend: Send + Sync {
     ) -> BoxFuture<'a, Result<()>> {
         unimplemented("mcp_logout")
     }
-    fn mcp_candidates<'a>(
-        &'a self,
-        _location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<Vec<McpCandidate>>> {
-        unimplemented("mcp_candidates")
-    }
-    fn mcp_import<'a>(
-        &'a self,
-        _ids: &'a [String],
-        _location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<Vec<McpImported>>> {
-        unimplemented("mcp_import")
-    }
     fn agents<'a>(
         &'a self,
         _location: Option<&'a LocationQuery>,
@@ -354,22 +340,6 @@ pub trait Backend: Send + Sync {
     ) -> BoxFuture<'a, Result<()>> {
         unimplemented("complete_oauth")
     }
-    fn connect_command<'a>(
-        &'a self,
-        _location: Option<&'a LocationQuery>,
-        _integration: &'a str,
-        _method: &'a str,
-    ) -> BoxFuture<'a, Result<CommandAttempt>> {
-        unimplemented("connect_command")
-    }
-    fn command_status<'a>(
-        &'a self,
-        _location: Option<&'a LocationQuery>,
-        _integration: &'a str,
-        _attempt: &'a str,
-    ) -> BoxFuture<'a, Result<AttemptStatus>> {
-        unimplemented("command_status")
-    }
     fn session_diff<'a>(&'a self, _session_id: &'a str) -> BoxFuture<'a, Result<Vec<FileDiff>>> {
         unimplemented("session_diff")
     }
@@ -385,10 +355,6 @@ impl Client {
         Self {
             backend: Arc::new(backend),
         }
-    }
-
-    pub fn set_monitor_session(&self, session_id: Option<&str>) {
-        self.backend.set_monitor_session(session_id);
     }
 
     pub async fn model_selection(&self) -> Result<ModelSelection> {
@@ -513,19 +479,6 @@ impl Client {
     }
     pub async fn mcp_logout(&self, name: &str, location: Option<&LocationQuery>) -> Result<()> {
         self.backend.mcp_logout(name, location).await
-    }
-    pub async fn mcp_candidates(
-        &self,
-        location: Option<&LocationQuery>,
-    ) -> Result<Vec<McpCandidate>> {
-        self.backend.mcp_candidates(location).await
-    }
-    pub async fn mcp_import(
-        &self,
-        ids: &[String],
-        location: Option<&LocationQuery>,
-    ) -> Result<Vec<McpImported>> {
-        self.backend.mcp_import(ids, location).await
     }
     pub async fn agents(&self, location: Option<&LocationQuery>) -> Result<Vec<AgentInfo>> {
         self.backend.agents(location).await
@@ -655,26 +608,6 @@ impl Client {
     ) -> Result<()> {
         self.backend
             .complete_oauth(location, integration, attempt, code)
-            .await
-    }
-    pub async fn connect_command(
-        &self,
-        location: Option<&LocationQuery>,
-        integration: &str,
-        method: &str,
-    ) -> Result<CommandAttempt> {
-        self.backend
-            .connect_command(location, integration, method)
-            .await
-    }
-    pub async fn command_status(
-        &self,
-        location: Option<&LocationQuery>,
-        integration: &str,
-        attempt: &str,
-    ) -> Result<AttemptStatus> {
-        self.backend
-            .command_status(location, integration, attempt)
             .await
     }
     pub async fn session_diff(&self, session_id: &str) -> Result<Vec<FileDiff>> {

@@ -178,8 +178,6 @@ pub enum Msg {
     },
     McpChanged,
     McpConfigLoaded(plasma_protocol::McpConfig),
-    McpCandidates(Vec<plasma_protocol::McpCandidate>),
-    McpImported(Vec<plasma_protocol::McpImported>),
     McpSaved {
         name: String,
         edit: bool,
@@ -325,7 +323,6 @@ pub enum Effect {
     FetchMcpConfig {
         name: String,
     },
-    FetchMcpCandidates,
     SaveMcp {
         save: crate::manage::McpSave,
     },
@@ -337,9 +334,6 @@ pub enum Effect {
     },
     LogoutMcp {
         name: String,
-    },
-    ImportMcp {
-        ids: Vec<String>,
     },
     FetchIntegrations,
     ToggleMcp {
@@ -368,10 +362,6 @@ pub enum Effect {
         integration: String,
         attempt: String,
         code: String,
-    },
-    ConnectCommand {
-        integration: String,
-        method: String,
     },
     FetchDiff {
         session_id: String,

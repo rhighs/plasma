@@ -51,10 +51,7 @@ pub(super) fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         | "session.tool.called"
         | "session.tool.progress"
         | "session.tool.success"
-        | "session.tool.failed" => {
-            reduce_part_event(state, event);
-            Vec::new()
-        }
+        | "session.tool.failed" => reduce_part_event(state, event),
         "form.created" | "form.deferred" | "form.replied" | "form.cancelled" | "task.updated" => {
             reduce_request_or_task_event(state, event)
         }
@@ -139,7 +136,7 @@ fn reduce_step_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
     }
 }
 
-fn reduce_part_event(state: &mut AppState, event: &Event) {
+fn reduce_part_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
     match event.event_type.as_str() {
         "session.text.started" => {
             if let Some(data) = decode::<PartStarted>(state, event) {
@@ -361,6 +358,7 @@ fn reduce_part_event(state: &mut AppState, event: &Event) {
         }
         _ => {}
     }
+    Vec::new()
 }
 
 fn reduce_session_or_inbox_event(state: &mut AppState, event: &Event) -> Vec<Effect> {

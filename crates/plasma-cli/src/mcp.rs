@@ -3,9 +3,8 @@ use std::time::Duration;
 
 use crate::paint::Paint;
 use plasma_kernel::mcpcfg::{self, Draft, Layer};
-use plasma_kernel::mcpimport;
 
-pub const USAGE: &str = "usage: plasma mcp list|add|remove|enable|disable|test|login|logout|import";
+pub const USAGE: &str = "usage: plasma mcp list|add|remove|enable|disable|test|login|logout";
 
 fn cwd() -> Result<PathBuf, String> {
     std::env::current_dir().map_err(|e| format!("cannot read the working directory: {e}"))
@@ -24,7 +23,6 @@ pub async fn run(args: &[String]) -> Result<u8, String> {
         Some("test") => test(&args[1..]).await,
         Some("login") => login(&args[1..]).await,
         Some("logout") => logout(&args[1..]).await,
-        Some("import") => import(&args[1..]).await,
         _ => Err(USAGE.to_owned()),
     }
 }
@@ -90,7 +88,7 @@ async fn list(args: &[String]) -> Result<u8, String> {
     }
     let p = Paint::stdout();
     if all.is_empty() {
-        println!("no MCP servers; plasma mcp add <name> --url <url>, or plasma mcp import");
+        println!("no MCP servers; plasma mcp add <name> --url <url>");
     }
     for f in &all {
         let st = format!("{:<9}", state(f));
@@ -313,75 +311,6 @@ async fn logout(args: &[String]) -> Result<u8, String> {
     Ok(0)
 }
 
-async fn import(args: &[String]) -> Result<u8, String> {
-    let mut from: Option<String> = None;
-    let mut yes = false;
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--yes" | "-y" => yes = true,
-            "--from" => from = Some(it.next().ok_or("--from needs a source")?.clone()),
-            o => return Err(format!("unknown argument `{o}`\n{USAGE}")),
-        }
-    }
-    if let Some(f) = from.as_deref()
-        && f != "all"
-        && !mcpimport::SOURCES.contains(&f)
-    {
-        return Err(format!("--from is codex, opencode or all, not `{f}`"));
-    }
-    let cwd = cwd()?;
-    let have: Vec<String> = mcpcfg::find(&cwd)?.into_iter().map(|f| f.name).collect();
-    let cands = mcpimport::candidates(&have, |c| {
-        from.as_deref().is_none_or(|f| f == "all" || f == c.source)
-    });
-    let p = Paint::stdout();
-    if cands.is_empty() {
-        let source = match from.as_deref() {
-            None | Some("all") => "Codex or opencode",
-            Some(selected) => selected,
-        };
-        println!("nothing to import: no MCP servers found in {source}");
-        return Ok(0);
-    }
-    for c in &cands {
-        let mark = if c.skip {
-            p.dim("skip")
-        } else {
-            p.green("new ")
-        };
-        println!(
-            "{mark} {} {:<18} {}",
-            p.bold(&format!("{:<10}", c.source)),
-            c.name,
-            p.dim(c.note.as_deref().unwrap_or(""))
-        );
-    }
-    let ids: Vec<String> = cands
-        .iter()
-        .filter(|c| !c.skip)
-        .map(|c| c.id.clone())
-        .collect();
-    if ids.is_empty() {
-        println!("all discovered MCP servers are already configured");
-        return Ok(0);
-    }
-    if !yes {
-        println!("run again with --yes to import the new ones");
-        return Ok(0);
-    }
-    let mut failed = 0;
-    for (id, res) in mcpimport::import(&cwd, &creds()?, &ids)? {
-        match res {
-            Ok(()) => println!("imported {id}"),
-            Err(e) => {
-                failed += 1;
-                println!("{}", p.yellow(&format!("skipped {id}: {e}")));
-            }
-        }
-    }
-    Ok(u8::from(failed > 0))
-}
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;

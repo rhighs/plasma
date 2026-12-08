@@ -18,7 +18,7 @@ fn steer(text: &str) -> PendingPrompt {
     }
 }
 
-fn draw(width: u16, height: u16, agents: u16, status_first: bool) -> Res<Vec<String>> {
+fn draw(width: u16, height: u16, agents: u16) -> Res<Vec<String>> {
     let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Ascii);
     let view = layout::viewport_with_pending(Rect::new(0, 0, width, height), 1, 0, true, agents, 1);
     let hint = [steer(
@@ -39,7 +39,6 @@ fn draw(width: u16, height: u16, agents: u16, status_first: bool) -> Res<Vec<Str
         notice: layout::border_notice(&notice, width.saturating_sub(4), theme),
         prompt: vec![Line::from("INPUT")],
         status: Line::from("STATUS reconnecting"),
-        status_first,
         ..Screen::default()
     };
     let mut terminal = Terminal::new(TestBackend::new(width, height))?;
@@ -55,7 +54,7 @@ fn short_viewports_give_each_bottom_region_its_own_rows_and_keep_queue_strip_on_
 -> Res<()> {
     for width in [60, 70] {
         for height in 8..=30 {
-            let lines = draw(width, height, 3, false)?;
+            let lines = draw(width, height, 3)?;
             let msg = format!("{width}x{height}\n{}", lines.join("\n"));
             let at = |needle: &str| lines.iter().position(|l| l.contains(needle));
             let input = at("INPUT").ok_or(msg.clone())?;
@@ -81,17 +80,5 @@ fn short_viewports_give_each_bottom_region_its_own_rows_and_keep_queue_strip_on_
             }
         }
     }
-    Ok(())
-}
-
-#[test]
-fn monitor_footer_sits_between_input_border_and_tasks() -> Res<()> {
-    let lines = draw(60, 16, 3, true)?;
-    let input = lines
-        .iter()
-        .position(|line| line.contains("INPUT"))
-        .ok_or("missing input")?;
-    assert!(lines[input + 2].contains("STATUS reconnecting"));
-    assert!(lines[input + 3].contains("AGENT0"));
     Ok(())
 }

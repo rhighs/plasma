@@ -235,7 +235,7 @@ impl Kernel {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::{NewSession, monitor};
+    use crate::NewSession;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
@@ -462,24 +462,6 @@ mod tests {
             .unwrap();
         let (_, child_tools) = k.prefix(&k.session(&child).unwrap()).unwrap();
         assert!(!child_tools.iter().any(|t| t.name == "agent"));
-        k.set_monitor_session(Some(&sid));
-        assert!(k.monitor_token(&sid).is_none());
-        assert!(monitor::jobs_api::tick(&data, &sid, "x").await.is_err());
-        assert!(monitor::jobs_api::list(&data, &sid).is_err());
-        assert!(
-            k.synthetic(
-                &sid,
-                "wake",
-                "test",
-                None,
-                Some(serde_json::json!({"type":"monitor"})),
-                false
-            )
-            .await
-            .unwrap_err()
-            .to_string()
-            .contains("disabled")
-        );
         assert!(k.user_shell(&sid, "true", true).await.is_err());
         assert!(
             k.shell(&sid, "true")

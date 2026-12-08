@@ -28,7 +28,6 @@ const SESSIONS_DIR: &str = "sessions";
 const INDEX_FILE: &str = "index.json";
 const META_FILE: &str = "meta.jsonl";
 const WRITE_LOCK: &str = ".write.lock";
-const LEGACY_LOG: &str = "events.jsonl";
 const LEGACY_SQLITE: &str = "kernel.db";
 const INDEX_VERSION: u32 = 2;
 const LOCK_WAIT: Duration = Duration::from_secs(5);
@@ -735,10 +734,7 @@ fn acquire_write_lock(store_dir: &Path) -> Result<File> {
 
 pub fn exists(dir: &Path) -> bool {
     let s = dir.join(STORE_DIR);
-    s.join(INDEX_FILE).is_file()
-        || s.join(META_FILE).is_file()
-        || s.join(SESSIONS_DIR).is_dir()
-        || dir.join(LEGACY_LOG).is_file()
+    s.join(INDEX_FILE).is_file() || s.join(META_FILE).is_file() || s.join(SESSIONS_DIR).is_dir()
 }
 
 pub fn aggregate_path(dir: &Path, aggregate_id: &str) -> PathBuf {
@@ -926,57 +922,6 @@ fn reject_sqlite_only_history(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn migrate_legacy_log(dir: &Path, store_dir: &Path) -> Result<()> {
-    let legacy = dir.join(LEGACY_LOG);
-    if !legacy.is_file() || store_dir.join(INDEX_FILE).is_file() {
-        return Ok(());
-    }
-    let mut state = State::new(store_dir.to_owned());
-    state.ensure_all_loaded_with_truncate(true)?;
-    let mut legacy_file = File::open(&legacy)?;
-    let mut legacy_state = State::new(store_dir.to_owned());
-    load_file_lines(&mut legacy_file, 0, &mut legacy_state, false)?;
-
-    let mut by_file: HashMap<PathBuf, (Option<String>, Vec<Event>)> = HashMap::new();
-    for ev in legacy_state.events.iter().flatten() {
-        if state.event_ids.contains(&ev.id) {
-            continue;
-        }
-        state.push_event(ev.clone())?;
-        let (path, agg) = if is_meta_aggregate(&ev.aggregate_id) {
-            (store_dir.join(META_FILE), None)
-        } else {
-            (
-                session_file_path(store_dir, &ev.aggregate_id),
-                Some(ev.aggregate_id.clone()),
-            )
-        };
-        by_file
-            .entry(path)
-            .or_insert_with(|| (agg, Vec::new()))
-            .1
-            .push(ev.clone());
-    }
-    for (path, (agg, events)) in by_file {
-        let mut buf = Vec::new();
-        for ev in events {
-            serde_json::to_writer(&mut buf, &ev)?;
-            buf.push(b'\n');
-        }
-        let mut out = open_private_append(&path)?;
-        out.write_all(&buf)?;
-        out.flush()?;
-        let len = out.metadata()?.len();
-        if let Some(agg) = agg {
-            state.indexed_sizes.insert(agg, len);
-        } else {
-            state.meta_offset = len;
-        }
-    }
-    write_index_atomic(store_dir, &state.disk_index())?;
-    Ok(())
-}
-
 #[derive(Debug)]
 pub struct Store {
     state: Arc<RwLock<State>>,
@@ -992,7 +937,6 @@ impl Store {
         private_dir(&store_dir.join(SESSIONS_DIR))?;
 
         let _lock = acquire_write_lock(&store_dir)?;
-        migrate_legacy_log(dir, &store_dir)?;
 
         let mut state = State::new(store_dir.clone());
         let index_path = store_dir.join(INDEX_FILE);
@@ -1222,10 +1166,6 @@ impl Reader {
             }
         } else if store_dir.join(META_FILE).is_file() || store_dir.join(SESSIONS_DIR).is_dir() {
             state.ensure_all_loaded()?;
-        } else if dir.join(LEGACY_LOG).is_file() {
-            let mut file = File::open(dir.join(LEGACY_LOG))?;
-            load_file_lines(&mut file, 0, &mut state, false)?;
-            state.loaded_all = true;
         }
         Ok(Self {
             inner: ReaderInner::Disk(Arc::new(Mutex::new(state))),
@@ -1960,80 +1900,6 @@ mod tests {
             data: json!({ "title": "one-updated" }),
         }])?;
         assert_eq!(appended[0].stream_seq, 3);
-        Ok(())
-    }
-
-    fn legacy_created_event(id: &str, stream_seq: i64, aggregate_id: &str) -> Event {
-        Event {
-            stream_seq,
-            id: id.into(),
-            aggregate_id: aggregate_id.into(),
-            aggregate_seq: 0,
-            kind: kind::SESSION_CREATED.into(),
-            version: 1,
-            data: json!({ "title": aggregate_id, "directory": "/tmp" }),
-            created: 100 + stream_seq,
-        }
-    }
-
-    #[test]
-    fn legacy_jsonl_is_readable_without_writing_or_migrating() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let legacy = dir.path().join(LEGACY_LOG);
-        let mut out = File::create(&legacy)?;
-        serde_json::to_writer(&mut out, &legacy_created_event("e1", 1, "s1"))?;
-        out.write_all(b"\n")?;
-        drop(out);
-
-        let reader = Reader::open_read_only(dir.path())?;
-
-        assert_eq!(reader.aggregate("s1")?.len(), 1);
-        assert!(legacy.is_file());
-        assert!(!dir.path().join(STORE_DIR).exists());
-        Ok(())
-    }
-
-    #[test]
-    fn interrupted_legacy_migration_does_not_duplicate_appended_events() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let legacy = dir.path().join(LEGACY_LOG);
-        let first = legacy_created_event("e1", 1, "s1");
-        let second = Event {
-            stream_seq: 2,
-            id: "e2".into(),
-            aggregate_id: "s1".into(),
-            aggregate_seq: 1,
-            kind: kind::SESSION_UPDATED.into(),
-            version: 1,
-            data: json!({ "title": "updated" }),
-            created: 102,
-        };
-        {
-            let mut out = File::create(&legacy)?;
-            serde_json::to_writer(&mut out, &first)?;
-            out.write_all(b"\n")?;
-            serde_json::to_writer(&mut out, &second)?;
-            out.write_all(b"\n")?;
-        }
-
-        let store_dir = dir.path().join(STORE_DIR);
-        private_dir(&store_dir)?;
-        private_dir(&store_dir.join(SESSIONS_DIR))?;
-        let partial = session_file_path(&store_dir, "s1");
-        {
-            let mut out = File::create(partial)?;
-            serde_json::to_writer(&mut out, &first)?;
-            out.write_all(b"\n")?;
-            out.write_all(b"{incomplete")?;
-        }
-
-        let store = Store::open(dir.path())?;
-        assert_eq!(store.reader()?.aggregate("s1")?.len(), 2);
-        assert!(legacy.exists());
-        drop(store);
-
-        let reopened = Reader::open_read_only(dir.path())?;
-        assert_eq!(reopened.aggregate("s1")?.len(), 2);
         Ok(())
     }
 }

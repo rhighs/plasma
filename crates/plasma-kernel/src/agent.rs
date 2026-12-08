@@ -41,20 +41,7 @@ pub struct Def {
 }
 
 pub fn builtins() -> Vec<Def> {
-    vec![Def {
-        name: "harness-optimizer".into(),
-        description: "Find wasted tokens in past sessions; propose prompt and harness edits."
-            .into(),
-        tools: Some(vec![
-            "read".into(),
-            "glob".into(),
-            "grep".into(),
-            "shell".into(),
-        ]),
-        deny: Vec::new(),
-        model: None,
-        prompt: OPTIMIZER.into(),
-    }]
+    Vec::new()
 }
 
 impl Def {
@@ -80,13 +67,6 @@ impl Def {
         })
     }
 }
-
-const OPTIMIZER: &str = "You cut the tokens Plasma wastes, using its own session history.
-1. Inspect recent session logs under `~/.local/share/plasma/store/sessions/*.jsonl` (or `$XDG_DATA_HOME/plasma/store/sessions/`) and pick ones with high step counts, cost or failures.
-2. Read the JSONL events of two or three high-cost sessions and find the cause: the instruction, tool description, output size or missing guidance that made the model spend the tokens.
-3. Read the prompt in effect: `plasma config` lists the .plasma layers and `plasma config --prompt` prints the system prompt; read the SYSTEM.md and APPEND.md files it names. When the working directory is the plasma repository, also read crates/plasma-kernel/src/prompt.rs and the tool descriptions in crates/plasma-tools/src.
-4. Propose concrete edits ranked by estimated tokens saved per session: file, exact text to remove, add or replace, and the session numbers behind the estimate. Never invent numbers. Prefer removing text to adding it: prompt tokens are paid on every step. Harness changes such as output limits or truncation count too.
-5. Apply only the edits the user approved. After changing prompt.rs or a tool description, run `cargo test -p plasma-kernel --test prompt`.";
 
 pub fn defs(dir: &Path) -> Vec<Def> {
     let global = crate::prompt::global();

@@ -1054,24 +1054,6 @@ pub struct McpLogin {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct McpCandidate {
-    pub id: String,
-    pub source: String,
-    pub name: String,
-    #[serde(default)]
-    pub note: Option<String>,
-    #[serde(default)]
-    pub skip: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct McpImported {
-    pub id: String,
-    #[serde(default)]
-    pub error: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct FileEntry {
     pub path: String,
     #[serde(rename = "type")]
@@ -1282,12 +1264,6 @@ pub struct AttemptTime {
     pub created: f64,
     #[serde(default)]
     pub expires: f64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct CommandAttempt {
-    #[serde(rename = "attemptID")]
-    pub attempt_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

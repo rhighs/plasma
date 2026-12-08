@@ -112,15 +112,9 @@ Resource governance is orthogonal to sandboxing and disabled by default (`[resou
 - `[resources]` is user-only in `~/.plasma/config.toml` and rejected in project `.plasma/config.toml`.
 - Budgets clamp to physical machine capacity, and concurrent admissions also check live host memory/CPU pressure so independent environments cannot exhaust the machine. Foreground commands take priority over background and subagent commands; agents remain unaware unless a command is queued or terminated for exceeding its budget.
 
-### Persistent monitors (macOS)
-
-The agent's `monitor` tool runs a program periodically in the session directory. Its arguments are literal, not shell syntax. Checks run with your account's permissions. Nothing is scheduled by default.
-
-A check should print a short observation when it has something to report. Empty or unchanged results do not ping the agent. While the conversation is closed, only the latest pending observation per monitor is kept. Ask Plasma to list or stop its monitors in the same conversation.
-
 ### SQLite history compatibility
 
-Plasma does not import history from the legacy `kernel.db` SQLite file. When a data directory contains that file but no current Plasma store or `events.jsonl` history, Plasma refuses to initialize an empty store over it. Keep the original file unchanged and use the Plasma version that created it to open that history; do not point a newer version at the same directory to start fresh. Copy the file to a separate backup before any manual recovery attempt. A future importer should be used only after it can verify and preserve the source database.
+Plasma does not import history from the legacy `kernel.db` SQLite file. When a data directory contains that file but no current Plasma store, Plasma refuses to initialize an empty store over it. Keep the original file unchanged and use the Plasma version that created it to open that history; do not point a newer version at the same directory to start fresh. Copy the file to a separate backup before any manual recovery attempt. A future importer should be used only after it can verify and preserve the source database.
 
 ### Updates
 
@@ -181,8 +175,8 @@ Remote servers returning HTTP `401` with `WWW-Authenticate` appear as `needs aut
 Inside the TUI, `/mcp` manages servers live:
 
 - `enter` connects or disconnects a server immediately (disconnecting stops its stdio process and removes its tools on the next turn).
-- `a` adds a server, `e` edits, `d` deletes (`y` confirms), `i` imports from Codex or OpenCode via a checklist, `l` starts OAuth login, `x` logs out, and `r` reloads config.
-- When no servers are configured, `/mcp` offers add and import actions directly.
+- `a` adds a server, `e` edits, `d` deletes (`y` confirms), `l` starts OAuth login, `x` logs out, and `r` reloads config.
+- When no servers are configured, `/mcp` offers the add action directly.
 
 ### Memory via MCP
 

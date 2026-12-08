@@ -251,9 +251,13 @@ pub(super) fn answer_stop(state: &mut AppState, yes: bool) -> Vec<Effect> {
         return Vec::new();
     }
     tell(state, &format!("stopping {}", ask.label));
-    vec![Effect::CancelTasks {
-        task_ids: ask.tasks,
-    }]
+    if ask.tasks.is_empty() {
+        Vec::new()
+    } else {
+        vec![Effect::CancelTasks {
+            task_ids: ask.tasks,
+        }]
+    }
 }
 
 pub(super) fn sessions_loaded(state: &mut AppState, sessions: &[SessionInfo]) -> Vec<Effect> {

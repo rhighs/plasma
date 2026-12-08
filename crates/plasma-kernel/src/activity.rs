@@ -75,8 +75,7 @@ impl Kernel {
         let generation = {
             let mut runs = self.runs();
             let Some(run) = runs.get_mut(sid) else { return };
-            if run.monitor_turn
-                || run.cancel.is_none()
+            if run.cancel.is_none()
                 || run.activity_busy
                 || run.activity_at.is_some_and(|t| t.elapsed() < GAP)
             {

@@ -173,17 +173,8 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::McpConfigLoaded(cfg) => crate::manage::open_mcp(state, Some(&cfg)),
-        Msg::McpCandidates(cands) => {
-            state.manage.cands = cands;
-            settle(state, Overlay::Import);
-            Vec::new()
-        }
-        Msg::McpImported(done) => mcp_imported(state, done),
         Msg::McpSaved { name, edit } => mcp_saved(state, &name, edit),
-        Msg::ManageFailed { message } => {
-            settle(state, Overlay::Import);
-            crate::manage::failed(state, message)
-        }
+        Msg::ManageFailed { message } => crate::manage::failed(state, message),
         Msg::FormInsert { value } => {
             let row = state
                 .overlays
@@ -326,26 +317,6 @@ fn overlay_sideways(state: &mut AppState, delta: isize) -> Vec<Effect> {
         }
         _ => Vec::new(),
     }
-}
-
-fn mcp_imported(state: &mut AppState, done: Vec<plasma_protocol::McpImported>) -> Vec<Effect> {
-    let ok = done.iter().filter(|d| d.error.is_none()).count();
-    let mut text = format!("imported {ok} server{}", if ok == 1 { "" } else { "s" });
-    for d in done.iter().filter(|d| d.error.is_some()) {
-        text.push_str(&format!(
-            "; {}: {}",
-            d.id,
-            d.error.clone().unwrap_or_default()
-        ));
-    }
-    tell(state, &text);
-    state.overlays.close(Overlay::Import);
-    state.manage.picks.clear();
-    if let Some(surface) = state.overlays.surface_mut(Overlay::Mcp) {
-        surface.begin();
-    }
-    state.catalog.mcp.begin();
-    vec![Effect::FetchMcp, Effect::FetchMcpCandidates]
 }
 
 fn mcp_saved(state: &mut AppState, name: &str, edit: bool) -> Vec<Effect> {
@@ -717,7 +688,6 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
                 surface.begin();
             }
             effects.push(Effect::FetchMcp);
-            effects.push(Effect::FetchMcpCandidates);
         }
         Overlay::Connect => {
             state.catalog.integrations.begin();
@@ -742,7 +712,7 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
         Overlay::Questions => effects.push(Effect::FetchQuestions {
             generation: state.requests.generation(),
         }),
-        Overlay::Goal | Overlay::Form | Overlay::Import => {}
+        Overlay::Goal | Overlay::Form => {}
     }
     if matches!(overlay, Overlay::Help | Overlay::Settings) {
         let rows = state
@@ -843,10 +813,8 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
         }
         (Overlay::Questions, Some(row)) => open_question(state, &row.id),
         (Overlay::Form, Some(_)) => crate::manage::accept_form(state, selected),
-        (Overlay::Import, Some(_)) => crate::manage::import_accept(state),
         (Overlay::Mcp, Some(row)) if row.id.starts_with('@') => match row.id.as_str() {
             "@add" => crate::manage::open_mcp(state, None),
-            "@import" => crate::manage::open_import(state),
             _ => Vec::new(),
         },
         (Overlay::Mcp, Some(row)) => {

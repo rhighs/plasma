@@ -288,8 +288,6 @@ pub fn prefix(system: &str, web: &plasma_tools::Web) -> String {
         .collect();
     tools.push(agent_spec());
     tools.push(tool_spec(crate::board::spec()));
-    #[cfg(target_os = "macos")]
-    tools.push(tool_spec(crate::monitor::tool::spec()));
     tools.push(tool_spec(crate::todo::spec()));
     format!("{system}{}", serde_json::Value::Array(tools))
 }

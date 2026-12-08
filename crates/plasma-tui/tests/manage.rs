@@ -8,10 +8,6 @@ const FAKE: &str = "fake-secret-88";
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
-fn theme() -> Theme {
-    Theme::new(ColorTier::TrueColor, GlyphTier::Blocks)
-}
-
 fn body(state: &AppState, theme: Theme) -> Result<String, Box<dyn std::error::Error>> {
     let v = view_in(state, 5_000.0, 120, 24, theme).ok_or("the overlay is drawn")?;
     Ok(v.lines
@@ -77,27 +73,5 @@ fn the_form_masks_a_typed_secret_in_every_tier_and_shows_a_refusal() -> R {
             assert!(!shown.contains(FAKE));
         }
     }
-    Ok(())
-}
-
-#[test]
-fn the_import_list_marks_picks_and_notes_skipped_rows() -> R {
-    let mut state = opened();
-    update(&mut state, Msg::OverlayKey { key: 'i' });
-    update(
-        &mut state,
-        Msg::McpCandidates(serde_json::from_value(serde_json::json!([
-            { "id": "codex:a", "source": "codex", "name": "a", "skip": true, "note": "already configured" },
-            { "id": "opencode:b", "source": "opencode", "name": "b", "skip": false }
-        ]))?),
-    );
-    update(&mut state, Msg::OverlayMove { delta: 1 });
-    update(&mut state, Msg::OverlayKey { key: ' ' });
-    let shown = body(&state, theme())?;
-    assert!(
-        shown.contains(&format!("{} opencode b", theme().checkbox(true))),
-        "{shown}"
-    );
-    assert!(shown.contains("already configured"), "{shown}");
     Ok(())
 }

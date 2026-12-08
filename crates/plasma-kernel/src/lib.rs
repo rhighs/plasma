@@ -13,8 +13,6 @@ mod image;
 mod input;
 pub mod local;
 pub mod mcpcfg;
-pub mod mcpimport;
-pub mod monitor;
 mod notify;
 pub mod prompt;
 mod questions;
@@ -345,7 +343,6 @@ struct Inner {
     mcp: plasma_mcp::Servers,
     mcp_off: std::sync::RwLock<Vec<(String, String)>>,
     mcp_seen: Mutex<HashMap<String, plasma_mcp::Catalog>>,
-    monitor: Mutex<Option<monitor::Watch>>,
     stopping: AtomicBool,
     tasks: Mutex<HashMap<String, task::Live>>,
     task_locks: Mutex<HashMap<String, plasma_store::SessionLock>>,
@@ -365,7 +362,6 @@ struct Inner {
 enum Cmd {
     Append(
         Vec<NewEvent>,
-        Option<String>,
         oneshot::Sender<plasma_store::Result<Vec<Event>>>,
     ),
     Reader(oneshot::Sender<plasma_store::Result<Reader>>),
@@ -388,7 +384,6 @@ struct Run {
     task: Option<JoinHandle<()>>,
     deleting: bool,
     model: Option<String>,
-    monitor_turn: bool,
     activity_busy: bool,
     activity_at: Option<Instant>,
     activity_gen: u64,
@@ -689,7 +684,6 @@ impl Kernel {
                 asks: Mutex::new(HashMap::new()),
                 epoch: id("epoch"),
                 writer: Mutex::new(Some(writer)),
-                monitor: Mutex::default(),
                 stopping: AtomicBool::new(false),
                 tasks: Mutex::new(HashMap::new()),
                 task_locks: Mutex::new(HashMap::new()),
@@ -864,18 +858,6 @@ impl Kernel {
     }
 
     pub async fn delete(&self, sid: &str) -> Result<()> {
-        if self.inner.sandbox.is_some() {
-            return self.delete_with(sid, |_, _| Ok(())).await;
-        }
-        self.delete_with(sid, monitor::jobs_api::remove_session)
-            .await
-    }
-
-    async fn delete_with<G: Send + 'static>(
-        &self,
-        sid: &str,
-        cleanup: impl FnOnce(&Path, &str) -> std::io::Result<G> + Send + 'static,
-    ) -> Result<()> {
         self.session(sid)?;
         #[cfg(test)]
         let _ = bgshell::BEFORE_DELETE_RUN.try_with(|f| f());
@@ -897,26 +879,14 @@ impl Kernel {
         if let Some(t) = task {
             let _ = t.await;
         }
-        let dir = self.inner.dir.clone();
-        let owner = sid.to_owned();
-        let deleted = async {
-            let _guard = tokio::task::spawn_blocking(move || cleanup(&dir, &owner))
-                .await
-                .map_err(|e| Error::Invalid(e.to_string()))?
-                .map_err(|e| Error::Invalid(format!("cannot remove session monitors: {e}")))?;
-            self.append(vec![ev(sid, kind::SESSION_DELETED, json!({}))])
-                .await
-        }
-        .await;
+        let deleted = self
+            .append(vec![ev(sid, kind::SESSION_DELETED, json!({}))])
+            .await;
         let mut runs = self.runs();
         if let Err(e) = deleted {
             if let Some(run) = runs.get_mut(sid) {
                 run.deleting = false;
-                if run
-                    .queue
-                    .iter()
-                    .any(|j| !j.is_monitor() || self.monitor_token(sid).is_some())
-                {
+                if !run.queue.is_empty() {
                     run.task = Some(tokio::spawn(turn::drive(self.clone(), sid.to_owned())));
                 }
             }
@@ -1193,9 +1163,6 @@ impl Kernel {
         bounded: bool,
     ) -> Result<Admission> {
         let s = self.session(sid)?;
-        if job.is_monitor() {
-            self.require_host("monitors")?;
-        }
         if !job.files.is_empty() || job.acp_prompt.is_some() {
             self.require_host("file attachments and ACP blocks")?;
         }
@@ -1210,16 +1177,7 @@ impl Kernel {
                 "Question {id} is waiting; answer the form directly. Your chat message was not queued."
             )));
         }
-        if job.is_monitor() {
-            let attached = self.monitor_token(sid).ok_or(Error::Stopped)?;
-            tokio::select! {
-                biased;
-                () = attached.cancelled() => return Err(Error::Stopped),
-                model = self.model_for(&s) => model?,
-            };
-        } else {
-            self.model_for(&s).await?;
-        }
+        self.model_for(&s).await?;
         if bounded
             && self
                 .runs()
@@ -1575,7 +1533,6 @@ impl Kernel {
 
     pub async fn shutdown(&self) {
         self.inner.stopping.store(true, Ordering::Release);
-        self.set_monitor_session(None);
         let tasks: Vec<_> = self
             .runs()
             .values_mut()
@@ -1613,9 +1570,8 @@ impl Kernel {
         if run.deleting {
             return Err(Error::UnknownSession(sid.to_owned()));
         }
-        let parked = job.is_monitor() && self.monitor_token(sid).is_none();
         run.queue.push_back(job);
-        if parked || run.task.is_some() {
+        if run.task.is_some() {
             return Ok(Admission::Queued(run.queue.len()));
         }
         run.task = Some(tokio::spawn(turn::drive(self.clone(), sid.to_owned())));
@@ -1633,14 +1589,10 @@ impl Kernel {
     }
 
     async fn append(&self, evs: Vec<NewEvent>) -> Result<Vec<Event>> {
-        self.append_if(evs, None).await
-    }
-
-    async fn append_if(&self, evs: Vec<NewEvent>, queued: Option<String>) -> Result<Vec<Event>> {
         let (tx, rx) = oneshot::channel();
         self.inner
             .tx
-            .send(Cmd::Append(evs, queued, tx))
+            .send(Cmd::Append(evs, tx))
             .map_err(|_| Error::Stopped)?;
         Ok(rx.await.map_err(|_| Error::Stopped)??)
     }
@@ -2008,11 +1960,8 @@ fn write_loop(
 ) {
     while let Ok(cmd) = rx.recv() {
         match cmd {
-            Cmd::Append(evs, queued, reply) => {
-                let res = match queued {
-                    Some(rid) => store.append_if_queued(evs, &rid),
-                    None => store.append(evs),
-                };
+            Cmd::Append(evs, reply) => {
+                let res = store.append(evs);
                 if let Ok(evs) = &res {
                     if let Some(last) = evs.last() {
                         head.store(last.stream_seq, Ordering::Release);
@@ -2102,18 +2051,6 @@ fn recover(
                 .any(|q| q.status == QuestionStatus::Open && q.blocking);
             if waiting {
                 out.extend(carried.drain(..).map(|rid| input::restarted(&s.id, &rid)));
-            }
-            if let Some(rid) = evs
-                .iter()
-                .find(|e| {
-                    e.kind == kind::TURN_STARTED
-                        && e.data["turn_id"] == turn_id
-                        && e.data["kind"] == "monitor"
-                })
-                .and_then(|e| e.data["request_id"].as_str())
-                && let Some(at) = carried.iter().position(|c| c == rid)
-            {
-                out.push(input::restarted(&s.id, &carried.remove(at)));
             }
             let expanding = evs
                 .iter()

@@ -871,6 +871,17 @@ pub fn working(
     width: u16,
     theme: Theme,
 ) -> Option<Line<'static>> {
+    let hint = format!("{} interrupt", one_line(interrupt));
+    working_hint(state, now, &hint, width, theme)
+}
+
+pub fn working_hint(
+    state: &AppState,
+    now: f64,
+    action_hint: &str,
+    width: u16,
+    theme: Theme,
+) -> Option<Line<'static>> {
     let (label, waiting, since, hint) = if let Some(since) = state.starting_turn() {
         (String::new(), false, since, String::new())
     } else {
@@ -895,11 +906,16 @@ pub fn working(
                 ),
             },
         };
+        let action_hint = one_line(action_hint);
         (
             label,
             waiting,
             since,
-            format!("  {} interrupt", one_line(interrupt)),
+            if action_hint.is_empty() {
+                String::new()
+            } else {
+                format!("  {action_hint}")
+            },
         )
     };
     let age = (now - since).max(0.0);

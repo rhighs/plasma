@@ -104,9 +104,6 @@ pub fn view_in(
                         width,
                         theme,
                     ),
-                    plasma_tui_core::Overlay::Import => {
-                        manage::import_lines(visible, selected, width, theme)
-                    }
                     plasma_tui_core::Overlay::Palette => {
                         palette_lines(visible, selected, width, theme)
                     }
@@ -251,16 +248,10 @@ fn footer_pairs(kind: plasma_tui_core::Overlay, theme: Theme) -> Vec<(String, &'
             ("a".into(), "add"),
             ("e".into(), "edit"),
             ("d".into(), "del"),
-            ("i".into(), "import"),
             ("l".into(), "login"),
             ("r".into(), "reload"),
         ],
         Overlay::Form => vec![("enter".into(), "next"), ("space".into(), "toggle")],
-        Overlay::Import => vec![
-            ("space".into(), "toggle"),
-            ("a".into(), "all"),
-            ("enter".into(), "import"),
-        ],
         Overlay::Connect => vec![("enter".into(), "connect")],
         Overlay::Effort => vec![("enter".into(), "set")],
         Overlay::Settings => vec![(

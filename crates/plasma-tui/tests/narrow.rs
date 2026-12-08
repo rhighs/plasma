@@ -348,7 +348,6 @@ fn overlays_keep_keys_values_and_state_badges_usable_at_mobile_widths_and_short_
                 Overlay::Skills,
                 Overlay::Mcp,
                 Overlay::Form,
-                Overlay::Import,
                 Overlay::Connect,
                 Overlay::Effort,
                 Overlay::Settings,

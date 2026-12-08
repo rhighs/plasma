@@ -148,7 +148,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     client(
         "mcp",
         Group::Tools,
-        "[add|import|remove|login|logout <name>]",
+        "[add|remove|login|logout <name>]",
         "manage MCP servers",
     ),
     client(

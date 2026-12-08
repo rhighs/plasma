@@ -761,3 +761,40 @@ fn altgr_ctrl_alt_characters_are_not_hijacked_by_ctrl_shortcuts_or_leader() {
         Some(Action::Insert('c'))
     );
 }
+
+#[test]
+fn escape_in_running_child_steps_back_without_interrupting() {
+    let map = KeyMap::default();
+    let esc = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+
+    let running_root = KeyContext {
+        running: true,
+        ..KeyContext::idle()
+    };
+    assert_eq!(
+        KeyState::default().dispatch(esc, &map, &running_root),
+        Some(Action::Interrupt)
+    );
+
+    let running_child = KeyContext {
+        running: true,
+        in_child: true,
+        ..KeyContext::idle()
+    };
+    assert_eq!(
+        KeyState::default().dispatch(esc, &map, &running_child),
+        Some(Action::Back)
+    );
+
+    let running_child_shell = KeyContext {
+        running: true,
+        in_child: true,
+        shell: true,
+        draft_empty: true,
+        ..KeyContext::idle()
+    };
+    assert_eq!(
+        KeyState::default().dispatch(esc, &map, &running_child_shell),
+        Some(Action::ToggleShell)
+    );
+}

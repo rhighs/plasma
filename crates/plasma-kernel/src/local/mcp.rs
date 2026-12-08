@@ -1,11 +1,10 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use crate::McpStatus as KernelMcpStatus;
 use crate::mcpcfg::{self, Draft, Layer};
-use crate::{McpStatus as KernelMcpStatus, mcpimport};
 use plasma_protocol::{
-    Error as ProtocolError, McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpRef,
-    McpSaved, McpServer, McpStatus,
+    Error as ProtocolError, McpConfig, McpDraft, McpLogin, McpRef, McpSaved, McpServer, McpStatus,
 };
 
 use super::{App, bad_request, kernel_err, not_found};
@@ -176,42 +175,6 @@ pub(super) async fn remove(app: &App, name: &str, dir: &str) -> Result<(), Proto
         .map_err(|e| bad_request(&e))?
         .ok_or_else(|| not_found(&format!("no mcp server named {name}")))?;
     reload(app, dir).await
-}
-
-pub(super) fn candidates(dir: &str) -> Result<Vec<McpCandidate>, ProtocolError> {
-    let cwd = Path::new(dir);
-    let have: Vec<String> = mcpcfg::find(cwd)
-        .map_err(|e| bad_request(&e))?
-        .into_iter()
-        .map(|f| f.name)
-        .collect();
-    Ok(mcpimport::candidates(&have, |_| true)
-        .into_iter()
-        .map(|c| McpCandidate {
-            id: c.id,
-            source: c.source.to_owned(),
-            name: c.name,
-            note: c.note,
-            skip: c.skip,
-        })
-        .collect())
-}
-
-pub(super) async fn import(
-    app: &App,
-    ids: &[String],
-    dir: &str,
-) -> Result<Vec<McpImported>, ProtocolError> {
-    if ids.is_empty() {
-        return Err(bad_request("ids names at least one candidate"));
-    }
-    let cwd = Path::new(dir);
-    let done = mcpimport::import(cwd, app.k.cred_dir(), ids).map_err(|e| bad_request(&e))?;
-    reload(app, dir).await?;
-    Ok(done
-        .into_iter()
-        .map(|(id, r)| McpImported { id, error: r.err() })
-        .collect())
 }
 
 pub(super) fn list(app: &App) -> Vec<McpServer> {
