@@ -31,7 +31,7 @@ Each runtime job checks `plasma --version` and writes and reads back a config va
 
 ```sh
 pkg install rust clang git
-git clone https://github.com/superaligned-to/plasma
+git clone https://github.com/rhighs/plasma
 cd plasma
 ./install.sh
 ```

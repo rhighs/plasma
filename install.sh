@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-repo=${PLASMA_REPO:-superaligned-to/plasma}
+repo=${PLASMA_REPO:-rhighs/plasma}
 data_home=${XDG_DATA_HOME:-$HOME/.local/share}
 dst=${PLASMA_INSTALL_DIR:-$data_home/plasma/bin}
 if [ -n "${PLASMA_BIN_DIR:-}" ]; then

@@ -9,10 +9,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/superaligned-to/plasma/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/superaligned-to/plasma/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://github.com/superaligned-to/plasma/releases"><img alt="Release" src="https://img.shields.io/github/v/release/superaligned-to/plasma?include_prereleases&label=release&sort=semver"></a>
-  <a href="https://github.com/superaligned-to/plasma"><img alt="License" src="https://img.shields.io/crates/l/MIT?label=license"></a>
-  <a href="https://github.com/superaligned-to/plasma"><img alt="MSRV" src="https://img.shields.io/badge/MSRV-1.93-orange"></a>
+  <a href="https://github.com/rhighs/plasma/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/rhighs/plasma/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/rhighs/plasma/releases"><img alt="Release" src="https://img.shields.io/github/v/release/rhighs/plasma?include_prereleases&label=release&sort=semver"></a>
+  <a href="https://github.com/rhighs/plasma"><img alt="License" src="https://img.shields.io/crates/l/MIT?label=license"></a>
+  <a href="https://github.com/rhighs/plasma"><img alt="MSRV" src="https://img.shields.io/badge/MSRV-1.93-orange"></a>
 </p>
 
 <p align="center">
@@ -23,11 +23,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/superaligned-to/plasma/discussions">
+  <a href="https://github.com/rhighs/plasma/discussions">
     <img alt="Discussions" src="https://img.shields.io/badge/discussions-open-3fb950">
   </a>
-  <a href="https://github.com/superaligned-to/plasma/issues">
-    <img alt="Issues" src="https://img.shields.io/github/issues/superaligned-to/plasma?label=issues">
+  <a href="https://github.com/rhighs/plasma/issues">
+    <img alt="Issues" src="https://img.shields.io/github/issues/rhighs/plasma?label=issues">
   </a>
 </p>
 
@@ -44,19 +44,19 @@
 Install the latest prebuilt binary on macOS or GNU libc-based Linux. musl Linux users can [build from source](https://rustup.rs) instead:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/superaligned-to/plasma/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/rhighs/plasma/main/install.sh | sh
 ```
 
 Track rolling builds from `main`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/superaligned-to/plasma/main/install.sh | PLASMA_CHANNEL=dev sh
+curl -fsSL https://raw.githubusercontent.com/rhighs/plasma/main/install.sh | PLASMA_CHANNEL=dev sh
 ```
 
 Or build from source with [Rust](https://rustup.rs):
 
 ```sh
-git clone https://github.com/superaligned-to/plasma && cd plasma && ./install.sh
+git clone https://github.com/rhighs/plasma && cd plasma && ./install.sh
 ```
 
 `install.sh` puts `plasma` in `~/.local/share/plasma/bin` and symlinks it into `~/.local/bin` by default. `XDG_DATA_HOME`, `PLASMA_INSTALL_DIR`, and `PLASMA_BIN_DIR` can change these locations; use the paths printed by the installer when uninstalling. Remove the `plasma` symlink and installed binary only; this does not remove user data under `~/.local/share/plasma` (or your configured data directory).
@@ -135,9 +135,9 @@ For bigger changes, open an issue first so we can agree on the shape. Keep it fa
 
 ## Community
 
-- **Questions & ideas:** [GitHub Discussions](https://github.com/superaligned-to/plasma/discussions)
-- **Bug reports:** [GitHub Issues](https://github.com/superaligned-to/plasma/issues)
-- **Security:** private disclosure via [security advisories](https://github.com/superaligned-to/plasma/security/advisories/new)
+- **Questions & ideas:** [GitHub Discussions](https://github.com/rhighs/plasma/discussions)
+- **Bug reports:** [GitHub Issues](https://github.com/rhighs/plasma/issues)
+- **Security:** private disclosure via [security advisories](https://github.com/rhighs/plasma/security/advisories/new)
 
 ## License
 
