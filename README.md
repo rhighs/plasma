@@ -123,10 +123,11 @@ Plasma runs tool calls automatically without permission prompts. See [settings](
 
 ## Contributing
 
-PRs welcome. Run the tests before pushing — they cover the crates a change reaches and their dependents, not the whole workspace. Dependency selection follows Cargo's host-target graph (normal, dev, and build dependencies), not target-specific dependency graphs:
+PRs welcome. Run the workspace checks before pushing:
 
 ```sh
-script/affected test --worktree
+cargo test --workspace
+./script/check-comments
 ```
 
 For bigger changes, open an issue first so we can agree on the shape. Keep it fast, lightweight and minimal — see [AGENTS.md](AGENTS.md) for the house rules.

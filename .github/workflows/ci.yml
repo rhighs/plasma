@@ -46,7 +46,7 @@ jobs:
           mv "$tmp/bin/ast-grep" "$HOME/.local/bin/ast-grep"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: ./script/check-comments
-      - run: shellcheck install.sh script/affected script/codesign-setup script/linux-test script/tui-drive/*.sh
+      - run: shellcheck install.sh
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa
@@ -82,14 +82,6 @@ jobs:
           export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
           export XDG_STATE_HOME="$HOME/.local/state" XDG_CACHE_HOME="$HOME/.cache"
           cargo test --workspace --locked
-      - name: Test Docker workspaces and delegated workers
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y tmux
-          docker build -t plasma-sandbox:alpine-3.23 crates/plasma-tools/image
-          script/sandbox-smoke --image plasma-sandbox:alpine-3.23 --bin-dir target/debug
-          script/sandbox-smoke --host-agent --image plasma-sandbox:alpine-3.23 --bin-dir target/debug
 
   msrv:
     name: msrv

@@ -95,7 +95,7 @@ Configuration loads at startup. The foreground `plasma` process owns the kernel,
 
 ## Platforms
 
-See [platforms](platforms.md) for OS-specific behavior and Docker-based Linux testing from macOS, and [Termux](termux.md) for Android.
+See [platforms](platforms.md) for OS-specific behavior, and [Termux](termux.md) for Android.
 
 ## System stats (Rust TUI)
 

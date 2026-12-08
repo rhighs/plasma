@@ -27,14 +27,6 @@ The `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` tarballs target D
 
 To verify before merging, open a pull request and check the `release` workflow. Both `verify Debian 12` jobs must pass: each downloads its architecture’s tarball, checks its SHA-256, extracts `plasma`, and runs `--version` and `--help` in a clean `debian:bookworm-slim` container. The version must match the checkout. The `publish release` job is skipped on pull requests and on manual runs from feature branches. On `main` and `v*` tag pushes, a failed check blocks publication.
 
-## Running Linux tests on macOS
-
-Use `script/linux-test` to execute the test suite inside a Docker Linux container with a temporary home directory and a non-root user so Unix permission checks actually run. Cargo registry and build artifacts cache across runs in Docker volumes. Pass standard `cargo test` flags to narrow the run:
-
-```sh
-script/linux-test -p plasma-kernel
-```
-
 ## macOS code signing
 
 `install.sh` signs the installed binary with a consistent identifier. Without a local signing certificate, macOS uses an ad hoc signature and may re-prompt for folder access after every reinstall. See [troubleshooting](troubleshooting.md#macos-permissions) to create a persistent local certificate.

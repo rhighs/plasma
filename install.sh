@@ -20,7 +20,7 @@ pick_id() {
   fi
   if [ -z "$id" ]; then
     id=-
-    echo "ad-hoc signed: run script/codesign-setup once for a stable macOS signing identity"
+    echo "ad-hoc signed: set PLASMA_CODESIGN_IDENTITY or install a 'Plasma Local Signing' certificate for a stable macOS signing identity"
   fi
 }
 
