@@ -4,8 +4,7 @@
 
 <p align="center">
   <b>Plasma</b><br>
-  A terminal-first coding agent written in Rust.<br>
-  Read and edit code, run shell commands, and run subagents in one local process.
+  Terminal-first coding agent written in Rust.
 </p>
 
 <p align="center">
@@ -33,97 +32,78 @@
 
 <p align="center"><img src="docs/media/host.gif" alt="Plasma interactive session" width="920"></p>
 
-## Why Plasma
-
-- **Stay in the terminal.** Fullscreen or inline. Every tool call has receipts.
-- **Pick your model.** Claude, GPT, or the one on your laptop. Your call.
-- **One agent? Cute.** Run a squad in parallel. Bench anyone mid-task.
-- **Your disk, your history.** Sessions live on your disk as JSONL. `/resume` brings them back.
-- **MCP tools. Zed over ACP v2.** Already built in.
-
 ## Install
 
-Install the latest prebuilt binary on macOS or GNU libc-based Linux. musl Linux users can [build from source](https://rustup.rs) instead:
+Prebuilt binaries for macOS and GNU libc Linux (musl Linux: build from source with [Rust](https://rustup.rs)):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/rhighs/plasma/main/install.sh | sh
 ```
 
-Track rolling builds from `main`:
+Rolling builds from `main`:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/rhighs/plasma/main/install.sh | PLASMA_CHANNEL=dev sh
 ```
 
-Or build from source with [Rust](https://rustup.rs):
+From source:
 
 ```sh
 git clone https://github.com/rhighs/plasma && cd plasma && ./install.sh
 ```
 
-`install.sh` puts `plasma` in `~/.local/share/plasma/bin` and symlinks it into `~/.local/bin` by default. `XDG_DATA_HOME`, `PLASMA_INSTALL_DIR`, and `PLASMA_BIN_DIR` can change these locations; use the paths printed by the installer when uninstalling. Remove the `plasma` symlink and installed binary only; this does not remove user data under `~/.local/share/plasma` (or your configured data directory).
+Installs to `~/.local/share/plasma/bin` with a symlink at `~/.local/bin/plasma` (override with `XDG_DATA_HOME`, `PLASMA_INSTALL_DIR`, or `PLASMA_BIN_DIR`).
 
 ## Quickstart
-
-Start Plasma inside a repository and connect a model when prompted:
 
 ```sh
 plasma
 /connect
 ```
 
-`/connect` walks you through configuring a provider; you can also run `plasma login <provider>` from the shell. Sessions, credentials, and logs persist locally under `~/.local/share/plasma`.
+Or authenticate from the shell with `plasma login <provider>`. Sessions, credentials, and logs live in `~/.local/share/plasma`.
 
-The built-in `web_search` tool sends search queries to Exa (`mcp.exa.ai`) by default; disable it with `[web.search] provider = "none"` in `~/.plasma/config.toml`.
-
-Common commands:
+`web_search` queries Exa (`mcp.exa.ai`) by default; disable with `[web.search] provider = "none"` in `~/.plasma/config.toml`.
 
 ```sh
 plasma -c
 plasma --session <id>
 plasma doctor
 plasma update
-```
-
-Run a single prompt from the shell:
-
-```sh
 plasma run "Summarize the changes in this checkout"
 plasma ask "What does this project do?"
 ```
 
-`plasma run` streams the answer and saves a resumable session; `plasma ask` prints only the final reply. Inside the TUI, press `esc` to interrupt, `ctrl+c` to clear the draft, and `!` on an empty prompt for shell mode (`& cmd` starts a background shell).
+`plasma run` streams output and saves a session; `plasma ask` prints only the final reply. In the TUI: `esc` interrupts, `ctrl+c` clears the draft, `!` enters shell mode, `& cmd` starts a background shell.
 
 ## Modalities
 
 ### Docker sandbox
 
-Run file edits and shell commands inside an isolated Alpine container (`plasma sandbox --temp`), while provider calls stay on the host and temporary containers are removed on exit.
+`plasma sandbox --temp` runs file edits and shell commands in a temporary Alpine container while provider traffic stays on the host.
 
 <p align="center"><img src="docs/media/sandbox.gif" alt="Plasma Docker sandbox session" width="920"></p>
 
 ### Resource governor and `/goal`
 
-Enable `[resources]` to queue concurrent commands under a fixed CPU and memory budget with foreground priority, paired with `/goal` autonomous continuation until verified `GOAL COMPLETE`.
+`[resources]` queues commands under CPU and memory caps with foreground priority; `/goal` loops until `GOAL COMPLETE`.
 
 <p align="center"><img src="docs/media/governor.gif" alt="Plasma resource governor and /goal loop" width="920"></p>
 
 ### Parallel subagents and team board
 
-Spawn named background subagents that coordinate through the shared `board` tool, monitor live tokens and timings in the anchored tasks panel, and press `Down` then `Enter` to inspect a child transcript (`Esc` returns to the parent).
+Subagents run in parallel and coordinate via `board`; `Down` then `Enter` opens a child transcript (`Esc` returns).
 
 <p align="center"><img src="docs/media/swarm.gif" alt="Plasma parallel subagents and team board" width="920"></p>
 
 ## Configure a project
-
-Settings layer from `~/.plasma/` down to your working directory. Project `.plasma/config.toml` MCP servers, `[web]` settings, skills, and prompt files apply automatically; `[providers]`, `[resources]`, `[sandbox]`, `[tui]`, and `[update]` stay in `~/.plasma/config.toml`.
 
 ```sh
 plasma init
 plasma config
 ```
 
-Plasma runs tool calls automatically without permission prompts. See [settings](docs/settings.md) for prompt files, skills, providers, and MCP servers.
+Settings layer from `~/.plasma/` to `.plasma/config.toml`. Project config applies MCP servers, `[web]`, skills, and prompt files; `[providers]`, `[resources]`, `[sandbox]`, `[tui]`, and `[update]` stay global. Tool calls run without permission prompts; see [settings](docs/settings.md).
 
 ## Documentation
 
@@ -145,20 +125,18 @@ Plasma runs tool calls automatically without permission prompts. See [settings](
 
 ## Contributing
 
-PRs welcome. Run the workspace checks before pushing:
-
 ```sh
 cargo test --workspace
 ast-grep scan -c .ast-grep/sgconfig.yml --no-ignore hidden
 ```
 
-For bigger changes, open an issue first so we can agree on the shape. Keep it fast, lightweight and minimal — see [AGENTS.md](AGENTS.md) for the house rules.
+See [AGENTS.md](AGENTS.md) for repository rules.
 
 ## Community
 
-- **Questions & ideas:** [GitHub Discussions](https://github.com/rhighs/plasma/discussions)
-- **Bug reports:** [GitHub Issues](https://github.com/rhighs/plasma/issues)
-- **Security:** private disclosure via [security advisories](https://github.com/rhighs/plasma/security/advisories/new)
+- [GitHub Discussions](https://github.com/rhighs/plasma/discussions)
+- [GitHub Issues](https://github.com/rhighs/plasma/issues)
+- [Security advisories](https://github.com/rhighs/plasma/security/advisories/new)
 
 ## License
 
