@@ -31,6 +31,8 @@
   </a>
 </p>
 
+<p align="center"><img src="docs/media/host.gif" alt="Plasma interactive session" width="920"></p>
+
 ## Why Plasma
 
 - **Stay in the terminal.** Fullscreen or inline. Every tool call has receipts.
@@ -91,6 +93,26 @@ plasma ask "What does this project do?"
 ```
 
 `plasma run` streams the answer and saves a resumable session; `plasma ask` prints only the final reply. Inside the TUI, press `esc` to interrupt, `ctrl+c` to clear the draft, and `!` on an empty prompt for shell mode (`& cmd` starts a background shell).
+
+## Modalities
+
+### Docker sandbox
+
+Run file edits and shell commands inside an isolated Alpine container (`plasma sandbox --temp`), while provider calls stay on the host and temporary containers are removed on exit.
+
+<p align="center"><img src="docs/media/sandbox.gif" alt="Plasma Docker sandbox session" width="920"></p>
+
+### Resource governor and `/goal`
+
+Enable `[resources]` to queue concurrent commands under a fixed CPU and memory budget with foreground priority, paired with `/goal` autonomous continuation until verified `GOAL COMPLETE`.
+
+<p align="center"><img src="docs/media/governor.gif" alt="Plasma resource governor and /goal loop" width="920"></p>
+
+### Parallel subagents and team board
+
+Spawn named background subagents that coordinate through the shared `board` tool, monitor live tokens and timings in the anchored tasks panel, and press `Down` then `Enter` to inspect a child transcript (`Esc` returns to the parent).
+
+<p align="center"><img src="docs/media/swarm.gif" alt="Plasma parallel subagents and team board" width="920"></p>
 
 ## Configure a project
 
