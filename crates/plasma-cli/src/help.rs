@@ -1,5 +1,5 @@
 use crate::paint::Paint;
-use crate::{acp, keys, mcp, run, update};
+use crate::{acp, keys, mcp, run, serve, update};
 
 const WIDTH: usize = 80;
 const COL: usize = 26;
@@ -38,6 +38,7 @@ const TOP: &[(&str, Rows)] = &[
                 "acp",
                 "Run an Agent Client Protocol (ACP v2) server on stdio",
             ),
+            ("serve", "Serve your model providers over a local HTTP API"),
         ],
     ),
     (
@@ -60,7 +61,7 @@ const TOP: &[(&str, Rows)] = &[
         &[
             (
                 "--model <provider>/<model>",
-                "Pick the model (run, ask, acp)",
+                "Pick the model (run, ask, acp, serve)",
             ),
             HELP,
             ("-V, --version", "Print the version"),
@@ -162,6 +163,32 @@ fn page(name: &str) -> Option<Page> {
                 ],
             )],
             example: Some("plasma acp --model anthropic/claude-sonnet-4-6"),
+        },
+        "serve" => Page {
+            usage: vec![serve::USAGE],
+            about: "Run a foreground local gateway that exposes your configured model providers and logins through one standard API: OpenAI chat completions (default), Anthropic messages or OpenAI responses. It only forwards model calls: no agent loop, no tools and no stored sessions. Binds to loopback; any other address needs --key or PLASMA_GATEWAY_KEY.",
+            sections: &[(
+                "Options",
+                &[
+                    (
+                        "--api <name>",
+                        "openai-chat (default), anthropic or openai-responses",
+                    ),
+                    ("--host <addr>", "Address to bind (default 127.0.0.1)"),
+                    ("--port <n>", "Port to listen on (default 8787)"),
+                    (
+                        "--key <token>",
+                        "Require this API key (or set PLASMA_GATEWAY_KEY)",
+                    ),
+                    ("--dir <path>", "Directory to load .plasma config from"),
+                    (
+                        "--model <provider>/<model>",
+                        "Default model when a request names none (optionally #effort)",
+                    ),
+                    HELP,
+                ],
+            )],
+            example: Some("plasma serve --api anthropic --port 8787"),
         },
         "doctor" => Page {
             usage: vec!["plasma doctor"],
@@ -330,6 +357,10 @@ fn takes_value(cmd: Option<&str>, flag: &str) -> bool {
         ),
         Some("sandbox") => matches!(flag, "--context" | "--image" | "--network" | "--include"),
         Some("acp") => matches!(flag, "--dir" | "--model"),
+        Some("serve") => matches!(
+            flag,
+            "--api" | "--host" | "--port" | "--key" | "--dir" | "--model"
+        ),
         Some("update") => matches!(flag, "-c" | "--channel" | "--source"),
         Some("mcp") => matches!(
             flag,
@@ -420,8 +451,8 @@ mod tests {
         assert!(request(&a(&["update", "-c", "-h"]), "0.2.0").is_none());
         assert!(request(&a(&["mcp", "--cwd", "-h"]), "0.2.0").is_some());
         for cmd in [
-            "run", "sandbox", "ask", "acp", "doctor", "init", "config", "login", "logout", "mcp",
-            "update",
+            "run", "sandbox", "ask", "acp", "serve", "doctor", "init", "config", "login", "logout",
+            "mcp", "update",
         ] {
             let long = request(&a(&[cmd, "--help"]), "0.2.0");
             assert_eq!(request(&a(&[cmd, "-h"]), "0.2.0"), long, "{cmd} -h");

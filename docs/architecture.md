@@ -1,17 +1,19 @@
 # Architecture
 
-`plasma` ships as one standalone binary. Whether you open the interactive TUI or run a one-shot command (`plasma run` / `plasma ask`), everything executes in-process against the kernel and persists each session to an append-only JSONL file under `store/sessions/`. There is no background daemon, local HTTP server, or SQLite database, and multiple terminals can run side by side.
+`plasma` ships as one standalone binary. Whether you open the interactive TUI or run a one-shot command (`plasma run` / `plasma ask`), everything executes in-process against the kernel and persists each session to an append-only JSONL file under `store/sessions/`. There is no background daemon or SQLite database, and multiple terminals can run side by side. The only listener is the opt-in foreground `plasma serve` model gateway (see [Gateway](serve.md)); it forwards provider calls and runs no kernel, tools or sessions.
 
 ```mermaid
 flowchart LR
     CLI[plasma] --> TUI[Terminal UI]
     CLI --> Run[run / ask]
     CLI --> ACP[ACP v2 stdio]
+    CLI --> Serve[serve gateway]
     TUI --> Kernel
     Run --> Kernel
     ACP --> Kernel
     Kernel --> Store[(store/*.jsonl)]
     Kernel --> Tools[Providers and tools]
+    Serve --> Providers[Providers]
 ```
 
 | Crate | Responsibility |
@@ -22,7 +24,8 @@ flowchart LR
 | `plasma-tools` | Built-in `read`, `write`, `edit`, `glob`, `grep`, `shell` (with optional `cwd`), `question`, `web_fetch`, and `web_search` (keyless Exa unless `[web.search]` sets another provider or `none`). |
 | `plasma-kernel` | Sessions, prompt admission, step execution, crash/restart recovery, system prompt assembly, skills, compaction, subagents, and background task orchestration. |
 | `plasma-acp` | Foreground Agent Client Protocol (ACP v2) stdio server bridging ACP v2 session lifecycle and updates onto `plasma-kernel`. See [ACP](acp.md). |
-| `plasma-cli` | The `plasma` entrypoint: config loading, interactive launch, `run`/`ask`/`acp`, `doctor`, `mcp`, `login`, `update`, and utility subcommands. |
+| `plasma-gateway` | Foreground local HTTP gateway behind `plasma serve`: decodes OpenAI chat completions, Anthropic messages, or OpenAI responses requests into provider requests and streams replies back in the same dialect. See [Gateway](serve.md). |
+| `plasma-cli` | The `plasma` entrypoint: config loading, interactive launch, `run`/`ask`/`acp`/`serve`, `doctor`, `mcp`, `login`, `update`, and utility subcommands. |
 | `plasma-protocol` | Shared request, response, and event types across the in-process kernel boundary. |
 | `plasma-tui-core` | Pure `AppState` reducer (`Msg`, `Effect`) with zero I/O. |
 | `plasma-tui` | Terminal lifecycle, keyboard input, layout, rendering, background shell viewer, host telemetry sampling, and diagnostic logging. |

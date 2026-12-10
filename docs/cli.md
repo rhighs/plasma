@@ -1,6 +1,6 @@
 # CLI reference
 
-Running `plasma` opens the terminal UI in your current directory. `plasma run` and `plasma ask` execute a single prompt from the shell without launching the UI, and `plasma acp` serves Agent Client Protocol (ACP v2) over stdio. All modes execute inside one foreground process and write session logs locally. Run `plasma --help` or `plasma <command> --help` for full option lists.
+Running `plasma` opens the terminal UI in your current directory. `plasma run` and `plasma ask` execute a single prompt from the shell without launching the UI, `plasma acp` serves Agent Client Protocol (ACP v2) over stdio, and `plasma serve` runs a foreground local HTTP model gateway. All modes execute inside one foreground process; agent modes write session logs locally (`plasma serve` forwards provider calls only and keeps no sessions). Run `plasma --help` or `plasma <command> --help` for full option lists.
 
 `plasma sandbox` works in any directory. From home or outside a Git worktree, it starts empty and does not import host files. Use `plasma sandbox diff <id>` to export work from it. Inside a Git worktree it imports tracked files under the current directory and can apply changes back there. The sandbox input has a blue outline and the status bar shows its image.
 
@@ -51,6 +51,10 @@ plasma ask --dir ./src --max-chars 200 'What does this directory contain?'
 ```
 
 Tool calls execute directly without permission prompts.
+
+## Local model gateway
+
+`plasma serve` runs a foreground local HTTP gateway exposing your configured model providers as OpenAI chat completions (default), Anthropic messages, or OpenAI responses (`--api`). It forwards provider calls only — no agent loop, no tool execution, and no stored sessions. See [Gateway](serve.md).
 
 ## Configuration and maintenance
 

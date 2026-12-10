@@ -241,7 +241,7 @@ Effort labels (`[a-z0-9_-]`, max 32 chars; `off` aliases `none`) resolve in this
 
 On non-OpenRouter `openai-chat` gateways, models matching `gpt-*`, `o1*`, `o3*`, or `o4*` (excluding `gpt-oss*`) route to `/responses` automatically so reasoning summaries work out of the box. If `/responses` returns `404`, `405`, or an unsupported-endpoint `400`, Plasma retries once on `/chat/completions` and stays on chat for the remainder of the process. Set `wire` on a model entry to pin either endpoint explicitly.
 
-Credentials resolve from the configured env var first, then `~/.local/share/plasma/credentials/<provider>` (mode `0600`, never logged). `plasma login chatgpt` / `/connect chatgpt` writes `credentials/chatgpt.toml`; `/connect <provider> <key>` saves `credentials/<provider>`; `plasma doctor` prints provider sources, wires, URLs, and credential status.
+Credentials resolve from the configured env var first, then `~/.local/share/plasma/credentials/<provider>` (mode `0600`, never logged). `plasma login chatgpt` / `/connect chatgpt` writes `credentials/chatgpt.toml`; `/connect <provider> <key>` saves `credentials/<provider>`; `plasma doctor` prints provider sources, wires, URLs, and credential status. When exposing providers with `plasma serve`, `PLASMA_GATEWAY_KEY` sets the gateway API key without passing `--key` on the command line (see [Gateway](serve.md)).
 
 ## Skills
 

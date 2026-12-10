@@ -21,6 +21,7 @@ mod run;
 #[cfg(unix)]
 mod sandbox;
 mod secret;
+mod serve;
 mod update;
 
 const VERSION: &str = env!("PLASMA_VERSION");
@@ -60,6 +61,7 @@ fn main() -> ExitCode {
             Some("run") => run::exec(&args[1..]).await,
             Some("ask") => run::ask(&args[1..]).await,
             Some("acp") => acp::exec(&args[1..]).await,
+            Some("serve") => serve::exec(&args[1..]).await,
             Some("login") => login(&args[1..]).await,
             Some("logout") => logout(&args[1..]),
             Some("doctor") => {

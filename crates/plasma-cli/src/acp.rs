@@ -65,7 +65,10 @@ pub async fn exec(args: &[String]) -> Result<u8, String> {
     res.map(|()| 0)
 }
 
-fn validate_model(model: &str, providers: &[plasma_provider::Provider]) -> Result<(), String> {
+pub(crate) fn validate_model(
+    model: &str,
+    providers: &[plasma_provider::Provider],
+) -> Result<(), String> {
     let slug = crate::parse_model_slug(model)?;
     let Some(provider) = providers.iter().find(|p| p.name == slug.provider) else {
         return Err(format!(
@@ -89,7 +92,7 @@ fn validate_model(model: &str, providers: &[plasma_provider::Provider]) -> Resul
     Ok(())
 }
 
-fn spawn_signal_watcher(cancel: CancellationToken) {
+pub(crate) fn spawn_signal_watcher(cancel: CancellationToken) {
     tokio::spawn(async move {
         #[cfg(unix)]
         {
