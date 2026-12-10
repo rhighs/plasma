@@ -9,7 +9,7 @@ Run in fullscreen or inline mode via `[tui.terminal] screen`, `--inline`, or the
 Tool output defaults to `compact` in `/settings` across both modes: finished model `shell` and MCP calls render as a single clean header (with failure details when a command fails), while active calls display their live state and elapsed clock. Commands you type yourself in shell mode (`!` and `&`) keep their output preview. Switch to `full` in `/settings` to show previews by default.
 
 - **Fullscreen (default)**: Uses the terminal's alternate screen.
-  - **Scrolling**: Transcript fills the area above the composer and follows live output automatically. Scroll with `pageup` and `pagedown`; while scrolled back, the top composer border displays `↓ N rows below  latest (end)` and incoming chunks keep your viewport stable. Wrapped rows cache per width and message revision so frames re-wrap only changed items.
+  - **Scrolling and selection**: The composer and status bar stay pinned at the bottom while only the transcript scrolls above them, following live output automatically. Scroll with the mouse wheel / trackpad or `pageup` and `pagedown` (wheel events also scroll the hovered overlay, popup, agents panel, or `ShellView`); while scrolled back, the top composer border displays `↓ N rows below  latest (end)` and incoming chunks keep your viewport stable. Drag across transcript or draft text to highlight and copy content via OSC 52 without borders, gutters, or chrome (hold `Shift` or `Option` for native terminal selection). Wrapped rows cache per width and message revision so frames re-wrap only changed items.
   - **Expand/fold**: Press `ctrl+o` to expand or fold tool call details across the transcript.
   - **Background shell viewer**: Running background shell commands appear in the anchored tasks panel with distinct shell visuals (pulsing spinner, `$` prefix with shimmering command text, and `bg` badge). Opening a shell row from the tasks panel or `/tasks` enters the live `ShellView` stream viewer to read the full command and follow streaming output from the task log tail (up to 512 KiB). See [Tasks panel and background shell viewer](cheatsheet.md#tasks-panel-and-background-shell-viewer) for keys.
   - **Grouped runs**: Compact mode collapses consecutive finished calls into one line such as `● ran 2 commands, read 3 files  4.1s`. Press `ctrl+o` to expand individual calls; active calls remain visible underneath.
@@ -19,7 +19,7 @@ Tool output defaults to `compact` in `/settings` across both modes: finished mod
   - At the live prompt, your terminal emulator owns scrolling, search, and raw cell selection.
   - Streaming replies commit progressively line by line without clipping long responses.
   - Press `ctrl+o` to expand or fold uncommitted tool calls in place, `ctrl+l` to redraw the live screen, or switch **Screen** to `fullscreen` in `/settings`.
-  - Press `pageup` with an open session to inspect retained history inside an interactive scroll view (`pageup`, `pagedown`); press `esc` to return to the live prompt.
+  - Press `pageup` with an open session to inspect retained history inside an interactive scroll view (mouse wheel / trackpad, `pageup`, `pagedown`); press `esc` to return to the live prompt.
   - On exit (including `SIGTERM`, `SIGINT`, `SIGHUP`), Plasma erases its inline viewport and parks the cursor on the top cleared row; rows already pushed into terminal scrollback stay there.
 
 All frames use synchronized terminal updates and coalesce stream deltas to at most one draw per 16 ms.

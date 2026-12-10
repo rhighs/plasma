@@ -17,6 +17,7 @@ pub mod runtime;
 mod sandbox;
 pub mod sanitise;
 pub mod screen;
+pub mod select;
 pub mod shell_view;
 pub mod state;
 pub mod system_stats;

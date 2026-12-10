@@ -33,7 +33,7 @@ unicode-segmentation = "1.13"
 unicode-width = "0.2"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", default-features = false, features = ["std", "stdio", "fs"] }
+rustix = { version = "1", default-features = false, features = ["std", "stdio", "fs", "event"] }
 signal-hook = "0.3"
 
 [target.'cfg(unix)'.dev-dependencies]

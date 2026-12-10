@@ -436,3 +436,17 @@ fn link_split_rejects_non_http_urls_and_accepts_https() {
         );
     }
 }
+
+#[test]
+fn clipboard_sequence_encodes_osc52_with_standard_base64() {
+    assert_eq!(
+        terminal::clipboard_sequence("hello"),
+        "\x1b]52;c;aGVsbG8=\x07"
+    );
+    assert_eq!(terminal::clipboard_sequence("a"), "\x1b]52;c;YQ==\x07");
+    assert_eq!(terminal::clipboard_sequence("ab"), "\x1b]52;c;YWI=\x07");
+    assert_eq!(
+        terminal::clipboard_sequence("two\nlines"),
+        "\x1b]52;c;dHdvCmxpbmVz\x07"
+    );
+}

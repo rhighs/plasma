@@ -692,3 +692,84 @@ fn palette_latest_preserves_draft_selection_and_does_not_reemit_inline_history()
     }
     Ok(())
 }
+
+#[test]
+fn wheel_target_routes_pointer_to_active_panel_and_prefers_popup() {
+    use plasma_tui::runtime::{WheelTarget, wheel_target};
+    use ratatui::layout::Rect;
+
+    let area = Rect::new(0, 0, 80, 24);
+    let view = layout::viewport_with_pending(area, 2, 2, false, 3, 0);
+    let popup = Some(Rect::new(0, view.rule.y - 3, 80, 3));
+
+    assert_eq!(
+        wheel_target(view, popup, 5, view.tail.y),
+        Some(WheelTarget::Transcript)
+    );
+    assert_eq!(
+        wheel_target(view, popup, 5, view.rule.y - 1),
+        Some(WheelTarget::Popup)
+    );
+    assert_eq!(
+        wheel_target(view, None, 5, view.request.y),
+        Some(WheelTarget::Request)
+    );
+    assert_eq!(
+        wheel_target(view, None, 5, view.prompt.y),
+        Some(WheelTarget::Prompt)
+    );
+    assert_eq!(
+        wheel_target(view, None, 5, view.agents.y),
+        Some(WheelTarget::Agents)
+    );
+    assert_eq!(wheel_target(view, None, 5, view.status.y), None);
+}
+
+#[test]
+fn fullscreen_selection_copies_content_without_chrome_or_links() -> Test {
+    use plasma_tui::link;
+    use plasma_tui::select::{Prompt, Selection, selectable};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::layout::Rect;
+    use ratatui::text::{Line, Span};
+
+    let theme = Theme::new(ColorTier::Mono, GlyphTier::Blocks);
+    let area = Rect::new(0, 0, 60, 12);
+    let screen = Screen {
+        tail: vec![
+            Line::from(vec![
+                Span::raw("  "),
+                Span::raw("│ "),
+                Span::raw("first line"),
+            ]),
+            Line::from(vec![
+                Span::raw("  "),
+                Span::raw(link::mark("docs", "https://example.com")),
+                Span::raw(" end"),
+            ]),
+        ],
+        tail_from_top: true,
+        prompt: vec![Line::from(vec![Span::raw("› "), Span::raw("hello world")])],
+        status: Line::from("status row"),
+        ..Screen::default()
+    };
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height))?;
+    terminal.draw(|frame| render_screen(frame, &screen, theme))?;
+    let buffer = terminal.backend().buffer().clone();
+    let map = selectable(&screen, Prompt::Text, area);
+
+    assert!(Selection::start(&map, 0, area.height - 1).is_none());
+    assert!(Selection::start(&map, 0, 0).is_none());
+
+    let mut sel = Selection::start(&map, 4, 0).ok_or("transcript start")?;
+    sel.drag(&map, 20, 1);
+    assert_eq!(sel.text(&map, &buffer), "first line\ndocs end");
+
+    let view = layout::viewport_with_pending(area, 1, 0, false, 0, 0);
+    assert!(Selection::start(&map, 0, view.prompt.y).is_none());
+    let mut draft = Selection::start(&map, 4, view.prompt.y).ok_or("prompt start")?;
+    draft.drag(&map, 20, view.prompt.y);
+    assert_eq!(draft.text(&map, &buffer), "hello world");
+    Ok(())
+}

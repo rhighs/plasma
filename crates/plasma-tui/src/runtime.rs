@@ -11,7 +11,9 @@ pub use crate::screen::{
 };
 use crate::screen::{
     composer_contents_with_cursor, dialog_chrome, dialog_height, fullscreen_tail_with_banner,
+    popup_area,
 };
+use crate::select;
 use crate::terminal::{self, TerminalSession};
 use crate::theme::{ColorTier, TextRole, Theme};
 use crate::transcript::{self, Renderer};
@@ -21,7 +23,9 @@ use plasma_tui_core::{
     AppState, BlockId, BlockKind, Effect, Msg, Overlay, ScreenMode, prepare_paste, surface_rows,
     update,
 };
-use ratatui::crossterm::event::{self, KeyCode, KeyEvent, KeyEventKind};
+use ratatui::crossterm::event::{
+    self, KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEventKind,
+};
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
@@ -43,6 +47,7 @@ const MAX_OVERLAY_FILTER_CHARS: usize = 256;
 const REQUEST_GUARD: Duration = Duration::from_millis(500);
 const STATS_POLL: Duration = Duration::from_secs(5);
 const MAX_COALESCE_EXTRA: usize = 63;
+const WHEEL_ROWS: isize = 3;
 
 fn take_queued<T>(rx: &mut UnboundedReceiver<T>, remaining: &mut usize) -> Option<T> {
     if *remaining == 0 {
@@ -58,7 +63,10 @@ fn is_interactive_input(input: &Input) -> bool {
 }
 
 fn is_user_action(input: &Input) -> bool {
-    matches!(input, Input::Key(_) | Input::Paste(_))
+    matches!(
+        input,
+        Input::Key(_) | Input::Paste(_) | Input::Wheel(..) | Input::Mouse(..)
+    )
 }
 
 pub fn key_context(state: &AppState, popup: bool) -> KeyContext {
@@ -145,10 +153,60 @@ impl RequestGuard {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Press {
+    Down,
+    Drag,
+    Up,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WheelTarget {
+    Transcript,
+    Agents,
+    Request,
+    Prompt,
+    Popup,
+}
+
+pub fn wheel_target(
+    view: layout::Viewport,
+    popup: Option<Rect>,
+    column: u16,
+    row: u16,
+) -> Option<WheelTarget> {
+    let hit = |rect: Rect| {
+        rect.width > 0
+            && rect.height > 0
+            && column >= rect.x
+            && column < rect.right()
+            && row >= rect.y
+            && row < rect.bottom()
+    };
+    if popup.is_some_and(hit) {
+        return Some(WheelTarget::Popup);
+    }
+    if hit(view.tail) {
+        return Some(WheelTarget::Transcript);
+    }
+    if hit(view.agents) {
+        return Some(WheelTarget::Agents);
+    }
+    if hit(view.request) {
+        return Some(WheelTarget::Request);
+    }
+    if hit(view.prompt) {
+        return Some(WheelTarget::Prompt);
+    }
+    None
+}
+
 #[derive(Debug, Clone)]
 enum Input {
     Key(KeyEvent),
     Paste(String),
+    Wheel(isize, u16, u16),
+    Mouse(Press, u16, u16),
     Resize,
     Focus(bool),
 }
@@ -491,9 +549,13 @@ pub(crate) struct Runtime {
     inbox: UnboundedReceiver<Msg>,
     inputs: UnboundedReceiver<Input>,
     input_stop: Arc<std::sync::atomic::AtomicBool>,
+    #[cfg(unix)]
+    input_wake: Option<std::io::PipeWriter>,
     input_thread: Option<std::thread::JoinHandle<()>>,
     effect_tx: UnboundedSender<Msg>,
     ordered_tx: UnboundedSender<(Effect, Option<LocationQuery>)>,
+    ordered_task: Option<tokio::task::JoinHandle<()>>,
+    effect_tasks: tokio::task::JoinSet<()>,
     inflight: Arc<Mutex<HashMap<String, bool>>>,
     effects: Vec<Effect>,
     sandbox: Option<crate::sandbox::Sandbox>,
@@ -523,6 +585,11 @@ pub(crate) struct Runtime {
     reemit_all: bool,
     history_view: bool,
     shell_view: Option<crate::shell_view::ShellView>,
+    mouse_view: Option<layout::Viewport>,
+    popup_area: Option<Rect>,
+    select_map: select::Map,
+    selection: Option<select::Selection>,
+    last_buffer: Option<ratatui::buffer::Buffer>,
     last_width: u16,
     last_height: u16,
     terminal_title: bool,
@@ -608,9 +675,17 @@ impl Runtime {
         let (inbox_tx, inbox) = tokio::sync::mpsc::unbounded_channel();
         let (input_tx, inputs) = tokio::sync::mpsc::unbounded_channel();
         let input_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        #[cfg(unix)]
+        let (wake_rx, input_wake) = match std::io::pipe() {
+            Ok((rx, tx)) => (Some(rx), Some(tx)),
+            Err(_) => (None, None),
+        };
+        #[cfg(unix)]
+        let input_thread = Some(spawn_input(input_tx, Arc::clone(&input_stop), wake_rx));
+        #[cfg(not(unix))]
         let input_thread = Some(spawn_input(input_tx, Arc::clone(&input_stop)));
         let client = Arc::new(client);
-        let ordered_tx = spawn_ordered(Arc::clone(&client), inbox_tx.clone());
+        let (ordered_tx, ordered_task) = spawn_ordered(Arc::clone(&client), inbox_tx.clone());
         let mut state = AppState {
             sandbox: sandbox.is_some().then(|| args.sandbox.clone()).flatten(),
             keybinds: keymap.labels(),
@@ -645,8 +720,12 @@ impl Runtime {
             inbox,
             inputs,
             input_stop,
+            #[cfg(unix)]
+            input_wake,
             input_thread,
             ordered_tx,
+            ordered_task: Some(ordered_task),
+            effect_tasks: tokio::task::JoinSet::new(),
             effect_tx: inbox_tx,
             inflight: Arc::default(),
             effects,
@@ -677,6 +756,11 @@ impl Runtime {
             reemit_all: false,
             history_view: false,
             shell_view: None,
+            mouse_view: None,
+            popup_area: None,
+            select_map: select::Map::default(),
+            selection: None,
+            last_buffer: None,
             last_width: 80,
             last_height: 24,
             terminal_title: config.terminal.title.unwrap_or(false),
@@ -795,6 +879,9 @@ impl Runtime {
                 next_tick = next_tick.min(now + draw_wait(now.duration_since(self.drawn)));
             }
             self.spawn_effects();
+            if self.quit {
+                break Ok(());
+            }
             if frame && (self.dirty || ticked.is_some()) {
                 let size = match self.terminal.read_size() {
                     Ok(size) => size,
@@ -816,16 +903,19 @@ impl Runtime {
                     }
                 }
             }
-            if self.quit {
-                break Ok(());
-            }
         };
         update(&mut self.state, Msg::Shutdown);
         if let Some(task) = self.stats_task.take() {
             task.abort();
         }
+        if let Some(task) = self.ordered_task.take() {
+            task.abort();
+        }
+        self.effect_tasks.abort_all();
         self.input_stop
             .store(true, std::sync::atomic::Ordering::Release);
+        #[cfg(unix)]
+        drop(self.input_wake.take());
         self.inputs.close();
         if let Some(handle) = self.input_thread.take() {
             let _ = handle.join();
@@ -865,13 +955,20 @@ impl Runtime {
     }
 
     fn on_input(&mut self, input: Input) {
-        if matches!(input, Input::Key(_) | Input::Paste(_)) && !self.focused {
+        if matches!(
+            input,
+            Input::Key(_) | Input::Paste(_) | Input::Wheel(..) | Input::Mouse(..)
+        ) && !self.focused
+        {
             self.focused = true;
             self.write_title(false);
             self.dirty = true;
         }
         match input {
             Input::Key(key) => {
+                if self.selection.take().is_some() {
+                    self.dirty = true;
+                }
                 self.watch_request();
                 let Some(held) = self.guard.key_guard(key, Instant::now()) else {
                     return;
@@ -893,14 +990,20 @@ impl Runtime {
                 }
             }
             Input::Paste(text) => {
+                if self.selection.take().is_some() {
+                    self.dirty = true;
+                }
                 self.watch_request();
                 if !self.guard.undrawn {
                     self.guard_held = self.guard.holds(Instant::now());
                     self.paste(&text);
                 }
             }
+            Input::Wheel(delta, column, row) => self.wheel(delta, column, row),
+            Input::Mouse(press, column, row) => self.mouse(press, column, row),
             Input::Resize => {
                 self.keys.cancel();
+                self.selection = None;
                 self.page_rows = 0;
                 self.dirty = true;
             }
@@ -1592,6 +1695,7 @@ impl Runtime {
                 return;
             }
             self.history_view = true;
+            self.terminal.set_inline_mouse(true);
             if self.page_rows == 0 {
                 self.page_rows = self.effective_page_rows();
             }
@@ -1608,6 +1712,101 @@ impl Runtime {
         self.send(Msg::ScrollTranscript { delta });
         if self.state.scroll.at_top() {
             self.send(Msg::LoadOlder);
+        }
+    }
+
+    fn wheel(&mut self, delta: isize, column: u16, row: u16) {
+        if self.selection.take().is_some() {
+            self.dirty = true;
+        }
+        if let Some(view) = &mut self.shell_view {
+            view.scroll.scroll(delta);
+            self.dirty = true;
+            return;
+        }
+        if self.history_view {
+            self.scroll_transcript(delta);
+            return;
+        }
+        if self.mode != ScreenMode::Fullscreen {
+            return;
+        }
+        if !self.state.overlays.is_empty() {
+            self.send(Msg::OverlayMove {
+                delta: delta.signum(),
+            });
+            return;
+        }
+        let target = self
+            .mouse_view
+            .and_then(|view| wheel_target(view, self.popup_area, column, row));
+        match target {
+            Some(WheelTarget::Popup) => {
+                if let Some(popup) = &mut self.view.popup {
+                    popup.move_selection(delta.signum());
+                    self.dirty = true;
+                }
+            }
+            Some(WheelTarget::Agents) => {
+                let panel = agents::panel(&self.state);
+                let budget = self.view.agent_space.map_or(0, |(rows, _)| rows);
+                let max_start = panel.agents.len().saturating_sub(usize::from(budget));
+                self.view.agent_scroll = self
+                    .view
+                    .agent_scroll
+                    .saturating_add_signed(delta.signum())
+                    .min(max_start);
+                self.dirty = true;
+            }
+            Some(WheelTarget::Request) => {
+                self.focus_form(delta.signum());
+            }
+            Some(WheelTarget::Prompt) if self.form_id().is_some() => {
+                self.focus_form(delta.signum());
+            }
+            Some(WheelTarget::Transcript | WheelTarget::Prompt) | None => {
+                if self.state.home_visible() {
+                    self.send(Msg::HomeMove {
+                        delta: delta.signum(),
+                    });
+                } else {
+                    self.scroll_transcript(delta);
+                }
+            }
+        }
+    }
+
+    fn mouse(&mut self, press: Press, column: u16, row: u16) {
+        if self.mode != ScreenMode::Fullscreen || self.shell_view.is_some() {
+            return;
+        }
+        match press {
+            Press::Down => {
+                self.selection = select::Selection::start(&self.select_map, column, row);
+                self.dirty = true;
+            }
+            Press::Drag => {
+                if let Some(selection) = &mut self.selection {
+                    selection.drag(&self.select_map, column, row);
+                    self.dirty = true;
+                }
+            }
+            Press::Up => {
+                if let Some(selection) = self.selection.take() {
+                    if !selection.is_empty()
+                        && let Some(buffer) = &self.last_buffer
+                    {
+                        let copied = selection.text(&self.select_map, buffer);
+                        if !copied.is_empty() && terminal::write_clipboard(&copied).is_ok() {
+                            self.send(Msg::Notice {
+                                text: "copied".to_string(),
+                                error: false,
+                            });
+                        }
+                    }
+                    self.dirty = true;
+                }
+            }
         }
     }
 
@@ -1955,6 +2154,7 @@ impl Runtime {
     }
 
     fn spawn_effects(&mut self) {
+        while self.effect_tasks.try_join_next().is_some() {}
         for effect in std::mem::take(&mut self.effects) {
             if self.sandbox.is_some()
                 && let Some(msg) = crate::sandbox::intercept(&effect)
@@ -1969,7 +2169,7 @@ impl Runtime {
                 }
                 Effect::Quit => {
                     self.quit = true;
-                    continue;
+                    return;
                 }
                 Effect::PersistSettings(settings) => {
                     self.apply_settings(&settings);
@@ -2001,7 +2201,7 @@ impl Runtime {
             let location = self.location.clone();
             let tx = self.effect_tx.clone();
             let inflight = Arc::clone(&self.inflight);
-            tokio::spawn(async move {
+            self.effect_tasks.spawn(async move {
                 loop {
                     let msg = wiring::execute(&client, location.as_ref(), effect.clone()).await;
                     let _ = tx.send(msg);
@@ -2050,6 +2250,11 @@ impl Runtime {
             let _ = self.terminal.clear_scrollback();
         }
         self.renderer.reset();
+        self.selection = None;
+        self.select_map = select::Map::default();
+        self.last_buffer = None;
+        self.mouse_view = None;
+        self.popup_area = None;
         self.page_rows = 0;
         self.emitted = None;
         self.banner_committed = false;
@@ -2263,13 +2468,33 @@ impl Runtime {
                 theme,
             ));
         }
-        self.terminal
-            .terminal_mut()
-            .draw(|frame| render_screen(frame, &screen, theme))?;
+        self.mouse_view = Some(view);
+        self.popup_area = popup_area(area, view.rule.y, screen.popup.len());
+        let prompt_copy = if self.state.overlays.is_empty() && self.form_id().is_none() {
+            select::Prompt::Text
+        } else {
+            select::Prompt::Chrome
+        };
+        self.select_map = select::selectable(&screen, prompt_copy, area);
+        let select_map = &self.select_map;
+        let selection = self.selection;
+        let mut snapshot = None;
+        self.terminal.terminal_mut().draw(|frame| {
+            render_screen(frame, &screen, theme);
+            snapshot = Some(frame.buffer_mut().clone());
+            if let Some(sel) = selection
+                && !sel.is_empty()
+            {
+                sel.paint(select_map, frame.buffer_mut());
+            }
+        })?;
+        self.last_buffer = snapshot;
         Ok(())
     }
 
     fn draw_inline(&mut self, size: ratatui::layout::Size) -> io::Result<()> {
+        self.terminal
+            .set_inline_mouse(self.shell_view.is_some() || self.history_view);
         let width = size.width;
         self.last_width = width;
         self.last_height = size.height;
@@ -3162,10 +3387,13 @@ fn rerun(inflight: &Mutex<HashMap<String, bool>>, k: &str) -> bool {
 fn spawn_ordered(
     client: Arc<Client>,
     tx: UnboundedSender<Msg>,
-) -> UnboundedSender<(Effect, Option<LocationQuery>)> {
+) -> (
+    UnboundedSender<(Effect, Option<LocationQuery>)>,
+    tokio::task::JoinHandle<()>,
+) {
     let (ordered_tx, mut ordered) =
         tokio::sync::mpsc::unbounded_channel::<(Effect, Option<LocationQuery>)>();
-    tokio::spawn(async move {
+    let handle = tokio::spawn(async move {
         while let Some((effect, location)) = ordered.recv().await {
             if tx.is_closed() {
                 break;
@@ -3176,12 +3404,86 @@ fn spawn_ordered(
             }
         }
     });
-    ordered_tx
+    (ordered_tx, handle)
+}
+
+#[cfg(unix)]
+enum InputWait {
+    Ready,
+    Timeout,
+    Stop,
+}
+
+#[cfg(unix)]
+fn wait_for_input(wake_rx: Option<&std::io::PipeReader>) -> InputWait {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use std::os::fd::AsFd;
+
+    let stdin = io::stdin();
+    let timeout = Timespec {
+        tv_sec: 0,
+        tv_nsec: 50_000_000,
+    };
+    let wake_fd = wake_rx.map_or_else(|| stdin.as_fd(), AsFd::as_fd);
+    let mut fds = [
+        PollFd::new(&stdin, PollFlags::IN),
+        PollFd::new(&wake_fd, PollFlags::IN),
+    ];
+    let watched = if wake_rx.is_some() {
+        &mut fds[..]
+    } else {
+        &mut fds[..1]
+    };
+    match poll(watched, Some(&timeout)) {
+        Ok(_) => {
+            if wake_rx.is_some() && !watched[1].revents().is_empty() {
+                return InputWait::Stop;
+            }
+            let revents = watched[0].revents();
+            if revents.contains(PollFlags::IN) {
+                InputWait::Ready
+            } else if revents.intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL) {
+                InputWait::Stop
+            } else {
+                InputWait::Timeout
+            }
+        }
+        Err(rustix::io::Errno::INTR) => InputWait::Timeout,
+        Err(_) => InputWait::Ready,
+    }
+}
+
+fn send_event(tx: &UnboundedSender<Input>, ev: event::Event) -> bool {
+    match ev {
+        event::Event::Key(key) => tx.send(Input::Key(key)).is_ok(),
+        event::Event::Paste(text) => tx.send(Input::Paste(text)).is_ok(),
+        event::Event::Resize(_, _) => tx.send(Input::Resize).is_ok(),
+        event::Event::FocusGained => tx.send(Input::Focus(true)).is_ok(),
+        event::Event::FocusLost => tx.send(Input::Focus(false)).is_ok(),
+        event::Event::Mouse(mouse) => {
+            let input = match mouse.kind {
+                MouseEventKind::ScrollUp => Input::Wheel(-WHEEL_ROWS, mouse.column, mouse.row),
+                MouseEventKind::ScrollDown => Input::Wheel(WHEEL_ROWS, mouse.column, mouse.row),
+                MouseEventKind::Down(MouseButton::Left) => {
+                    Input::Mouse(Press::Down, mouse.column, mouse.row)
+                }
+                MouseEventKind::Drag(MouseButton::Left) => {
+                    Input::Mouse(Press::Drag, mouse.column, mouse.row)
+                }
+                MouseEventKind::Up(MouseButton::Left) => {
+                    Input::Mouse(Press::Up, mouse.column, mouse.row)
+                }
+                _ => return true,
+            };
+            tx.send(input).is_ok()
+        }
+    }
 }
 
 fn spawn_input(
     tx: UnboundedSender<Input>,
     stop: Arc<std::sync::atomic::AtomicBool>,
+    #[cfg(unix)] wake_rx: Option<std::io::PipeReader>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         while !tx.is_closed() && !stop.load(std::sync::atomic::Ordering::Acquire) {
@@ -3189,9 +3491,45 @@ fn spawn_input(
                 std::thread::sleep(Duration::from_millis(5));
                 continue;
             }
+            #[cfg(unix)]
+            let poll_timeout = {
+                let buffered = {
+                    let _guard = terminal::lock_io();
+                    match event::poll(Duration::ZERO) {
+                        Ok(true) => Some(event::read()),
+                        Ok(false) => None,
+                        Err(_) => break,
+                    }
+                };
+                if let Some(ready) = buffered {
+                    match ready {
+                        Ok(ev) => {
+                            if !send_event(&tx, ev) {
+                                break;
+                            }
+                            continue;
+                        }
+                        Err(_) => break,
+                    }
+                }
+                match wait_for_input(wake_rx.as_ref()) {
+                    InputWait::Stop => break,
+                    InputWait::Timeout => continue,
+                    InputWait::Ready => Duration::from_millis(5),
+                }
+            };
+            #[cfg(not(unix))]
+            let poll_timeout = Duration::from_millis(10);
+            if stop.load(std::sync::atomic::Ordering::Acquire) {
+                break;
+            }
+            if terminal::io_waiting() {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
             let ready = {
                 let _guard = terminal::lock_io();
-                match event::poll(Duration::from_millis(50)) {
+                match event::poll(poll_timeout) {
                     Ok(true) => Some(event::read()),
                     Ok(false) => None,
                     Err(_) => break,
@@ -3201,32 +3539,11 @@ fn spawn_input(
                 continue;
             };
             match ready {
-                Ok(event::Event::Key(key)) => {
-                    if tx.send(Input::Key(key)).is_err() {
+                Ok(ev) => {
+                    if !send_event(&tx, ev) {
                         break;
                     }
                 }
-                Ok(event::Event::Paste(text)) => {
-                    if tx.send(Input::Paste(text)).is_err() {
-                        break;
-                    }
-                }
-                Ok(event::Event::Resize(_, _)) => {
-                    if tx.send(Input::Resize).is_err() {
-                        break;
-                    }
-                }
-                Ok(event::Event::FocusGained) => {
-                    if tx.send(Input::Focus(true)).is_err() {
-                        break;
-                    }
-                }
-                Ok(event::Event::FocusLost) => {
-                    if tx.send(Input::Focus(false)).is_err() {
-                        break;
-                    }
-                }
-                Ok(event::Event::Mouse(_)) => {}
                 Err(_) => break,
             }
         }

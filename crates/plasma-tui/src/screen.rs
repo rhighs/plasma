@@ -286,14 +286,24 @@ fn render_border(
     );
 }
 
-fn window_rows(lines: &[Line<'static>], cursor: usize, height: u16) -> Vec<Line<'static>> {
+pub(crate) fn prompt_window_start(len: usize, cursor: Option<usize>, height: u16) -> usize {
     let height = usize::from(height);
-    if lines.len() <= height || height == 0 {
-        return lines[..lines.len().min(height)].to_vec();
+    if len <= height || height == 0 {
+        return 0;
     }
-    let cursor = cursor.min(lines.len() - 1);
-    let end = (cursor + 1).max(height).min(lines.len());
-    let start = end.saturating_sub(height);
+    match cursor {
+        Some(cursor) => {
+            let cursor = cursor.min(len - 1);
+            let end = (cursor + 1).max(height).min(len);
+            end.saturating_sub(height)
+        }
+        None => len.saturating_sub(height),
+    }
+}
+
+fn window_rows(lines: &[Line<'static>], cursor: usize, height: u16) -> Vec<Line<'static>> {
+    let start = prompt_window_start(lines.len(), Some(cursor), height);
+    let end = start.saturating_add(usize::from(height)).min(lines.len());
     lines[start..end].to_vec()
 }
 
@@ -307,7 +317,7 @@ fn head_rows(lines: &[Line<'static>], height: u16) -> Vec<Line<'static>> {
     lines.iter().take(usize::from(height)).cloned().collect()
 }
 
-fn popup_area(area: Rect, rule_y: u16, rows: usize) -> Option<Rect> {
+pub(crate) fn popup_area(area: Rect, rule_y: u16, rows: usize) -> Option<Rect> {
     if rows == 0 {
         return None;
     }

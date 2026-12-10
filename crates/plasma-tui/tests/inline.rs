@@ -56,11 +56,15 @@ fn setup_turns_capabilities_on_and_restore_turns_them_off() {
     let full = legacy.with_fullscreen(true);
     assert!(full.startup().starts_with(terminal::ALT_SCREEN_ON));
     assert!(
-        !full.startup().contains("?1000h"),
-        "fullscreen startup leaves the mouse to the terminal"
+        full.startup().contains(terminal::MOUSE_ON),
+        "fullscreen startup captures wheel and drag selection"
     );
+    assert!(
+        !full.startup().contains("?1003h"),
+        "fullscreen avoids all-motion hover tracking"
+    );
+    assert!(full.restore().contains(terminal::MOUSE_OFF));
     assert!(full.restore().ends_with(terminal::ALT_SCREEN_OFF));
-    assert!(!full.restore().contains("?1000l"));
 
     let clear = terminal::CLEAR_ALL;
     assert!(clear.find("\x1b[2J") < clear.find("\x1b[3J"));

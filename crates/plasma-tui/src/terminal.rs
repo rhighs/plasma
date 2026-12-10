@@ -43,11 +43,17 @@ pub const KEYBOARD_ON: &str = "\x1b[>1u";
 pub const KEYBOARD_OFF: &str = "\x1b[<u";
 pub const ALT_SCREEN_ON: &str = "\x1b[?1049h";
 pub const ALT_SCREEN_OFF: &str = "\x1b[?1049l";
+pub const MOUSE_ON: &str = "\x1b[?1000h\x1b[?1002h\x1b[?1006h";
+pub const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1002l\x1b[?1000l";
+pub const HISTORY_MOUSE_ON: &str = "\x1b[?1000h\x1b[?1006h";
+pub const HISTORY_MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1000l";
 pub const CURSOR_ON: &str = "\x1b[?25h";
 pub const CURSOR_OFF: &str = "\x1b[?25l";
 pub const CLEAR_ALL: &str = "\x1b[2J\x1b[H\x1b[3J";
 pub const TITLE_PUSH: &str = "\x1b[22;0t";
 pub const TITLE_POP: &str = "\x1b[23;0t";
+pub const OSC52_PREFIX: &str = "\x1b]52;c;";
+pub const OSC52_SUFFIX: &str = "\x07";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Setup {
@@ -81,6 +87,7 @@ impl Setup {
         let mut sequence = String::new();
         if self.fullscreen {
             sequence.push_str(ALT_SCREEN_ON);
+            sequence.push_str(MOUSE_ON);
         }
         if self.bracketed_paste {
             sequence.push_str(BRACKETED_PASTE_ON);
@@ -113,10 +120,49 @@ impl Setup {
             sequence.push_str(BRACKETED_PASTE_OFF);
         }
         if self.fullscreen {
+            sequence.push_str(MOUSE_OFF);
             sequence.push_str(ALT_SCREEN_OFF);
         }
         sequence
     }
+}
+
+pub fn clipboard_sequence(text: &str) -> String {
+    format!(
+        "{OSC52_PREFIX}{}{OSC52_SUFFIX}",
+        base64_encode(text.as_bytes())
+    )
+}
+
+pub fn write_clipboard(text: &str) -> io::Result<()> {
+    let sequence = clipboard_sequence(text);
+    let mut stdout = io::stdout();
+    stdout.write_all(sequence.as_bytes())?;
+    stdout.flush()
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = chunk.get(1).copied().map_or(0, u32::from);
+        let b2 = chunk.get(2).copied().map_or(0, u32::from);
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(char::from(TABLE[((triple >> 18) & 0x3f) as usize]));
+        out.push(char::from(TABLE[((triple >> 12) & 0x3f) as usize]));
+        if chunk.len() > 1 {
+            out.push(char::from(TABLE[((triple >> 6) & 0x3f) as usize]));
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(char::from(TABLE[(triple & 0x3f) as usize]));
+        } else {
+            out.push('=');
+        }
+    }
+    out
 }
 
 pub fn is_remote_with(get: &impl Fn(&str) -> Option<String>) -> bool {
@@ -364,6 +410,7 @@ static TOP_FILLED: AtomicU32 = AtomicU32::new(0);
 static WELCOME_ROWS: AtomicU32 = AtomicU32::new(0);
 static LIVE_TOP_END: AtomicU32 = AtomicU32::new(0);
 static ACTIVE: Mutex<Option<Setup>> = Mutex::new(None);
+static INLINE_MOUSE: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
 static FORCE_EXIT: AtomicBool = AtomicBool::new(true);
 
@@ -445,7 +492,11 @@ pub fn restore_now(setup: Setup) {
         inserted = inserted.max(top_y);
     }
     let welcome = u16::try_from(WELCOME_ROWS.swap(0, Ordering::Relaxed)).unwrap_or(u16::MAX);
+    let inline_mouse = INLINE_MOUSE.swap(false, Ordering::AcqRel);
     let mut stdout = io::stdout();
+    if inline_mouse && !setup.fullscreen {
+        let _ = stdout.write_all(HISTORY_MOUSE_OFF.as_bytes());
+    }
     let _ =
         stdout.write_all(restore_sequence_with_welcome(setup, top, inserted, welcome).as_bytes());
     let _ = stdout.flush();
@@ -830,6 +881,24 @@ impl TerminalSession {
 
     pub fn mode(&self) -> ScreenMode {
         self.mode
+    }
+
+    pub fn set_inline_mouse(&mut self, enabled: bool) {
+        if self.mode != ScreenMode::Inline || self.restored {
+            return;
+        }
+        let prev = INLINE_MOUSE.swap(enabled, Ordering::AcqRel);
+        if prev == enabled {
+            return;
+        }
+        let seq = if enabled {
+            HISTORY_MOUSE_ON
+        } else {
+            HISTORY_MOUSE_OFF
+        };
+        let mut stdout = io::stdout();
+        let _ = stdout.write_all(seq.as_bytes());
+        let _ = stdout.flush();
     }
 
     fn screen(mode: ScreenMode, size: Size, height: u16) -> io::Result<Screen> {
