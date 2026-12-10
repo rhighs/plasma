@@ -34,7 +34,7 @@
 
 ## Install
 
-Prebuilt binaries for macOS and GNU libc Linux (musl Linux: build from source with [Rust](https://rustup.rs)):
+Prebuilt binaries for macOS, GNU libc Linux, and Android ([Termux](docs/termux.md)) (musl Linux: build from source with [Rust](https://rustup.rs)):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/rhighs/plasma/main/install.sh | sh
@@ -52,7 +52,7 @@ From source:
 git clone https://github.com/rhighs/plasma && cd plasma && ./install.sh
 ```
 
-Installs to `~/.local/share/plasma/bin` with a symlink at `~/.local/bin/plasma` (override with `XDG_DATA_HOME`, `PLASMA_INSTALL_DIR`, or `PLASMA_BIN_DIR`).
+Installs to `~/.local/share/plasma/bin` with a symlink at `~/.local/bin/plasma` (`$PREFIX/bin/plasma` on Termux; override with `XDG_DATA_HOME`, `PLASMA_INSTALL_DIR`, or `PLASMA_BIN_DIR`).
 
 ## Quickstart
 

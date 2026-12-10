@@ -241,6 +241,14 @@ fn target_triple() -> Result<&'static str, String> {
     {
         Ok("aarch64-unknown-linux-gnu")
     }
+    #[cfg(all(target_os = "android", target_arch = "aarch64"))]
+    {
+        Ok("aarch64-linux-android")
+    }
+    #[cfg(all(target_os = "android", target_arch = "x86_64"))]
+    {
+        Ok("x86_64-linux-android")
+    }
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
     {
         Ok("x86_64-pc-windows-msvc")
@@ -254,6 +262,8 @@ fn target_triple() -> Result<&'static str, String> {
         all(target_os = "macos", target_arch = "x86_64"),
         all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
         all(target_os = "linux", target_arch = "aarch64", target_env = "gnu"),
+        all(target_os = "android", target_arch = "aarch64"),
+        all(target_os = "android", target_arch = "x86_64"),
         all(target_os = "windows", target_arch = "x86_64"),
         all(target_os = "windows", target_arch = "aarch64"),
     )))]
@@ -454,8 +464,13 @@ async fn update_from_release(
         .iter()
         .find(|a| a.name == asset_name)
         .ok_or_else(|| {
+            let hint = if channel == Channel::Stable {
+                "; try `plasma update --channel dev`"
+            } else {
+                ""
+            };
             format!(
-                "release {} has no asset `{asset_name}` for this platform",
+                "release {} has no asset `{asset_name}` for this platform{hint}",
                 release.tag_name
             )
         })?;
@@ -683,24 +698,40 @@ async fn resolve_target_dir(repo: &Path) -> PathBuf {
     repo.join("target")
 }
 
-fn install_dirs() -> Result<(PathBuf, PathBuf), String> {
-    let install_dir = crate::env_path("PLASMA_INSTALL_DIR")
-        .or_else(|| plasma_store::default_dir().map(|d| d.join("bin")))
+fn resolve_install_dirs(
+    windows: bool,
+    android: bool,
+    get: impl Fn(&str) -> Option<PathBuf>,
+    home: Option<PathBuf>,
+    default_data: Option<PathBuf>,
+) -> Result<(PathBuf, PathBuf), String> {
+    let install_dir = get("PLASMA_INSTALL_DIR")
+        .or_else(|| default_data.map(|d| d.join("bin")))
         .ok_or("set HOME or PLASMA_INSTALL_DIR")?;
-    let bin_dir = crate::env_path("PLASMA_BIN_DIR")
+    let bin_dir = get("PLASMA_BIN_DIR")
         .or_else(|| {
-            if cfg!(windows) {
+            if windows {
                 Some(install_dir.clone())
-            } else if crate::env_path("TERMUX_VERSION").is_some()
-                && let Some(prefix) = crate::env_path("PREFIX")
+            } else if (android || get("TERMUX_VERSION").is_some())
+                && let Some(prefix) = get("PREFIX")
             {
                 Some(prefix.join("bin"))
             } else {
-                plasma_store::home_dir().map(|h| h.join(".local/bin"))
+                home.map(|h| h.join(".local/bin"))
             }
         })
         .ok_or("set HOME or PLASMA_BIN_DIR")?;
     Ok((install_dir, bin_dir))
+}
+
+fn install_dirs() -> Result<(PathBuf, PathBuf), String> {
+    resolve_install_dirs(
+        cfg!(windows),
+        cfg!(target_os = "android"),
+        crate::env_path,
+        plasma_store::home_dir(),
+        plasma_store::default_dir(),
+    )
 }
 
 fn codesign_policy() -> CodesignPolicy {
@@ -1105,6 +1136,59 @@ mod tests {
         ] {
             assert!(parse_args(&a(bad)).is_err(), "{bad:?}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn resolve_install_dirs_prefers_termux_prefix_and_respects_overrides() -> Result<(), String> {
+        let home = PathBuf::from("/data/data/com.termux/files/home");
+        let data = home.join(".local/share/plasma");
+        let prefix = PathBuf::from("/data/data/com.termux/files/usr");
+
+        let (install_dir, bin_dir) = resolve_install_dirs(
+            false,
+            false,
+            |k| match k {
+                "TERMUX_VERSION" => Some(PathBuf::from("0.118.3")),
+                "PREFIX" => Some(prefix.clone()),
+                _ => None,
+            },
+            Some(home.clone()),
+            Some(data.clone()),
+        )?;
+        assert_eq!(install_dir, data.join("bin"));
+        assert_eq!(bin_dir, prefix.join("bin"));
+
+        let (_, android_bin) = resolve_install_dirs(
+            false,
+            true,
+            |k| (k == "PREFIX").then(|| prefix.clone()),
+            Some(home.clone()),
+            Some(data.clone()),
+        )?;
+        assert_eq!(android_bin, prefix.join("bin"));
+
+        let (_, override_bin) = resolve_install_dirs(
+            false,
+            true,
+            |k| match k {
+                "PLASMA_BIN_DIR" => Some(home.join("custom-bin")),
+                "PREFIX" => Some(prefix.clone()),
+                _ => None,
+            },
+            Some(home.clone()),
+            Some(data),
+        )?;
+        assert_eq!(override_bin, home.join("custom-bin"));
+
+        let (_, unix_bin) = resolve_install_dirs(
+            false,
+            false,
+            |k| (k == "PREFIX").then(|| PathBuf::from("/usr/local")),
+            Some(PathBuf::from("/home/dev")),
+            Some(PathBuf::from("/home/dev/.local/share/plasma")),
+        )?;
+        assert_eq!(unix_bin, PathBuf::from("/home/dev/.local/bin"));
         Ok(())
     }
 }

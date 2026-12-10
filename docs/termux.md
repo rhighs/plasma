@@ -1,12 +1,28 @@
 # Termux (Android)
 
-Plasma targets [Termux](https://termux.dev) on 64-bit ARM Android. It follows Linux behavior with a few platform adaptations:
+Plasma targets [Termux](https://termux.dev) on 64-bit ARM and x86_64 Android. It follows Linux behavior with a few platform adaptations:
 
 - URLs open via `termux-open-url` (from `termux-tools`) unless `$BROWSER` is set.
 - Atomic file writes preserve permissions in-process via `std::fs::set_permissions` (no external `cp` subprocess). Workspace disk space uses `statvfs` directly with no external `df` subprocess.
 - Store locks call `flock` directly because Rust's `File::try_lock` is unavailable on Android.
 - When `TERMUX_VERSION` is set locally (without `SSH_TTY`), startup skips the Kitty keyboard protocol probe (`CSI ? u`).
 - Keep Termux active while turns run. Use `termux-wake-lock` before locking the screen during long tasks.
+
+## Install
+
+Prebuilt Android binaries (API 24+):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/rhighs/plasma/main/install.sh | sh
+```
+
+Rolling builds from `main`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/rhighs/plasma/main/install.sh | PLASMA_CHANNEL=dev sh
+```
+
+The installer places `plasma` in `~/.local/share/plasma/bin/plasma` and links `$PREFIX/bin/plasma` (already on Termux's `PATH`). If the latest tagged release has no Android tarball yet, `install.sh` falls back to `dev`. Run `plasma update` to upgrade later.
 
 ## Small and mobile screens
 
@@ -25,7 +41,7 @@ Phone terminals commonly sit at 32 to 60 columns wide and shrink to 10 to 18 row
 - **ARM64:** A native ARM64 Ubuntu runner executes the ARM64 binary in [Termux's container](https://github.com/termux/termux-docker). This checks the Android loader and Termux userspace on a Linux host kernel, not the Android app sandbox.
 - **x86_64:** A hardware-accelerated Android 11 emulator installs the checksum-pinned Termux debug APK and starts the app to unpack its bootstrap. `adb shell run-as com.termux` runs the x86_64 binary as the app user with the Termux shell and prefix. It does not open an interactive Plasma session.
 
-Each runtime job checks `plasma --version` and writes and reads back a config value in a fresh home directory. A successful build alone is not a runtime result. Neither runtime job tests an ARM64 Android device, an on-device build, soft-keyboard resizing, IME input, touch selection, or `termux-open-url`. Desktop layout and PTY tests cover narrow screens and `TERMUX_VERSION` startup detection separately.
+Each runtime job checks `plasma --version` and writes and reads back a config value in a fresh home directory. The `release` workflow also builds API 24 release tarballs for `aarch64-linux-android` and `x86_64-linux-android` and installs and runs the ARM64 tarball with `install.sh` in the Termux container before publishing. A successful build alone is not a runtime result. Neither runtime job tests an ARM64 Android device, an on-device build, soft-keyboard resizing, IME input, touch selection, or `termux-open-url`. Desktop layout and PTY tests cover narrow screens and `TERMUX_VERSION` startup detection separately.
 
 ## Building on the device
 

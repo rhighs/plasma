@@ -1,12 +1,17 @@
 #!/usr/bin/env sh
 set -eu
 
+is_android() {
+  [ -n "${TERMUX_VERSION:-}" ] || [ "$(uname -o 2>/dev/null || true)" = "Android" ]
+}
+
 repo=${PLASMA_REPO:-rhighs/plasma}
+github_base=${PLASMA_GITHUB_BASE:-https://github.com}
 data_home=${XDG_DATA_HOME:-$HOME/.local/share}
 dst=${PLASMA_INSTALL_DIR:-$data_home/plasma/bin}
 if [ -n "${PLASMA_BIN_DIR:-}" ]; then
   bin=$PLASMA_BIN_DIR
-elif [ -n "${TERMUX_VERSION:-}" ] && [ -n "${PREFIX:-}" ]; then
+elif is_android && [ -n "${PREFIX:-}" ]; then
   bin=$PREFIX/bin
 else
   bin=$HOME/.local/bin
@@ -47,7 +52,7 @@ install_binary() {
   staged="$dst/.plasma.new.$$"
   cp "$src" "$staged"
   chmod 0755 "$staged"
-  if [ "$(uname -s)" = Darwin ]; then
+  if [ "$(uname -s)" = Darwin ] && ! is_android; then
     pick_id
     sign_bin "$staged"
   fi
@@ -70,9 +75,16 @@ install_binary() {
 detect_target() {
   os=$(uname -s)
   arch=$(uname -m)
-  if [ -n "${TERMUX_VERSION:-}" ] || [ "$(uname -o 2>/dev/null || true)" = "Android" ]; then
-    echo "Termux/Android has no prebuilt glibc release binary; build from source (pkg install rust clang git && ./install.sh)" >&2
-    exit 1
+  if is_android; then
+    case "$arch" in
+      aarch64|arm64) echo "aarch64-linux-android" ;;
+      x86_64|amd64) echo "x86_64-linux-android" ;;
+      *)
+        echo "unsupported Android architecture: $arch (build from source with pkg install rust clang git)" >&2
+        exit 1
+        ;;
+    esac
+    return
   fi
   if [ "$os" = "Linux" ] && command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl; then
     echo "musl Linux detected (no prebuilt glibc release will run here); build from source with cargo" >&2
@@ -140,8 +152,27 @@ sha256_file() {
   fi
 }
 
+make_tmp_dir() {
+  if [ -z "${TMPDIR:-}" ] && [ -n "${PREFIX:-}" ] && [ -d "$PREFIX/tmp" ]; then
+    TMPDIR=$PREFIX/tmp mktemp -d
+  else
+    mktemp -d
+  fi
+}
+
+lookup_checksum() {
+  awk -v f="$1" '{ sub(/\r$/, ""); file=$2; sub(/^\*/, "", file); sub(/^\.\//, "", file); if (file == f) { print tolower($1); exit } }' "$2"
+}
+
 install_from_source() {
-  command -v cargo >/dev/null 2>&1 || { echo "cargo is required: https://rustup.rs" >&2; exit 1; }
+  if ! command -v cargo >/dev/null 2>&1; then
+    if is_android; then
+      echo "cargo is required: pkg install rust clang" >&2
+    else
+      echo "cargo is required: https://rustup.rs" >&2
+    fi
+    exit 1
+  fi
   cargo build --release --locked -p plasma-cli --bin plasma
   target_dir=${CARGO_TARGET_DIR:-target}
   install_binary "$target_dir/release/plasma"
@@ -153,40 +184,55 @@ install_from_release() {
 
   target=$(detect_target)
   asset="plasma-${target}.tar.gz"
-  tmp=$(mktemp -d)
+  tmp=$(make_tmp_dir)
 
   channel=${PLASMA_CHANNEL:-stable}
   if [ -n "${PLASMA_RELEASE_BASE:-}" ]; then
     base="$PLASMA_RELEASE_BASE"
   elif [ -n "${PLASMA_VERSION:-}" ]; then
-    base="https://github.com/${repo}/releases/download/${PLASMA_VERSION}"
+    base="${github_base}/${repo}/releases/download/${PLASMA_VERSION}"
   elif [ "$channel" = "dev" ] || [ "$channel" = "latest" ]; then
-    base="https://github.com/${repo}/releases/download/dev"
+    base="${github_base}/${repo}/releases/download/dev"
   elif [ "$channel" = "stable" ]; then
-    base="https://github.com/${repo}/releases/latest/download"
+    base="${github_base}/${repo}/releases/latest/download"
   else
     echo "unknown PLASMA_CHANNEL '$channel'; use stable or dev" >&2
     exit 1
   fi
 
-  if ! fetch "${base}/checksums.txt" "$tmp/checksums.txt" 2>/dev/null; then
-    if [ -z "${PLASMA_RELEASE_BASE:-}" ] && [ -z "${PLASMA_VERSION:-}" ] && [ "$channel" = "stable" ]; then
-      echo "no stable release found; falling back to dev channel" >&2
-      base="https://github.com/${repo}/releases/download/dev"
-      fetch "${base}/checksums.txt" "$tmp/checksums.txt"
-    else
-      echo "failed to download release checksums from ${base}" >&2
-      exit 1
-    fi
+  can_fallback_dev=0
+  if [ -z "${PLASMA_RELEASE_BASE:-}" ] && [ -z "${PLASMA_VERSION:-}" ] && [ "$channel" = "stable" ]; then
+    can_fallback_dev=1
   fi
 
-  fetch "${base}/${asset}" "$tmp/${asset}"
+  expected=""
+  if fetch "${base}/checksums.txt" "$tmp/checksums.txt" 2>/dev/null; then
+    expected=$(lookup_checksum "$asset" "$tmp/checksums.txt")
+  elif [ "$can_fallback_dev" -eq 1 ]; then
+    echo "no stable release found; falling back to dev channel" >&2
+    base="${github_base}/${repo}/releases/download/dev"
+    can_fallback_dev=0
+    fetch "${base}/checksums.txt" "$tmp/checksums.txt"
+    expected=$(lookup_checksum "$asset" "$tmp/checksums.txt")
+  else
+    echo "failed to download release checksums from ${base}" >&2
+    exit 1
+  fi
 
-  expected=$(awk -v f="$asset" '{ sub(/\r$/, ""); file=$2; sub(/^\*/, "", file); sub(/^\.\//, "", file); if (file == f) { print tolower($1); exit } }' "$tmp/checksums.txt")
+  if [ -z "$expected" ] && [ "$can_fallback_dev" -eq 1 ]; then
+    echo "no stable release binary for ${target} yet; falling back to dev channel" >&2
+    base="${github_base}/${repo}/releases/download/dev"
+    fetch "${base}/checksums.txt" "$tmp/checksums.txt"
+    expected=$(lookup_checksum "$asset" "$tmp/checksums.txt")
+  fi
+
   if [ -z "$expected" ]; then
     echo "checksum for ${asset} not found in checksums.txt" >&2
     exit 1
   fi
+
+  fetch "${base}/${asset}" "$tmp/${asset}"
+
   actual=$(sha256_file "$tmp/${asset}" | tr '[:upper:]' '[:lower:]')
   if [ "$actual" != "$expected" ]; then
     echo "checksum mismatch for ${asset}: expected ${expected}, got ${actual}" >&2

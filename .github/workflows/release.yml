@@ -32,6 +32,12 @@ jobs:
             target: x86_64-unknown-linux-gnu
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
+          - os: ubuntu-24.04
+            target: aarch64-linux-android
+            machine: AArch64
+          - os: ubuntu-24.04
+            target: x86_64-linux-android
+            machine: Advanced Micro Devices X86-64
     runs-on: ${{ matrix.os }}
     container: ${{ endsWith(matrix.target, '-linux-gnu') && 'buildpack-deps:bookworm' || '' }}
     permissions:
@@ -50,9 +56,25 @@ jobs:
         with:
           key: release-${{ endsWith(matrix.target, '-linux-gnu') && 'bookworm-' || '' }}${{ matrix.target }}
       - name: Build release binary
+        shell: bash
         run: |
+          set -euo pipefail
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD"
-          cargo build --release --locked --target ${{ matrix.target }} -p plasma-cli --bin plasma
+          target="${{ matrix.target }}"
+          if [[ "$target" == *-linux-android ]]; then
+            bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+            clang="$bin/${target}24-clang"
+            "$clang" --version
+            key="${target//-/_}"
+            upper=$(printf '%s' "$key" | tr '[:lower:]' '[:upper:]')
+            export "CC_${key}=$clang" "AR_${key}=$bin/llvm-ar" "CARGO_TARGET_${upper}_LINKER=$clang"
+          fi
+          cargo build --release --locked --target "$target" -p plasma-cli --bin plasma
+          if [[ "$target" == *-linux-android ]]; then
+            binary="target/${target}/release/plasma"
+            readelf -hW "$binary" | grep -E "Machine: +${{ matrix.machine }}$"
+            readelf -lW "$binary" | grep -F '[Requesting program interpreter: /system/bin/linker64]'
+          fi
       - name: Package tarball and checksum
         shell: bash
         run: |
@@ -118,9 +140,56 @@ jobs:
               /tmp/plasma --help >/dev/null
             '
 
+  verify-android:
+    name: verify Termux (aarch64-linux-android)
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: dist-aarch64-linux-android
+          path: dist
+      - name: Install and run packaged binary in Termux container
+        env:
+          ASSET: plasma-aarch64-linux-android.tar.gz
+        run: |
+          set -euo pipefail
+          pkg=$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml)
+          expected="${pkg}-dev.$(git rev-list --count HEAD)+$(git rev-parse --short=10 HEAD)"
+          if [[ $(git tag --points-at HEAD --list "v$pkg") == "v$pkg" ]]; then
+            expected=$pkg
+          fi
+          if [[ $GITHUB_REF == refs/tags/v* ]]; then
+            test "v$expected" = "$GITHUB_REF_NAME"
+          fi
+          docker run --rm --network none --platform linux/arm64 --user 1000:1000 \
+            -v "$PWD/dist:/dist:ro" -v "$PWD/install.sh:/install.sh:ro" -e ASSET -e EXPECTED="$expected" \
+            termux/termux-docker@sha256:eb5108b5d2b1385a31a5ab9fd3de02f2f7a28c6c916992603b0f9adaca31ad14 \
+            sh -ec '
+              srv=$(mktemp -d)
+              trap "rm -rf \"$srv\"" EXIT
+              cd /dist
+              sha256sum -c "$ASSET.sha256"
+              cp "$ASSET" "$srv/$ASSET"
+              cp "$ASSET.sha256" "$srv/checksums.txt"
+              PLASMA_RELEASE_BASE="file://$srv" sh < /install.sh
+              test "$(command -v plasma)" = "$PREFIX/bin/plasma"
+              actual=$(plasma --version)
+              echo "$actual"
+              test "$actual" = "plasma $EXPECTED"
+              plasma --help >/dev/null
+            '
+
   publish:
     name: publish release
-    needs: [build, verify-linux]
+    needs: [build, verify-linux, verify-android]
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))
     runs-on: ubuntu-latest
     permissions:

@@ -123,7 +123,7 @@ Plasma does not import history from the legacy `kernel.db` SQLite file. When a d
 - `stable`: tagged `vX.Y.Z` releases (`/releases/latest`).
 - `dev` (alias `latest`): rolling builds from `main` (`/releases/tags/dev`).
 
-Channel priority: `--channel` flag, then `[update] channel` in `~/.plasma/config.toml` (also editable via `plasma config set update.channel dev`), then the active binary's build type (`-dev.` builds track `dev`, tagged builds track `stable`). Project configs cannot set `[update]`. Downloads verify SHA-256 against `checksums.txt`, codesign on macOS, and swap atomically into `$PLASMA_INSTALL_DIR/plasma` (default `~/.local/share/plasma/bin/plasma`) with a symlink at `$PLASMA_BIN_DIR/plasma` (default `~/.local/bin/plasma`). Pass `--source <repo-dir>` to build and swap atomically from a clean local git clone.
+Channel priority: `--channel` flag, then `[update] channel` in `~/.plasma/config.toml` (also editable via `plasma config set update.channel dev`), then the active binary's build type (`-dev.` builds track `dev`, tagged builds track `stable`). Project configs cannot set `[update]`. Downloads verify SHA-256 against `checksums.txt`, codesign on macOS, and swap atomically into `$PLASMA_INSTALL_DIR/plasma` (default `~/.local/share/plasma/bin/plasma`) with a symlink at `$PLASMA_BIN_DIR/plasma` (default `~/.local/bin/plasma`, or `$PREFIX/bin/plasma` on Termux). Pass `--source <repo-dir>` to build and swap atomically from a clean local git clone.
 
 ## Project layers: `.plasma/`
 
