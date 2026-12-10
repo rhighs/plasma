@@ -2452,6 +2452,72 @@ fn mermaid_uses_composer_corners_when_closed_and_wide_enough() -> Test {
 }
 
 #[test]
+fn wide_mermaid_sequence_diagram_compacts_with_legend_instead_of_raw_code() -> Test {
+    let mut state = fixture::ready();
+    fixture::load(&mut state, vec![fixture::user("msg_u", "test", 1.0)]);
+    let id = state
+        .blocks()
+        .first()
+        .ok_or("missing user block")?
+        .id
+        .clone();
+    let mut md = Markdown::new();
+    let source = concat!(
+        "```mermaid\n",
+        "sequenceDiagram\n",
+        "    participant P as Plasma (UI)\n",
+        "    participant V as Varco (HTTP proxy + ACP client)\n",
+        "    participant A as agy acp (ACP agent)\n",
+        "    participant G as Gemini 4 Neon\n",
+        "\n",
+        "    P->>V: HTTP request (model: agy/gemini-4-neon)\n",
+        "    V->>A: stdin JSON-RPC: session/new + set model\n",
+        "    V->>A: stdin JSON-RPC: session/prompt\n",
+        "    A->>G: Antigravity backend call\n",
+        "    G-->>A: Streamed thoughts & answer\n",
+        "    A-->>V: stdout JSON-RPC: session/update chunks\n",
+        "    V-->>P: HTTP SSE stream (reasoning + text)\n",
+        "```"
+    );
+    for tier in [GlyphTier::Blocks, GlyphTier::Ascii] {
+        let theme = Theme::new(ColorTier::Mono, tier);
+        for width in [80u16, 120u16] {
+            let lines = md.render(&id, source, true, width, theme, true);
+            let drawn = all_text(&lines);
+            assert!(
+                !drawn.contains("sequenceDiagram"),
+                "width={width} tier={tier:?}:\n{drawn}"
+            );
+            assert!(
+                theme.corners().iter().all(|corner| drawn.contains(corner)),
+                "width={width} tier={tier:?}:\n{drawn}"
+            );
+            for expected in [
+                "Plasma (UI)",
+                "Varco (HTTP proxy + ACP client)",
+                "HTTP request (model: agy/gemini-4-neon)",
+                "HTTP SSE stream (reasoning + text)",
+            ] {
+                assert!(
+                    drawn.contains(expected),
+                    "missing {expected:?} at width={width}:\n{drawn}"
+                );
+            }
+            for line in &lines {
+                let row: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+                assert!(
+                    plasma_tui::layout::measure(&row) <= usize::from(width),
+                    "overflow at width={width}: {row:?}"
+                );
+            }
+        }
+        let narrow = all_text(&md.render(&id, source, true, 20, theme, true));
+        assert!(narrow.contains("sequenceDiagram"), "{narrow}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_maximum_table_keeps_whole_rows_when_narrow() -> Test {
     let columns: Vec<_> = (1..=8).map(|n| format!("Column {n}")).collect();
     let rows: Vec<_> = (1..=40).map(|n| vec![format!("Value {n}"); 8]).collect();

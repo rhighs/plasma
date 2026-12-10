@@ -1666,15 +1666,14 @@ fn fence_closed(source: &str) -> bool {
         .is_some_and(|line| is_fence_close(line, ch, count))
 }
 
-fn mermaid(code: &str, width: u16, theme: Theme) -> Option<Vec<Line<'static>>> {
-    if code.len() > 4096 || code.lines().count() > 100 {
-        return None;
-    }
-    let format = match theme.glyph_tier() {
-        GlyphTier::Blocks => mmdflux::OutputFormat::Text,
-        GlyphTier::Ascii => mmdflux::OutputFormat::Ascii,
-    };
-    let diagram = mmdflux::render_diagram(code, format, &mmdflux::RenderConfig::default()).ok()?;
+fn render_mermaid(
+    code: &str,
+    format: mmdflux::OutputFormat,
+    config: &mmdflux::RenderConfig,
+    width: u16,
+    theme: Theme,
+) -> Option<Vec<Line<'static>>> {
+    let diagram = mmdflux::render_diagram(code, format, config).ok()?;
     let [tl, tr, bl, br] = theme.corners();
     let mut lines = Vec::new();
     for row in diagram.trim_end_matches('\n').lines() {
@@ -1690,6 +1689,219 @@ fn mermaid(code: &str, width: u16, theme: Theme) -> Option<Vec<Line<'static>>> {
         lines.push(Line::styled(row, theme.style(TextRole::Primary)));
     }
     (!lines.is_empty()).then_some(lines)
+}
+
+fn is_sequence_diagram(code: &str) -> bool {
+    code.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("%%"))
+        .is_some_and(|first| {
+            first == "sequenceDiagram"
+                || first
+                    .strip_prefix("sequenceDiagram")
+                    .is_some_and(|rest| rest.starts_with(char::is_whitespace))
+        })
+}
+
+fn parse_participant_alias(line: &str) -> Option<(&str, &str, &str, &str)> {
+    let trimmed_start = line.trim_start();
+    let indent = &line[..line.len() - trimmed_start.len()];
+    let (keyword, rest) = if let Some(rest) = trimmed_start.strip_prefix("participant") {
+        ("participant", rest)
+    } else if let Some(rest) = trimmed_start.strip_prefix("actor") {
+        ("actor", rest)
+    } else {
+        return None;
+    };
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let rest = rest.trim();
+    let (id, label) = rest.split_once(" as ")?;
+    let id = id.trim();
+    let label = label.trim();
+    if id.is_empty() || label.is_empty() || id == label {
+        return None;
+    }
+    Some((indent, keyword, id, label))
+}
+
+fn is_sequence_message_header(header: &str) -> bool {
+    const ARROWS: &[&str] = &[
+        "<<-->>", "<<->>", "-->>", "-->", "->>", "->", "--x", "-x", "--)", "-)",
+    ];
+    let trimmed = header.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    for prefix in [
+        "participant ",
+        "actor ",
+        "note ",
+        "title",
+        "autonumber",
+        "box ",
+        "alt ",
+        "else",
+        "opt ",
+        "loop ",
+        "par ",
+        "and ",
+        "critical ",
+        "option ",
+        "break ",
+        "rect ",
+        "end",
+        "activate ",
+        "deactivate ",
+        "create ",
+        "destroy ",
+        "link ",
+        "links ",
+        "properties ",
+        "details ",
+    ] {
+        if lower == prefix.trim_end() || lower.starts_with(prefix) {
+            return false;
+        }
+    }
+    ARROWS.iter().any(|arrow| {
+        trimmed
+            .split_once(arrow)
+            .is_some_and(|(from, to)| !from.trim().is_empty() && !to.trim().is_empty())
+    })
+}
+
+struct CompactSequence {
+    code: String,
+    aliases: Vec<(String, String)>,
+    messages: Vec<(usize, String)>,
+}
+
+fn has_wide_participant_alias(code: &str) -> bool {
+    code.lines().any(|line| {
+        parse_participant_alias(line).is_some_and(|(_, _, _, label)| measure(label) > 14)
+    })
+}
+
+fn compact_sequence(code: &str, shorten_participants: bool) -> Option<CompactSequence> {
+    let mut out = Vec::new();
+    let mut aliases = Vec::new();
+    let mut messages = Vec::new();
+    for line in code.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("%%") {
+            out.push(line.to_owned());
+            continue;
+        }
+        if shorten_participants
+            && let Some((indent, keyword, id, label)) = parse_participant_alias(line)
+        {
+            out.push(format!("{indent}{keyword} {id}"));
+            aliases.push((id.to_owned(), label.to_owned()));
+            continue;
+        }
+        if let Some((header, label)) = line.split_once(':')
+            && is_sequence_message_header(header)
+        {
+            let text = label.trim();
+            if !text.is_empty() {
+                let number = messages.len() + 1;
+                out.push(format!("{header}: {number}"));
+                messages.push((number, text.to_owned()));
+                continue;
+            }
+        }
+        out.push(line.to_owned());
+    }
+    if aliases.is_empty() && messages.is_empty() {
+        return None;
+    }
+    Some(CompactSequence {
+        code: out.join("\n"),
+        aliases,
+        messages,
+    })
+}
+
+fn sequence_legend(
+    aliases: &[(String, String)],
+    messages: &[(usize, String)],
+    width: u16,
+    theme: Theme,
+) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    let key_style = theme.style(TextRole::Faint);
+    let text_style = theme.style(TextRole::Dim);
+    for (id, label) in aliases {
+        let prefix = format!("{id}: ");
+        let indent = " ".repeat(measure(&prefix));
+        lines.extend(hanging(
+            vec![Span::styled(prefix, key_style)],
+            vec![Span::styled(indent, key_style)],
+            &[Span::styled(label.clone(), text_style)],
+            width,
+        ));
+    }
+    let number_width = messages
+        .last()
+        .map_or(1, |(number, _)| number.to_string().len());
+    for (number, label) in messages {
+        let prefix = format!("{number:>number_width$}. ");
+        let indent = " ".repeat(measure(&prefix));
+        lines.extend(hanging(
+            vec![Span::styled(prefix, key_style)],
+            vec![Span::styled(indent, key_style)],
+            &[Span::styled(label.clone(), text_style)],
+            width,
+        ));
+    }
+    lines
+}
+
+fn mermaid(code: &str, width: u16, theme: Theme) -> Option<Vec<Line<'static>>> {
+    if code.len() > 4096 || code.lines().count() > 100 {
+        return None;
+    }
+    let format = match theme.glyph_tier() {
+        GlyphTier::Blocks => mmdflux::OutputFormat::Text,
+        GlyphTier::Ascii => mmdflux::OutputFormat::Ascii,
+    };
+    if let Some(lines) = render_mermaid(
+        code,
+        format,
+        &mmdflux::RenderConfig::default(),
+        width,
+        theme,
+    ) {
+        return Some(lines);
+    }
+    let compact = mmdflux::RenderConfig {
+        padding: Some(0),
+        ..mmdflux::RenderConfig::default()
+    };
+    if let Some(lines) = render_mermaid(code, format, &compact, width, theme) {
+        return Some(lines);
+    }
+    if !is_sequence_diagram(code) {
+        return None;
+    }
+    let attempts: &[bool] = if has_wide_participant_alias(code) {
+        &[true]
+    } else {
+        &[false, true]
+    };
+    for &shorten_participants in attempts {
+        let Some(seq) = compact_sequence(code, shorten_participants) else {
+            continue;
+        };
+        if let Some(mut lines) = render_mermaid(&seq.code, format, &compact, width, theme) {
+            lines.extend(sequence_legend(&seq.aliases, &seq.messages, width, theme));
+            return Some(lines);
+        }
+    }
+    None
 }
 
 fn paragraph_boundaries(text: &str) -> (usize, Option<usize>) {
