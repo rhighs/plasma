@@ -19,27 +19,32 @@ env:
 
 jobs:
   build:
-    name: build (${{ matrix.target }})
+    name: build (${{ matrix.artifact }})
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: macos-latest
-            target: aarch64-apple-darwin
-          - os: macos-latest
-            target: x86_64-apple-darwin
+            artifact: apple-darwin
+            targets: aarch64-apple-darwin x86_64-apple-darwin
           - os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
+            artifact: x86_64-unknown-linux-gnu
+            targets: x86_64-unknown-linux-gnu
+            container: buildpack-deps:bookworm
           - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
+            artifact: aarch64-unknown-linux-gnu
+            targets: aarch64-unknown-linux-gnu
+            container: buildpack-deps:bookworm
           - os: ubuntu-24.04
-            target: aarch64-linux-android
+            artifact: aarch64-linux-android
+            targets: aarch64-linux-android
             machine: AArch64
           - os: ubuntu-24.04
-            target: x86_64-linux-android
+            artifact: x86_64-linux-android
+            targets: x86_64-linux-android
             machine: Advanced Micro Devices X86-64
     runs-on: ${{ matrix.os }}
-    container: ${{ endsWith(matrix.target, '-linux-gnu') && 'buildpack-deps:bookworm' || '' }}
+    container: ${{ matrix.container || '' }}
     permissions:
       contents: read
     timeout-minutes: 45
@@ -51,45 +56,48 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
           toolchain: "1.93.1"
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.targets }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          key: release-${{ endsWith(matrix.target, '-linux-gnu') && 'bookworm-' || '' }}${{ matrix.target }}
+          key: release-${{ matrix.container && 'bookworm-' || '' }}${{ matrix.artifact }}
       - name: Build release binary
         shell: bash
         run: |
           set -euo pipefail
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD"
-          target="${{ matrix.target }}"
-          if [[ "$target" == *-linux-android ]]; then
-            bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-            clang="$bin/${target}24-clang"
-            "$clang" --version
-            key="${target//-/_}"
-            upper=$(printf '%s' "$key" | tr '[:lower:]' '[:upper:]')
-            export "CC_${key}=$clang" "AR_${key}=$bin/llvm-ar" "CARGO_TARGET_${upper}_LINKER=$clang"
-          fi
-          cargo build --release --locked --target "$target" -p plasma-cli --bin plasma
-          if [[ "$target" == *-linux-android ]]; then
-            binary="target/${target}/release/plasma"
-            readelf -hW "$binary" | grep -E "Machine: +${{ matrix.machine }}$"
-            readelf -lW "$binary" | grep -F '[Requesting program interpreter: /system/bin/linker64]'
-          fi
+          for target in ${{ matrix.targets }}; do
+            if [[ "$target" == *-linux-android ]]; then
+              bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+              clang="$bin/${target}24-clang"
+              "$clang" --version
+              key="${target//-/_}"
+              upper=$(printf '%s' "$key" | tr '[:lower:]' '[:upper:]')
+              export "CC_${key}=$clang" "AR_${key}=$bin/llvm-ar" "CARGO_TARGET_${upper}_LINKER=$clang"
+            fi
+            cargo build --release --locked --target "$target" -p plasma-cli --bin plasma
+            if [[ "$target" == *-linux-android ]]; then
+              binary="target/${target}/release/plasma"
+              readelf -hW "$binary" | grep -E "Machine: +${{ matrix.machine }}$"
+              readelf -lW "$binary" | grep -F '[Requesting program interpreter: /system/bin/linker64]'
+            fi
+          done
       - name: Package tarball and checksum
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p dist
-          asset="plasma-${{ matrix.target }}.tar.gz"
-          tar -czf "dist/${asset}" -C "target/${{ matrix.target }}/release" plasma
-          if command -v sha256sum >/dev/null 2>&1; then
-            (cd dist && sha256sum "${asset}" > "${asset}.sha256")
-          else
-            (cd dist && shasum -a 256 "${asset}" > "${asset}.sha256")
-          fi
+          for target in ${{ matrix.targets }}; do
+            asset="plasma-${target}.tar.gz"
+            tar -czf "dist/${asset}" -C "target/${target}/release" plasma
+            if command -v sha256sum >/dev/null 2>&1; then
+              (cd dist && sha256sum "${asset}" > "${asset}.sha256")
+            else
+              (cd dist && shasum -a 256 "${asset}" > "${asset}.sha256")
+            fi
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: dist-${{ matrix.target }}
+          name: dist-${{ matrix.artifact }}
           path: dist/*
 
   verify-linux:
@@ -210,6 +218,16 @@ jobs:
       - name: Combine checksums
         run: |
           set -euo pipefail
+          for target in \
+            aarch64-apple-darwin \
+            x86_64-apple-darwin \
+            x86_64-unknown-linux-gnu \
+            aarch64-unknown-linux-gnu \
+            aarch64-linux-android \
+            x86_64-linux-android; do
+            test -s "dist/plasma-${target}.tar.gz"
+            test -s "dist/plasma-${target}.tar.gz.sha256"
+          done
           cat dist/*.sha256 | sort -k2 > dist/checksums.txt
           rm -f dist/*.sha256
           cat dist/checksums.txt
