@@ -753,7 +753,7 @@ impl Servers {
     }
 }
 
-const CLOSE_WAIT: Duration = Duration::from_secs(3);
+const CLOSE_WAIT: Duration = Duration::from_millis(350);
 
 impl Drop for Servers {
     fn drop(&mut self) {

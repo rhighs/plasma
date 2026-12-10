@@ -94,7 +94,7 @@ fn main() -> ExitCode {
             _ => run(&args).await,
         }
     });
-    rt.shutdown_timeout(std::time::Duration::from_secs(2));
+    rt.shutdown_background();
     match res {
         Ok(code) => ExitCode::from(code),
         Err(e) => fail(&e),

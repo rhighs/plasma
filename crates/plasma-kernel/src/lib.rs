@@ -348,6 +348,7 @@ struct Inner {
     task_locks: Mutex<HashMap<String, plasma_store::SessionLock>>,
     slots: Arc<Semaphore>,
     docker_jobs: tokio_util::task::TaskTracker,
+    discover_tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     snap: tokio::sync::Mutex<()>,
     question_lock: tokio::sync::Mutex<()>,
     todo_lock: tokio::sync::Mutex<()>,
@@ -541,7 +542,7 @@ impl Kernel {
                 self.inner.cfg.cred_dir.clone(),
                 self.discovery_dir(),
             );
-            rt.spawn(async move {
+            let handle = rt.spawn(async move {
                 let Ok(key) = plasma_provider::key(&http, &provider, &cred).await else {
                     return;
                 };
@@ -551,6 +552,13 @@ impl Kernel {
                 )
                 .await;
             });
+            let mut tasks = self
+                .inner
+                .discover_tasks
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            tasks.retain(|task| !task.is_finished());
+            tasks.push(handle);
         }
     }
 
@@ -667,6 +675,7 @@ impl Kernel {
                 skill_index: Mutex::default(),
                 governor,
                 docker_jobs: tokio_util::task::TaskTracker::new(),
+                discover_tasks: Mutex::default(),
                 slots: Arc::new(Semaphore::new(
                     cfg.max_agents.map_or(Semaphore::MAX_PERMITS, |n| {
                         n.clamp(1, Semaphore::MAX_PERMITS)
@@ -1533,6 +1542,15 @@ impl Kernel {
 
     pub async fn shutdown(&self) {
         self.inner.stopping.store(true, Ordering::Release);
+        for task in self
+            .inner
+            .discover_tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .drain(..)
+        {
+            task.abort();
+        }
         let tasks: Vec<_> = self
             .runs()
             .values_mut()

@@ -530,10 +530,12 @@ impl Link {
         }
         let rb = self
             .decorate(self.http.delete(&self.url))
-            .timeout(Duration::from_secs(3));
+            .timeout(CLOSE_TIMEOUT);
         let _ = rb.send().await;
     }
 }
+
+const CLOSE_TIMEOUT: Duration = Duration::from_millis(250);
 
 impl Drop for Link {
     fn drop(&mut self) {

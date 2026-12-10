@@ -823,3 +823,75 @@ done"#,
     drop(s);
     Ok(())
 }
+
+#[tokio::test]
+async fn shutdown_does_not_stall_on_hanging_http_delete() -> R {
+    let ln = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/mcp", ln.local_addr()?);
+    let srv = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = ln.accept().await {
+            tokio::spawn(async move {
+                let Some(req) = read_req(&mut sock).await else {
+                    return;
+                };
+                if req.method == "DELETE" {
+                    std::future::pending::<()>().await;
+                }
+                if req.method == "GET" {
+                    reply(&mut sock, "405 Method Not Allowed", &[], "").await;
+                    return;
+                }
+                let method = req.body["method"].as_str().unwrap_or("");
+                let id = &req.body["id"];
+                let resp = match method {
+                    "server/discover" => json_err(id, -32601, "legacy"),
+                    "initialize" => json_ok(
+                        id,
+                        json!({
+                            "protocolVersion": "2025-11-25",
+                            "capabilities": { "tools": {} },
+                            "serverInfo": { "name": "hang-delete", "version": "1" }
+                        }),
+                    ),
+                    "notifications/initialized" => {
+                        reply(&mut sock, "202 Accepted", &[], "").await;
+                        return;
+                    }
+                    "tools/list" => json_ok(id, json!({ "tools": [] })),
+                    _ => json_err(id, -32601, "unknown"),
+                };
+                let body = resp.to_string();
+                reply(
+                    &mut sock,
+                    "200 OK",
+                    &[
+                        ("Content-Type", "application/json"),
+                        ("MCP-Session-Id", "sess-hang"),
+                    ],
+                    &body,
+                )
+                .await;
+            });
+        }
+    });
+
+    let dir = tempfile::tempdir()?;
+    let client = test_http_client()?;
+    let s = Servers::start(
+        vec![http_server_cfg("slow", &url, Duration::from_secs(5))],
+        &client,
+        dir.path().to_path_buf(),
+    );
+    s.settled(Duration::from_secs(5)).await;
+    assert_eq!(s.status()[0].state, "ready");
+
+    let started = Instant::now();
+    s.shutdown().await;
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "shutdown stalled on hanging DELETE for {elapsed:?}"
+    );
+    srv.abort();
+    Ok(())
+}
