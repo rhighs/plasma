@@ -380,6 +380,56 @@ async fn google_interactions_explains_plan_errors() -> Test {
 }
 
 #[tokio::test]
+async fn subscription_plan_limits_are_not_retried_and_say_when_they_reset() -> Test {
+    let chatgpt = r#"{"error":{"type":"usage_limit_reached","message":"The usage limit has been reached","plan_type":"plus","resets_in_seconds":5400}}"#;
+    let reset_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs()
+        + 2 * 86_400
+        + 3 * 3600
+        + 30;
+    let cases = [
+        (
+            Wire::OpenaiResponses,
+            String::new(),
+            chatgpt.to_owned(),
+            "ChatGPT plan usage limit reached (plus). Resets in 1h 30m.",
+        ),
+        (
+            Wire::Anthropic,
+            format!(
+                "anthropic-ratelimit-unified-status: rejected\r\nanthropic-ratelimit-unified-reset: {reset_at}\r\n"
+            ),
+            r#"{"type":"error","error":{"type":"rate_limit_error","message":"Error"}}"#.to_owned(),
+            "Claude plan usage limit reached. Resets in 2d 3h.",
+        ),
+    ];
+    for (wire, extra, body, want) in cases {
+        let head = format!(
+            "HTTP/1.1 429 X\r\ncontent-type: application/json\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let (url, _server) = serve(&head, Vec::new(), Duration::ZERO).await?;
+        let provider = provider(wire, &format!("{url}/v1"));
+        let err = match stream(&http_client()?, &provider, None, &request(), IDLE).await {
+            Err(e) => e,
+            Ok(_) => return Err("expected a plan limit error".into()),
+        };
+        assert_eq!(err.to_string(), want, "{wire:?}");
+        assert!(!err.retryable(), "{wire:?}");
+    }
+    let head = "HTTP/1.1 429 X\r\ncontent-type: application/json\r\nanthropic-ratelimit-unified-status: allowed_warning\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
+    let (url, _server) = serve(head, Vec::new(), Duration::ZERO).await?;
+    let provider = provider(Wire::Anthropic, &format!("{url}/v1"));
+    let err = match stream(&http_client()?, &provider, None, &request(), IDLE).await {
+        Err(e) => e,
+        Ok(_) => return Err("expected an HTTP error".into()),
+    };
+    assert!(err.retryable(), "a plain 429 still retries: {err}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn idle_stream_times_out() -> Test {
     let first = b"data: {\"choices\":[{\"delta\":{}}]}\n\n".to_vec();
     let (url, _server) = serve(

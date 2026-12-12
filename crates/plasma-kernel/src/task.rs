@@ -138,14 +138,25 @@ pub fn git_stdout(stdout: Vec<u8>) -> std::result::Result<String, String> {
     Ok(text)
 }
 
+const GIT_TIMEOUT: Duration = Duration::from_secs(120);
+
 async fn git(dir: &str, args: &[&str]) -> std::result::Result<String, String> {
-    let out = tokio::process::Command::new("git")
+    let run = tokio::process::Command::new("git")
+        .arg("--no-optional-locks")
         .arg("-C")
         .arg(dir)
         .args(args)
         .kill_on_drop(true)
-        .output()
+        .output();
+    let out = tokio::time::timeout(GIT_TIMEOUT, run)
         .await
+        .map_err(|_| {
+            format!(
+                "git {} timed out after {}s",
+                args.join(" "),
+                GIT_TIMEOUT.as_secs()
+            )
+        })?
         .map_err(|e| format!("cannot run git: {e}"))?;
     if !out.status.success() {
         return Err(format!(

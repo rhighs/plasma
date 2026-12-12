@@ -553,20 +553,6 @@ fn sanitized_period_limit(msg: &str) -> Option<Option<u64>> {
     Some(limit)
 }
 
-fn format_reset_duration(seconds: u64) -> String {
-    let total_minutes = seconds.div_ceil(60);
-    let days = total_minutes / 1440;
-    let hours = (total_minutes % 1440) / 60;
-    let minutes = total_minutes % 60;
-    if days > 0 {
-        format!("{days}d {hours}h")
-    } else if hours > 0 {
-        format!("{hours}h {minutes}m")
-    } else {
-        format!("{minutes}m")
-    }
-}
-
 fn not_on_plan(model: &str) -> String {
     let id = model.strip_prefix("models/").unwrap_or(model);
     format!("{id} is not available on the Google AI Ultra plan. Choose another model.")
@@ -604,13 +590,13 @@ pub(crate) fn classify_http_error(
                 match reset_secs {
                     Some(s) => format!(
                         "Resets in {}. Learn more: {GUIDE_URL}",
-                        format_reset_duration(s)
+                        crate::error::reset_in(s)
                     ),
                     None => format!("Learn more: {GUIDE_URL}"),
                 }
             } else {
                 let reset = reset_secs
-                    .map(|s| format!(" (resets in {})", format_reset_duration(s)))
+                    .map(|s| format!(" (resets in {})", crate::error::reset_in(s)))
                     .unwrap_or_default();
                 format!(
                     "Monthly Google AI Ultra allowance reached{reset}. Use a Gemini API key until then. Learn more: {GUIDE_URL}"

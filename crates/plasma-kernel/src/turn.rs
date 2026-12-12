@@ -223,7 +223,7 @@ impl From<&ProviderError> for FailureCause {
             }
             ProviderError::Transport(_) => ("provider transport failed".into(), None),
             ProviderError::Request(_) => ("provider request is invalid".into(), None),
-            ProviderError::Auth(_) => ("provider login failed".into(), None),
+            ProviderError::Auth(_) => (error.to_string(), None),
             ProviderError::Config { .. } => ("invalid provider configuration".into(), None),
             ProviderError::Decode(_) => ("malformed provider stream".into(), None),
             ProviderError::Provider(_) => ("provider rejected the request".into(), None),
@@ -231,7 +231,8 @@ impl From<&ProviderError> for FailureCause {
             ProviderError::MissingKey { .. }
             | ProviderError::Timeout(_)
             | ProviderError::Truncated
-            | ProviderError::Refused(_) => (error.to_string(), None),
+            | ProviderError::Refused(_)
+            | ProviderError::PlanLimit(_) => (error.to_string(), None),
         };
         Self {
             r#type: "provider",
@@ -1011,10 +1012,17 @@ impl Kernel {
         cancel: &CancellationToken,
     ) -> Result<bool> {
         let root = PathBuf::from(directory);
+        let asks = calls.iter().any(|(c, input)| {
+            c.name == "question" && input.get("blocking").and_then(Value::as_bool) != Some(false)
+        });
         let exec = async |c: &Call, input: &Value| -> Result<(Value, ToolRes)> {
             let input = input.clone();
             let res = if cancel.is_cancelled() {
                 Err(plasma_tools::Error::Cancelled)
+            } else if asks && c.name != "question" {
+                Err(plasma_tools::Error::Failed(
+                    "not run: this reply asked the user a question, so its other actions wait for the answer. Decide again after reading it.".into(),
+                ))
             } else if !tools.iter().any(|t| t.name == c.name) {
                 Err(plasma_tools::Error::Unknown(c.name.clone()))
             } else if input.is_object() {

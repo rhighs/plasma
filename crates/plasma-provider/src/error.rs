@@ -26,6 +26,7 @@ pub enum Error {
     Overloaded(String),
     Truncated,
     Refused(String),
+    PlanLimit(String),
 }
 
 impl Error {
@@ -69,6 +70,67 @@ impl Error {
     }
 }
 
+pub(crate) fn reset_in(seconds: u64) -> String {
+    let total_minutes = seconds.div_ceil(60).max(1);
+    let days = total_minutes / 1440;
+    let hours = (total_minutes % 1440) / 60;
+    let minutes = total_minutes % 60;
+    if days > 0 {
+        format!("{days}d {hours}h")
+    } else if hours > 0 {
+        format!("{hours}h {minutes}m")
+    } else {
+        format!("{minutes}m")
+    }
+}
+
+pub(crate) fn plan_limit(
+    status: u16,
+    headers: &reqwest::header::HeaderMap,
+    body: &str,
+    now: std::time::SystemTime,
+) -> Option<Error> {
+    if status != 429 {
+        return None;
+    }
+    let header = |k: &str| headers.get(k).and_then(|v| v.to_str().ok());
+    let unix_now = now
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let until = |at: u64| at.saturating_sub(unix_now);
+    if header("anthropic-ratelimit-unified-status") == Some("rejected") {
+        let reset = header("anthropic-ratelimit-unified-reset")
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .map(until)
+            .map_or_else(String::new, |s| format!(" Resets in {}.", reset_in(s)));
+        return Some(Error::PlanLimit(format!(
+            "Claude plan usage limit reached.{reset}"
+        )));
+    }
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    let e = v.get("error")?;
+    if e.get("type").and_then(serde_json::Value::as_str) != Some("usage_limit_reached") {
+        return None;
+    }
+    let plan = e
+        .get("plan_type")
+        .and_then(serde_json::Value::as_str)
+        .filter(|p| !p.is_empty())
+        .map_or_else(String::new, |p| format!(" ({p})"));
+    let secs = e
+        .get("resets_in_seconds")
+        .and_then(serde_json::Value::as_u64)
+        .or_else(|| {
+            e.get("resets_at")
+                .and_then(serde_json::Value::as_u64)
+                .map(until)
+        });
+    let reset = secs.map_or_else(String::new, |s| format!(" Resets in {}.", reset_in(s)));
+    Some(Error::PlanLimit(format!(
+        "ChatGPT plan usage limit reached{plan}.{reset}"
+    )))
+}
+
 pub(crate) fn retryable_status(status: u16) -> bool {
     matches!(
         status,
@@ -100,6 +162,7 @@ impl fmt::Display for Error {
             Self::Refused(reason) => {
                 write!(f, "the provider refused or blocked this reply ({reason})")
             }
+            Self::PlanLimit(msg) => f.write_str(msg),
         }
     }
 }

@@ -2417,35 +2417,46 @@ async fn notified(
 #[tokio::test]
 async fn queued_prompts_and_notifications_survive_a_full_queue_and_a_restart() -> Test {
     let e = env()?;
-    let (release, gate) = tokio::sync::oneshot::channel();
-    let first = calls(&[
-        (
-            "call_a",
-            "agent",
-            json!({"description": "bg", "prompt": "work", "run_in_background": true}),
-        ),
-        (
-            "call_p",
-            "question",
-            json!({"questions": [{"question": "parent?"}]}),
-        ),
-    ]);
-    let (url, _) = serve_gated(
-        vec![
-            tool(
-                "call_c",
-                "question",
-                json!({"questions": [{"question": "child?"}]}),
-            ),
-            text("child done"),
-        ],
-        Some((|_| true, first, gate)),
-    )
+    let (release, gate) = tokio::sync::oneshot::channel::<()>();
+    let gate = Arc::new(tokio::sync::Mutex::new(Some(gate)));
+    let (srv, _) = common::Server::spawn_json(move |body, mut sock| {
+        let gate = Arc::clone(&gate);
+        async move {
+            let results = body["messages"]
+                .as_array()
+                .map_or(0, |m| m.iter().filter(|m| m["role"] == "tool").count());
+            let out = match (common::is_lead(&body), results) {
+                (true, 0) => common::sse_calls(&[(
+                    "call_a",
+                    "agent",
+                    json!({"description": "bg", "prompt": "work", "run_in_background": true}),
+                )]),
+                (true, _) => {
+                    if let Some(gate) = gate.lock().await.take() {
+                        let _ = gate.await;
+                    }
+                    common::sse_calls(&[(
+                        "call_p",
+                        "question",
+                        json!({"questions": [{"question": "parent?"}]}),
+                    )])
+                }
+                (false, 0) => common::sse_calls(&[(
+                    "call_c",
+                    "question",
+                    json!({"questions": [{"question": "child?"}]}),
+                )]),
+                (false, _) => common::sse_text("child done"),
+            };
+            let _ = common::write_sse(&mut sock, &out).await;
+        }
+    })
     .await?;
-    let mut c = cfg(&e.data, &url);
+    let mut c = cfg(&e.data, &srv.url);
     c.queue = 1;
     let (k, sid, mut rx) = open(&e, c).await?;
     k.prompt(&sid, "r1", "delegate").await?;
+    until_in(&mut rx, &sid, kind::STEP_STARTED).await?;
     until_in(&mut rx, &sid, kind::STEP_STARTED).await?;
     assert_eq!(k.prompt(&sid, "r2", "later").await?, Admission::Queued(1));
     release.send(()).map_err(|()| "gate closed")?;
@@ -2487,6 +2498,62 @@ async fn queued_prompts_and_notifications_survive_a_full_queue_and_a_restart() -
     assert_eq!(user.len(), 3, "{t:?}");
     assert_eq!((user[0].as_str(), user[1].as_str()), ("delegate", "later"));
     assert!(user[2].starts_with("<task-notification>"), "{}", user[2]);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_blocking_question_holds_back_the_other_calls_in_its_reply() -> Test {
+    let e = env()?;
+    std::fs::write(e.work.join("a.txt"), "hello file\n")?;
+    let (url, bodies) = serve(vec![
+        calls(&[
+            ("call_r", "read", json!({"path": "a.txt"})),
+            (
+                "call_q",
+                "question",
+                json!({"questions": [{"question": "which file?"}]}),
+            ),
+            ("call_w", "write", json!({"path": "b.txt", "content": "x"})),
+        ]),
+        text("ok"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.prompt(&sid, "r1", "go").await?;
+    let Signal::Durable(req) = until(&mut rx, kind::REQUEST_OPENED).await? else {
+        return Err("live request".into());
+    };
+    assert!(k.reply(
+        &request_id(&req.data)?,
+        Reply::Answer(json!({"which file?": "c.txt"}))
+    ));
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+
+    assert!(!e.work.join("b.txt").exists());
+    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
+    assert_eq!(b.len(), 2);
+    let results: Vec<String> = b[1]["messages"]
+        .as_array()
+        .ok_or("no messages")?
+        .iter()
+        .filter(|m| m["role"] == "tool")
+        .map(|m| format!("{}={}", m["tool_call_id"], m["content"]))
+        .collect();
+    assert_eq!(results.len(), 3, "{results:?}");
+    for id in ["call_r", "call_w"] {
+        assert!(
+            results.iter().any(|r| r.starts_with(&format!("\"{id}\"="))
+                && r.contains("not run: this reply asked the user a question")),
+            "{id}: {results:?}"
+        );
+    }
+    assert!(
+        results
+            .iter()
+            .any(|r| r.starts_with("\"call_q\"=") && r.contains("c.txt")),
+        "{results:?}"
+    );
     k.shutdown().await;
     Ok(())
 }

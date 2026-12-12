@@ -203,21 +203,35 @@ async fn open(
     if !res.status().is_success() {
         let status = res.status().as_u16();
         log::warn!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.http_error", "status": status}));
-        let retry_after = parse_retry_after(res.headers(), SystemTime::now());
+        let now = SystemTime::now();
+        let retry_after = parse_retry_after(res.headers(), now);
+        let headers = res.headers().clone();
         let raw_body = read_capped_text(res, 8000, 2000, idle).await;
-        let body = if kind == Wire::GoogleInteractions {
-            wire::google_interactions::classify_http_error(
+        if let Some(limit) = crate::error::plan_limit(status, &headers, &raw_body, now) {
+            return Err(limit);
+        }
+        if kind == Wire::GoogleInteractions {
+            let body = wire::google_interactions::classify_http_error(
                 status,
                 retry_after,
                 &raw_body,
                 &req.model,
-            )
-        } else {
-            raw_body
-        };
+            );
+            if wire::google_interactions::is_non_retryable_quota_body(&body) {
+                return Err(Error::PlanLimit(body));
+            }
+            if matches!(status, 401..=403) {
+                return Err(Error::Auth(body));
+            }
+            return Err(Error::Http {
+                status,
+                body,
+                retry_after,
+            });
+        }
         return Err(Error::Http {
             status,
-            body,
+            body: raw_body,
             retry_after,
         });
     }
