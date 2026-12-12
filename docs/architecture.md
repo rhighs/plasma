@@ -80,7 +80,7 @@ A turn runs from prompt admission until the session returns to idle. One step eq
 
 ## Memory
 
-Plasma has no built-in memory system. Memory (such as BFM or any other memory server) is an external, provider-agnostic service connected as an ordinary MCP server under `[mcp.<name>]` (see [settings](settings.md#memory-via-mcp)). Do not add recall injection, capture, `/memory` commands, or memory-vendor-specific code to Plasma.
+Plasma has no built-in memory system. Memory (such as Superaligned or any other memory server) is an external, provider-agnostic service connected as an ordinary MCP server under `[mcp.<name>]` (see [settings](settings.md#memory-via-mcp)). Do not add recall injection, capture, `/memory` commands, or memory-vendor-specific code to Plasma.
 
 ## Skills (Rust)
 
