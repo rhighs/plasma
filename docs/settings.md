@@ -180,7 +180,7 @@ Inside the TUI, `/mcp` manages servers live:
 
 ### Memory via MCP
 
-Plasma has no built-in memory system. Connect external memory servers (such as BFM or any other MCP memory service) as ordinary `[mcp.<name>]` entries and use `tools` to expose only the operations you want so prompt token cost stays low:
+Plasma has no built-in memory system. Connect external memory servers (such as Superaligned or any other MCP memory service) as ordinary `[mcp.<name>]` entries and use `tools` to expose only the operations you want so prompt token cost stays low:
 
 ```toml
 [mcp.memory]
