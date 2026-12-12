@@ -38,7 +38,6 @@ Color communicates state rather than identity, with one practical exception: you
 | `ModeOn` | `#5fd79a` | light green | Enabled toggle states in completions and `/settings` (`#1a7f4b` on light; bold in mono). |
 | `ModeValue` | `#a6adbb` | gray | Current value of a multi-value setting (`#5b6270` on light). |
 | `FormSelected`, `Selected` | `#7aa7ff` | light blue | Highlighted or selected options in forms, popups, `/settings`, and overlays (`#2f62c9` on light; `Selected` is bold in mono). |
-| `Injection` | `#c084fc` | magenta | Kernel-injected reminders and `skill(name)` strips (`#7e22ce` on light; bold in mono). |
 | `CommandPrompt` | `#5fd7d8` | cyan | Shell `$` prompt markers, `bg` badges, and running background shell indicators (`#00788a` on light; bold in mono). |
 | `AgentName` | `#7ab3ff` | light blue | Subagent labels such as task and checklist headers (`#2f62c9` on light). |
 | `Effort(0..=5)` | `#8b909c`, `#6fd39a`, `#7aa7ff`, `#b39df2`, `#e9a13b`, `#ef6f6b` | gray, light green, light blue, light magenta, yellow, light red | Status-bar reasoning effort badges (`none`/`off`, `minimal`, `low`, `medium`, `high`, `xhigh`/`max`). Light-theme values (`#5f6672`, `#1a7f4b`, `#2f62c9`, `#6a3eab`, `#a35c00`, `#c0362f`) each meet >= 4.5:1 contrast on white. |
@@ -56,7 +55,7 @@ Color communicates state rather than identity, with one practical exception: you
 | `truecolor` | 24-bit RGB foreground colors. |
 | `256` | Nearest xterm-256 palette index. |
 | `16` | Standard 16 ANSI colors. |
-| `mono` | No foreground color; bold and italic remain (`Selected`, `ComposerCommand`, `CommandPrompt`, `ModeOn`, `Injection`, `SandboxBorder`, `FeedbackError`, `Error`, `Failed`, and `Waiting` render bold; `Faint`, `Dim`, `SystemStats`, `Queued`, and `ComposerBorder` render dim). |
+| `mono` | No foreground color; bold and italic remain (`Selected`, `ComposerCommand`, `CommandPrompt`, `ModeOn`, `SandboxBorder`, `FeedbackError`, `Error`, `Failed`, and `Waiting` render bold; `Faint`, `Dim`, `SystemStats`, `Queued`, and `ComposerBorder` render dim). |
 
 `ColorTier::detect` evaluates rules in priority order:
 

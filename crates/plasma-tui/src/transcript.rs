@@ -1488,30 +1488,28 @@ impl Renderer {
         lines
     }
 
-    fn render_strip(
-        &self,
-        head: Vec<Span<'static>>,
-        body: Vec<Line<'static>>,
-        width: u16,
-    ) -> Vec<Line<'static>> {
+    fn render_note(&self, head: Vec<Span<'static>>, body: &str, width: u16) -> Vec<Line<'static>> {
         let theme = self.theme;
-        let bar = Span::styled(
-            format!("{} ", theme.vertical()),
-            theme.style(TextRole::Injection),
-        );
-        let mut spans = vec![bar.clone()];
+        let mut spans = vec![Span::styled(
+            format!("{} ", theme.flow()),
+            theme.style(TextRole::Faint),
+        )];
         spans.extend(head);
         let mut lines = vec![clip_line(Line::from(spans), width, theme)];
-        if body.is_empty() || body.iter().all(blank) {
+        if body.trim().is_empty() || !self.expand_all {
             return lines;
         }
-        if self.expand_all {
-            lines.extend(body.into_iter().map(|line| {
-                let mut spans = vec![bar.clone(), Span::raw(" ".repeat(usize::from(INDENT)))];
-                spans.extend(line.spans);
-                clip_line(Line::from(spans), width, theme)
-            }));
-        }
+        let mut rows = wrap_text(
+            body,
+            width.saturating_sub(INDENT),
+            theme.style(TextRole::Faint),
+        );
+        cap_rows(&mut rows, EXPANDED_LINES, theme);
+        lines.extend(
+            indent(rows, INDENT)
+                .into_iter()
+                .map(|line| clip_line(line, width, theme)),
+        );
         lines
     }
 
@@ -1522,27 +1520,19 @@ impl Renderer {
         let theme = self.theme;
         let head = vec![
             Span::styled(
-                format!("{} ", theme.flow()),
-                theme.style(TextRole::Injection),
-            ),
-            Span::styled(
                 "plasma ",
-                theme
-                    .style(TextRole::Injection)
-                    .add_modifier(Modifier::BOLD),
+                theme.style(TextRole::Dim).add_modifier(Modifier::BOLD),
             ),
             Span::styled(
                 format!("injected: {}", theme.chrome_text(&scrub(&clean_line(text)))),
-                theme.style(TextRole::Injection),
+                theme.style(TextRole::Dim),
             ),
         ];
-        let mut rows = wrap_text(
+        self.render_note(
+            head,
             if body.trim().is_empty() { text } else { body },
-            width.saturating_sub(INDENT + 2),
-            theme.style(TextRole::Dim),
-        );
-        cap_rows(&mut rows, EXPANDED_LINES, theme);
-        self.render_strip(head, rows, width)
+            width,
+        )
     }
 
     fn render_skill(&self, block: &Block, width: u16) -> Vec<Line<'static>> {
@@ -1553,27 +1543,15 @@ impl Renderer {
         let n = body.lines().count();
         let head = vec![
             Span::styled(
-                format!("{} ", theme.flow()),
-                theme.style(TextRole::Injection),
-            ),
-            Span::styled(
                 format!("skill({}) ", clean_line(name)),
-                theme
-                    .style(TextRole::Injection)
-                    .add_modifier(Modifier::BOLD),
+                theme.style(TextRole::Dim).add_modifier(Modifier::BOLD),
             ),
             Span::styled(
                 format!("{n} line{}", if n == 1 { "" } else { "s" }),
                 theme.style(TextRole::Faint),
             ),
         ];
-        let mut rows = wrap_text(
-            body,
-            width.saturating_sub(INDENT + 2),
-            theme.style(TextRole::Dim),
-        );
-        cap_rows(&mut rows, EXPANDED_LINES, theme);
-        self.render_strip(head, rows, width)
+        self.render_note(head, body, width)
     }
 
     fn render_user(&mut self, text: &str, width: u16) -> Vec<Line<'static>> {
@@ -2151,7 +2129,7 @@ fn call_line(
         }
         rows.extend(wrapped);
     }
-    let row_cap = if shell { EXPANDED_LINES } else { CALL_LINES };
+    let row_cap = if shell { CALL_ROWS } else { CALL_LINES };
     if !expanded && rows.len() > row_cap {
         rows.truncate(row_cap);
         if let Some(last) = rows.last_mut() {

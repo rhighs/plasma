@@ -155,7 +155,6 @@ pub enum TextRole {
     FeedbackError,
     Attention,
     Selected,
-    Injection,
     CommandPrompt,
     AgentName,
     PlasmaPurple,
@@ -195,7 +194,6 @@ impl TextRole {
             Self::DiffAddedEmphasis => (0x9b, 0xe8, 0xbb),
             Self::DiffRemovedEmphasis => (0xf6, 0x9a, 0x97),
             Self::DiffHunk => (0x7a, 0x8f, 0xb8),
-            Self::Injection => (0xc0, 0x84, 0xfc),
             Self::CommandPrompt => (0x5f, 0xd7, 0xd8),
             Self::AgentName => (0x7a, 0xb3, 0xff),
             Self::PlasmaPurple => (0xb4, 0x4c, 0xff),
@@ -243,7 +241,6 @@ impl TextRole {
             Self::Attention => (0x00, 0x78, 0x8a),
             Self::Info | Self::ModeValue | Self::ComposerPaste => (0x5b, 0x62, 0x70),
             Self::ResumedRunning => (0x6a, 0x3e, 0xab),
-            Self::Injection => (0x7e, 0x22, 0xce),
             Self::CommandPrompt => (0x00, 0x78, 0x8a),
             Self::AgentName => (0x2f, 0x62, 0xc9),
             Self::PlasmaPurple => (0x6b, 0x21, 0xa8),
@@ -300,7 +297,6 @@ impl TextRole {
             Self::DiffAddedEmphasis => Color::LightGreen,
             Self::DiffRemovedEmphasis => Color::LightRed,
             Self::DiffHunk => Color::Cyan,
-            Self::Injection => Color::Magenta,
             Self::CommandPrompt => Color::Cyan,
             Self::AgentName => Color::LightBlue,
             Self::PlasmaPurple => Color::LightMagenta,
@@ -509,7 +505,6 @@ impl Theme {
             | TextRole::ComposerCommand
             | TextRole::CommandPrompt
             | TextRole::ModeOn
-            | TextRole::Injection
             | TextRole::SandboxBorder
             | TextRole::FeedbackError
             | TextRole::Error

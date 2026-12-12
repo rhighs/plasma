@@ -3376,14 +3376,14 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                         expanded_renderer.render_item(transcript::Item::Block(blk), 2_000.0, width);
                     check_bounds(&rows, usize::from(width), name);
                     assert!(
-                        line_text(&rows[0]).starts_with(&format!(" {} {}", t.vertical(), t.flow())),
-                        "{name} header rail: {:?}",
+                        line_text(&rows[0]).starts_with(&format!(" {} ", t.flow())),
+                        "{name} header: {:?}",
                         line_text(&rows[0])
                     );
                     for body_row in &rows[1..] {
                         assert!(
-                            line_text(body_row).starts_with(&format!(" {}   ", t.vertical())),
-                            "{name} body rail: {:?}",
+                            line_text(body_row).starts_with("   "),
+                            "{name} body col 3: {:?}",
                             line_text(body_row)
                         );
                     }
