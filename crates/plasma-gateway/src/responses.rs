@@ -2,9 +2,9 @@ use plasma_provider::{Delta, Finish, Part, Role, Tool, Usage};
 use serde_json::{Value, json};
 
 use crate::common::{
-    Inbound, Reply, has_tool_history, is_safety_finish, join_system, model_of, new_id,
-    normalized_args, now, nullable_text_of, opt_str, parse_args, push, req_str, schema_or_empty,
-    sse, str_of, stream_of, system_parts, text_of, tokens, total_input,
+    Inbound, Reply, has_tool_history, join_system, model_of, new_id, normalized_args, now,
+    nullable_text_of, opt_str, parse_args, push, req_str, schema_or_empty, sse, str_of, stream_of,
+    system_parts, text_of, tokens, total_input,
 };
 
 pub(crate) const ROUTE: &str = "/v1/responses";
@@ -148,7 +148,7 @@ fn call_id(it: &Value) -> Result<String, String> {
 fn incomplete_reason(finish: &Finish) -> Option<&'static str> {
     match finish {
         Finish::Length => Some("max_output_tokens"),
-        Finish::Other(r) if is_safety_finish(r) => Some("content_filter"),
+        f if f.refused() => Some("content_filter"),
         _ => None,
     }
 }

@@ -158,6 +158,7 @@ pub(crate) struct State {
     inside: bool,
     trim: bool,
     hold: String,
+    refused: bool,
 }
 
 fn start_tool(
@@ -274,6 +275,7 @@ impl State {
         self.content(text(choice, "/delta/content"), out);
         let refusal = text(choice, "/delta/refusal");
         if !refusal.is_empty() {
+            self.refused = true;
             self.flush(out);
             emit(out, refusal, Delta::Text);
         }
@@ -357,6 +359,7 @@ impl State {
             self.flush(out);
             self.close(out)?;
             self.finish = Some(match r {
+                "stop" if self.refused => Finish::Other("refusal".to_owned()),
                 "stop" => Finish::Stop,
                 "length" => Finish::Length,
                 "tool_calls" | "function_call" => Finish::ToolUse,

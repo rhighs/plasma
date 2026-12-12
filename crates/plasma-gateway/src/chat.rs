@@ -2,9 +2,9 @@ use plasma_provider::{Delta, Finish, Part, Role, Tool, Usage};
 use serde_json::{Value, json};
 
 use crate::common::{
-    Inbound, Reply, has_tool_history, is_safety_finish, join_system, model_of, new_id,
-    normalized_args, now, nullable_text_of, openai_error, opt_str, parse_args, push, req_str,
-    schema_or_empty, settle, sse, str_of, stream_of, system_parts, text_of, tokens, total_input,
+    Inbound, Reply, has_tool_history, join_system, model_of, new_id, normalized_args, now,
+    nullable_text_of, openai_error, opt_str, parse_args, push, req_str, schema_or_empty, settle,
+    sse, str_of, stream_of, system_parts, text_of, tokens, total_input,
 };
 
 pub(crate) const ROUTE: &str = "/v1/chat/completions";
@@ -180,7 +180,7 @@ fn reason(f: &Finish) -> &'static str {
     match f {
         Finish::Length => "length",
         Finish::ToolUse => "tool_calls",
-        Finish::Other(r) if is_safety_finish(r) => "content_filter",
+        f if f.refused() => "content_filter",
         Finish::Stop | Finish::Other(_) => "stop",
     }
 }

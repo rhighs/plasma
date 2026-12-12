@@ -1140,7 +1140,9 @@ async fn chat_refusal_stays_visible_during_tagged_reasoning() -> Test {
     let (thought, said) = texts(&out);
     assert_eq!(thought, "reasoning");
     assert_eq!(said, "I can't help with that request.");
-    assert_eq!(ok(out)?.last(), Some(&Delta::Finish(Finish::Stop)));
+    let last = ok(out)?.pop();
+    assert_eq!(last, Some(Delta::Finish(Finish::Other("refusal".into()))));
+    assert!(matches!(last, Some(Delta::Finish(f)) if f.refused()));
     Ok(())
 }
 
@@ -1159,7 +1161,10 @@ async fn responses_refusal_deltas_are_visible_once() -> Test {
     )
     .await?;
     assert_eq!(texts(&out).1, "I can't help with that request.");
-    assert_eq!(ok(out)?.last(), Some(&Delta::Finish(Finish::Stop)));
+    assert_eq!(
+        ok(out)?.last(),
+        Some(&Delta::Finish(Finish::Other("refusal".into())))
+    );
     Ok(())
 }
 

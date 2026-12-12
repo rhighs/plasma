@@ -534,6 +534,7 @@ impl Kernel {
             updated: at,
             started: Some(at),
             completed: None,
+            stats: None,
         }
     }
 

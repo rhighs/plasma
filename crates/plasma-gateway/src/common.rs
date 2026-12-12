@@ -122,19 +122,6 @@ pub(crate) fn settle(finish: &Finish, has_calls: bool) -> Finish {
     }
 }
 
-pub(crate) fn is_safety_finish(reason: &str) -> bool {
-    matches!(
-        reason,
-        "content_filter"
-            | "refusal"
-            | "SAFETY"
-            | "RECITATION"
-            | "PROHIBITED_CONTENT"
-            | "SPII"
-            | "BLOCKLIST"
-    )
-}
-
 pub(crate) fn push(msgs: &mut Vec<Message>, role: Role, part: Part) {
     match msgs.last_mut() {
         Some(m) if m.role == role => m.parts.push(part),

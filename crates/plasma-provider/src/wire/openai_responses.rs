@@ -99,6 +99,7 @@ pub(super) fn body(req: &ModelRequest) -> Value {
 pub(crate) struct State {
     tools: HashMap<u64, (u32, bool)>,
     next: u32,
+    refused: bool,
 }
 
 impl State {
@@ -162,7 +163,11 @@ impl State {
                     out.push_back(Delta::ToolEnd { idx });
                 }
             }
-            "response.output_text.delta" | "response.refusal.delta" => {
+            "response.output_text.delta" => {
+                emit(out, text(&v, "/delta"), Delta::Text);
+            }
+            "response.refusal.delta" => {
+                self.refused = true;
                 emit(out, text(&v, "/delta"), Delta::Text);
             }
             "response.reasoning_summary_part.added" if num(&v, "/summary_index") > 0 => {
@@ -200,6 +205,7 @@ impl State {
                     ("response.incomplete", "max_output_tokens") => Finish::Length,
                     ("response.incomplete", r) => Finish::Other(r.to_owned()),
                     ("response.cancelled", _) => Finish::Other("cancelled".to_owned()),
+                    _ if self.refused => Finish::Other("refusal".to_owned()),
                     _ if self.next > 0 => Finish::ToolUse,
                     _ => Finish::Stop,
                 };

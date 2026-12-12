@@ -235,13 +235,12 @@ pub fn mentioned<'a>(defs: &'a [Def], text: &str) -> Option<&'a Def> {
 }
 
 pub fn spec() -> (String, Value) {
-    let desc =
-        "Spawn a subagent (default), list models, switch self/subagent model, or compact context.";
+    let desc = "Spawn a subagent (default), list models with prices and subagent runs, switch self/subagent model, stop a subagent, or compact context.";
     let s = json!({ "type": "string" });
     let schema = json!({
         "type": "object",
         "properties": {
-            "action": { "enum": ["spawn", "models", "set_model", "compact"] },
+            "action": { "enum": ["spawn", "models", "set_model", "stop", "compact"] },
             "description": { "type": "string", "description": "3-5 words" },
             "prompt": s,
             "run_in_background": { "type": "boolean" },

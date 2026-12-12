@@ -706,6 +706,7 @@ async fn seed_resumed(
         updated: 1,
         started: Some(1),
         completed: None,
+        stats: None,
     };
     k.shutdown().await;
     let mut seed = vec![plasma_store::NewEvent {
@@ -1214,7 +1215,10 @@ async fn a_foreground_agent_returns_the_child_answer() -> Test {
 
     let tool = tool_data(&k, &sid).await?;
     assert_eq!(tool["status"], "completed", "{tool}");
-    assert_eq!(tool["output"], "child answer");
+    assert_eq!(
+        tool["output"],
+        "child answer\n\n[run: model fake/m1, 0s, 10 in / 3 out, <$0.01]"
+    );
     let tasks = k.tasks(&sid).await?;
     assert_eq!(tasks.len(), 1);
     let t = &tasks[0];
@@ -1316,7 +1320,7 @@ async fn a_task_result_joins_the_chunks_an_output_limit_split() -> Test {
     let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     turn(&k, &mut rx, &sid, "r1", "delegate").await?;
     let tool = tool_data(&k, &sid).await?;
-    assert_eq!(tool["output"], "{\"n\": 1}");
+    assert_eq!(answer(&tool), "{\"n\": 1}");
     let t = &k.tasks(&sid).await?[0];
     assert_eq!(t.result.as_deref(), Some("{\"n\": 1}"));
     k.shutdown().await;
@@ -1506,12 +1510,18 @@ async fn a_background_agent_notifies_the_parent() -> Test {
         .map(|(_, t)| t)
         .collect();
     assert_eq!(user.len(), 2);
-    assert_eq!(
-        user[1],
-        format!(
-            "<task-notification>task {} \"look around\" completed\nsame</task-notification>",
+    assert!(
+        user[1].starts_with(&format!(
+            "<task-notification>task {} \"look around\" completed\nsame\n\n[run: model fake/m1, ",
             t.id
-        )
+        )),
+        "{}",
+        user[1]
+    );
+    assert!(
+        user[1].ends_with(" out, <$0.01]</task-notification>"),
+        "{}",
+        user[1]
     );
     let q = of(&events(&k, &sid).await?, kind::PROMPT_QUEUED)
         .into_iter()
@@ -1561,8 +1571,8 @@ async fn a_mentioned_agent_runs_the_prompt_with_its_definition() -> Test {
     );
     let call = tool_data(&k, &sid).await?;
     assert_eq!(
-        (&call["name"], &call["output"]),
-        (&json!("agent"), &json!("read only"))
+        (&call["name"], answer(&call)),
+        (&json!("agent"), "read only")
     );
     assert!(t.call_id.is_some());
     assert_eq!(t.call_id.as_deref(), call["call_id"].as_str());
@@ -3005,6 +3015,125 @@ async fn a_step_near_the_window_compacts_and_the_next_request_starts_from_the_su
     assert_eq!(summary.data["usage"]["input"], 10);
     let msgs = k.reader().await?.messages(&sid)?.val;
     assert!(msgs.iter().any(|m| m.role == "compaction"));
+    k.shutdown().await;
+    Ok(())
+}
+
+fn answer(tool: &Value) -> &str {
+    let out = tool["output"].as_str().unwrap_or_default();
+    out.split("\n\n[run: ").next().unwrap_or(out)
+}
+
+fn too_long() -> Script {
+    let body = r#"{"error":{"message":"This model's maximum context length is 128000 tokens.","type":"invalid_request_error","code":"context_length_exceeded"}}"#;
+    Script {
+        head: Box::leak(
+            format!(
+                "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .into_boxed_str(),
+        ),
+        chunks: Vec::new(),
+        hang: false,
+    }
+}
+
+#[tokio::test]
+async fn a_too_long_rejection_compacts_once_and_retries_the_step() -> Test {
+    let e = env()?;
+    std::fs::write(e.work.join("a.txt"), "hello file\n")?;
+    let (url, bodies) = serve(vec![
+        tool("call_1", "read", json!({"path": "a.txt"})),
+        too_long(),
+        text("Goal: read a.txt. Next step: report."),
+        text("done"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+
+    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
+    assert_eq!(b.len(), 4);
+    assert!(b[2].to_string().contains("Files touched"), "{}", b[2]);
+    let next = b[3]["messages"].as_array().ok_or("no messages")?;
+    assert_eq!(next.len(), 2, "{next:?}");
+    assert!(
+        next[1]["content"]
+            .as_str()
+            .is_some_and(|s| s.contains("Goal: read a.txt. Next step: report.")),
+        "{}",
+        next[1]
+    );
+    let evs = events(&k, &sid).await?;
+    let done = of(&evs, kind::SESSION_COMPACTED);
+    assert_eq!(done.len(), 1);
+    assert_eq!(done[0].data["reason"], "overflow");
+    let msgs = k.reader().await?.messages(&sid)?.val;
+    assert!(
+        msgs.iter()
+            .flat_map(|m| &m.parts)
+            .any(|p| p.kind == "text" && p.data["text"] == "done")
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_reply_fails_the_turn_with_a_clear_reason() -> Test {
+    let e = env()?;
+    let refused = Script {
+        head: SSE_HEAD,
+        chunks: vec![
+            chunk(json!({"choices":[{"index":0,"delta":{"content":"I can't help with that."}}]})),
+            chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"content_filter"}]})),
+            "data: [DONE]\n\n".into(),
+        ],
+        hang: false,
+    };
+    let (url, _bodies) = serve(vec![refused]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    let finished = turn(&k, &mut rx, &sid, "r1", "do the thing").await?;
+    assert_eq!(finished.data["reason"], "failed", "{}", finished.data);
+    assert!(
+        finished.data["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("refused or blocked this reply (content_filter)")),
+        "{}",
+        finished.data
+    );
+    let msgs = k.reader().await?.messages(&sid)?.val;
+    assert!(
+        msgs.iter()
+            .flat_map(|m| &m.parts)
+            .any(|p| p.kind == "text" && p.data["text"] == "I can't help with that.")
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_second_too_long_rejection_fails_the_turn() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![
+        text("hi"),
+        too_long(),
+        text("Goal: greet."),
+        too_long(),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "hello").await?;
+    let finished = turn(&k, &mut rx, &sid, "r2", "again").await?;
+    assert_eq!(finished.data["reason"], "failed", "{}", finished.data);
+    assert!(
+        finished.data["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("too long for this model's context window")),
+        "{}",
+        finished.data
+    );
+    assert_eq!(bodies.lock().map_err(|_| "poisoned")?.len(), 4);
     k.shutdown().await;
     Ok(())
 }

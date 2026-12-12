@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use plasma_kernel::{Config, Kernel, NewSession, Signal, kind};
-use plasma_provider::{Effort, Model, Provider, Wire};
+use plasma_provider::{Effort, Model, Price, Provider, Wire};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
@@ -193,12 +193,20 @@ async fn agent_models_lists_configured_models_and_active_subagents() -> Test {
             make_provider(
                 "beta",
                 addr,
-                vec![model_spec("m-fast", 128_000, Vec::new())],
+                vec![Model {
+                    price: Some(Price {
+                        input: 0.5,
+                        output: 2.0,
+                        ..Price::default()
+                    }),
+                    ..model_spec("m-fast", 128_000, Vec::new())
+                }],
             ),
         ],
         tmp.path().join("cred"),
     );
     cfg.model = Some("alpha/m-main".into());
+    cfg.fast_model = Some("beta/m-fast".into());
     let k = Kernel::open(&tmp.path().join("data"), cfg)?;
     let sid = k
         .create(NewSession {
@@ -225,7 +233,12 @@ async fn agent_models_lists_configured_models_and_active_subagents() -> Test {
         "{models_out}"
     );
     assert!(
-        models_out.contains("beta/m-fast (ctx=128k)"),
+        models_out.contains("beta/m-fast (ctx=128k, price=0.5/2, fast)"),
+        "{models_out}"
+    );
+    assert!(models_out.contains("fast: beta/m-fast"), "{models_out}");
+    assert!(
+        models_out.contains("strong: not set (uses current)"),
         "{models_out}"
     );
     assert!(
@@ -846,6 +859,155 @@ async fn agent_compact_compacts_cleanly_between_steps_and_preserves_kv_cache_and
         );
     }
 
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn agent_reports_run_stats_and_can_stop_a_running_subagent() -> Test {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let slow_seen = Arc::new(Notify::new());
+    let slow_seen_srv = Arc::clone(&slow_seen);
+
+    let srv = tokio::spawn(async move {
+        let mut root_step = 0usize;
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            let Ok(req) = read_http(&mut sock).await else {
+                break;
+            };
+            let is_root = req.body["tools"]
+                .as_array()
+                .is_some_and(|ts| ts.iter().any(|t| t["function"]["name"] == "agent"));
+            if !is_root {
+                if req.body.to_string().contains("hang here") {
+                    slow_seen_srv.notify_one();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_secs(30)).await;
+                        drop(sock);
+                    });
+                } else {
+                    let _ =
+                        send_sse(&mut sock, json!({ "content": "scout done" }), "stop", 40).await;
+                }
+                continue;
+            }
+            root_step += 1;
+            let call = match root_step {
+                1 => tool_call(
+                    0,
+                    "c_scout",
+                    "agent",
+                    &json!({ "description": "quick scout", "prompt": "inspect", "name": "scout", "model": "beta/m-fast" }),
+                ),
+                2 => tool_call(
+                    0,
+                    "c_slow",
+                    "agent",
+                    &json!({ "description": "slow worker", "prompt": "hang here", "name": "slow", "run_in_background": true }),
+                ),
+                3 => {
+                    let _ = tokio::time::timeout(Duration::from_secs(5), slow_seen_srv.notified())
+                        .await;
+                    tool_call(
+                        0,
+                        "c_stop",
+                        "agent",
+                        &json!({ "action": "stop", "target": "slow" }),
+                    )
+                }
+                4 => tool_call(
+                    0,
+                    "c_ghost",
+                    "agent",
+                    &json!({ "action": "stop", "target": "ghost" }),
+                ),
+                _ => {
+                    let _ = send_sse(&mut sock, json!({ "content": "done" }), "stop", 50).await;
+                    break;
+                }
+            };
+            let _ = send_sse(
+                &mut sock,
+                json!({ "tool_calls": [call] }),
+                "tool_calls",
+                100,
+            )
+            .await;
+        }
+    });
+
+    let tmp = tempfile::tempdir()?;
+    let mut cfg = Config::new(
+        vec![
+            make_provider(
+                "alpha",
+                addr,
+                vec![model_spec("m-main", 200_000, Vec::new())],
+            ),
+            make_provider(
+                "beta",
+                addr,
+                vec![model_spec("m-fast", 128_000, Vec::new())],
+            ),
+        ],
+        tmp.path().join("cred"),
+    );
+    cfg.model = Some("alpha/m-main".into());
+    let k = Kernel::open(&tmp.path().join("data"), cfg)?;
+    let sid = k
+        .create(NewSession {
+            title: "stop subagent".into(),
+            directory: tmp.path().display().to_string(),
+            ..NewSession::default()
+        })
+        .await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "p1", "delegate then stop").await?;
+    wait_turn_finished(&mut rx, &sid).await?;
+    let _ = tokio::time::timeout(Duration::from_secs(5), srv).await;
+
+    let msgs = k.reader().await?.messages(&sid)?.val;
+    let output = |call: &str| {
+        msgs.iter()
+            .flat_map(|m| &m.parts)
+            .find(|p| p.kind == "tool" && p.data["call_id"] == call)
+            .map(|p| {
+                (
+                    p.data["status"].as_str().unwrap_or_default().to_owned(),
+                    p.data["output"].as_str().unwrap_or_default().to_owned(),
+                )
+            })
+            .ok_or(format!("missing {call}"))
+    };
+    let (_, scout) = output("c_scout")?;
+    assert!(scout.contains("scout done"), "{scout}");
+    assert!(scout.contains("[run: model beta/m-fast, "), "{scout}");
+    assert!(scout.contains(" out]"), "{scout}");
+    let (_, stop) = output("c_stop")?;
+    assert!(stop.contains("Stopping subagent slow"), "{stop}");
+    let (status, ghost) = output("c_ghost")?;
+    assert_eq!(status, "error");
+    assert!(ghost.contains("unknown subagent target `ghost`"), "{ghost}");
+
+    let slow = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(t) = k
+                .tasks(&sid)
+                .await?
+                .into_iter()
+                .find(|t| t.slug.as_deref() == Some("slow") && t.done())
+            {
+                return Ok::<_, plasma_kernel::Error>(t);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await??;
+    assert_eq!(slow.status, "cancelled");
     k.shutdown().await;
     Ok(())
 }

@@ -53,6 +53,8 @@ pub struct Task {
     pub updated: i64,
     pub started: Option<i64>,
     pub completed: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stats: Option<String>,
 }
 
 fn agent_type<'de, D: serde::Deserializer<'de>>(
@@ -106,6 +108,7 @@ pub struct AgentResult {
     pub error: Option<String>,
     pub usage: Usage,
     pub cost: f64,
+    pub stats: Option<String>,
 }
 
 pub(crate) struct Live {
@@ -360,8 +363,55 @@ pub(crate) fn agent_completion_note(t: &Task) -> Note {
         attempt: t.attempt,
         title: t.title.clone(),
         status: t.status.clone(),
-        body,
+        body: with_stats(body, t.stats.as_deref()),
         row: None,
+    }
+}
+
+fn with_stats(text: String, stats: Option<&str>) -> String {
+    match stats {
+        Some(s) if !s.is_empty() => format!("{text}\n\n{s}"),
+        _ => text,
+    }
+}
+
+pub(crate) fn run_stats(t: &Task, usage: &Usage, cost: f64) -> String {
+    let mut parts = Vec::new();
+    if let Some(m) = t.model.as_deref().filter(|m| !m.is_empty()) {
+        parts.push(format!("model {m}"));
+    }
+    let start = t.started.unwrap_or(t.created);
+    if let Some(end) = t.completed.filter(|&end| end >= start) {
+        parts.push(duration(end - start));
+    }
+    let input = usage.input + usage.cache_read + usage.cache_write;
+    parts.push(format!(
+        "{} in / {} out",
+        tokens(input),
+        tokens(usage.output)
+    ));
+    if cost >= 0.005 {
+        parts.push(format!("${cost:.2}"));
+    } else if cost > 0.0 {
+        parts.push("<$0.01".into());
+    }
+    format!("[run: {}]", parts.join(", "))
+}
+
+fn duration(ms: i64) -> String {
+    let secs = ms / 1000;
+    match secs {
+        0..60 => format!("{secs}s"),
+        60..3600 => format!("{}m {}s", secs / 60, secs % 60),
+        _ => format!("{}h {}m", secs / 3600, secs % 3600 / 60),
+    }
+}
+
+fn tokens(n: u64) -> String {
+    match n {
+        0..1000 => n.to_string(),
+        1000..1_000_000 => format!("{:.1}k", n as f64 / 1000.0),
+        _ => format!("{:.1}M", n as f64 / 1_000_000.0),
     }
 }
 
@@ -491,6 +541,7 @@ impl Kernel {
             "spawn" => self.agent_spawn(parent, call_id, input, cancel).await,
             "models" => self.agent_models(parent).await,
             "set_model" => self.agent_set_model(parent, input).await,
+            "stop" => self.agent_stop(parent, input).await,
             "compact" => {
                 self.request_compact(parent);
                 Ok(plasma_tools::Output {
@@ -499,7 +550,7 @@ impl Kernel {
                 })
             }
             other => Err(plasma_tools::Error::Args(format!(
-                "unknown action `{other}`: use spawn, models, set_model, or compact"
+                "unknown action `{other}`: use spawn, models, set_model, stop, or compact"
             ))),
         }
     }
@@ -728,7 +779,15 @@ impl Kernel {
             .selected_for(&s)
             .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?
             .unwrap_or_else(|| "none".into());
-        let mut lines = vec![format!("current: {current}"), "models:".into()];
+        let mut lines = vec![format!("current: {current}")];
+        let tiers = [
+            ("fast", self.inner.cfg.fast_model.as_deref()),
+            ("strong", self.inner.cfg.strong_model.as_deref()),
+        ];
+        for (tier, m) in tiers {
+            lines.push(format!("{tier}: {}", m.unwrap_or("not set (uses current)")));
+        }
+        lines.push("models (price in $ per 1M tokens in/out):".into());
         let providers = self.providers();
         if providers.is_empty() {
             lines.push("- (none configured)".into());
@@ -755,6 +814,19 @@ impl Kernel {
                         let effs: Vec<&str> =
                             spec.levels.efforts.iter().map(Effort::as_str).collect();
                         meta.push(format!("efforts={}", effs.join(",")));
+                    }
+                    if let Some(price) = p.price(id) {
+                        meta.push(if price.input == 0.0 && price.output == 0.0 {
+                            "price=plan".into()
+                        } else {
+                            format!("price={}/{}", price.input, price.output)
+                        });
+                    }
+                    let full = format!("{}/{}", p.name, id);
+                    for (tier, m) in tiers {
+                        if m.is_some_and(|m| m.split('#').next() == Some(full.as_str())) {
+                            meta.push(tier.into());
+                        }
                     }
                     if meta.is_empty() {
                         lines.push(format!("- {}/{}", p.name, id));
@@ -789,14 +861,78 @@ impl Kernel {
             for t in active.into_iter().chain(recent) {
                 let name = t.slug.as_deref().unwrap_or(&t.title);
                 let model = t.model.as_deref().unwrap_or(&current);
+                let stats = t
+                    .stats
+                    .as_deref()
+                    .map_or_else(String::new, |s| format!(" {s}"));
                 lines.push(format!(
-                    "- {name} (task_id={}, status={}, model={model})",
+                    "- {name} (task_id={}, status={}, model={model}){stats}",
                     t.id, t.status
                 ));
             }
         }
         Ok(plasma_tools::Output {
             text: lines.join("\n"),
+            ..plasma_tools::Output::default()
+        })
+    }
+
+    async fn subagent_target(
+        &self,
+        parent: &str,
+        target: &str,
+    ) -> std::result::Result<Task, plasma_tools::Error> {
+        let matched = self
+            .find_subagent_task(parent, target.trim_start_matches('@'))
+            .await
+            .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
+        if let Some(task) = matched {
+            return Ok(task);
+        }
+        let known: Vec<String> = self
+            .tasks(parent)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|t| t.kind != "shell")
+            .map(|t| {
+                let name = t.slug.as_deref().unwrap_or(&t.title);
+                format!("{name} ({})", t.id)
+            })
+            .collect();
+        let suffix = if known.is_empty() {
+            "no subagents exist in this session".into()
+        } else {
+            format!("known subagents: {}", known.join(", "))
+        };
+        Err(plasma_tools::Error::Args(format!(
+            "unknown subagent target `{target}`; {suffix}"
+        )))
+    }
+
+    async fn agent_stop(
+        &self,
+        parent: &str,
+        input: &Value,
+    ) -> std::result::Result<plasma_tools::Output, plasma_tools::Error> {
+        let target = input
+            .get("target")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|t| !t.is_empty() && !t.eq_ignore_ascii_case("self"))
+            .ok_or_else(|| {
+                plasma_tools::Error::Args("stop needs target: a subagent name or task id".into())
+            })?;
+        let task = self.subagent_target(parent, target).await?;
+        let name = task.slug.as_deref().unwrap_or(&task.title).to_owned();
+        if task.done() || !self.cancel_task(&task.id) {
+            return Err(plasma_tools::Error::Args(format!(
+                "subagent {name} ({}) is not running; status={}",
+                task.id, task.status
+            )));
+        }
+        Ok(plasma_tools::Output {
+            text: format!("Stopping subagent {name} ({}).", task.id),
             ..plasma_tools::Output::default()
         })
     }
@@ -862,32 +998,7 @@ impl Kernel {
             });
         }
 
-        let target_norm = target.trim_start_matches('@');
-        let matched = self
-            .find_subagent_task(parent, target_norm)
-            .await
-            .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
-        let Some(task) = matched else {
-            let known: Vec<String> = self
-                .tasks(parent)
-                .await
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|t| t.kind != "shell")
-                .map(|t| {
-                    let name = t.slug.as_deref().unwrap_or(&t.title);
-                    format!("{name} ({})", t.id)
-                })
-                .collect();
-            let suffix = if known.is_empty() {
-                "no subagents exist in this session".into()
-            } else {
-                format!("known subagents: {}", known.join(", "))
-            };
-            return Err(plasma_tools::Error::Args(format!(
-                "unknown subagent target `{target}`; {suffix}"
-            )));
-        };
+        let task = self.subagent_target(parent, target).await?;
 
         let child_sid = task.session_id.clone();
         let old = self
@@ -1101,9 +1212,12 @@ impl Kernel {
         })?;
         guard.armed = false;
         match r.status.as_str() {
-            "completed" => Ok(with_wt(r.text, wt.as_ref())),
+            "completed" => Ok(with_wt(with_stats(r.text, r.stats.as_deref()), wt.as_ref())),
             "cancelled" => Err(plasma_tools::Error::Cancelled),
-            _ => Err(plasma_tools::Error::Failed(r.error.unwrap_or(r.text))),
+            _ => Err(plasma_tools::Error::Failed(with_stats(
+                r.error.unwrap_or(r.text),
+                r.stats.as_deref(),
+            ))),
         }
     }
 
@@ -1368,6 +1482,7 @@ impl Kernel {
             updated: now,
             started: (!queued).then_some(now),
             completed: None,
+            stats: None,
         };
         let token = CancellationToken::new();
         self.track(&t, &token);
@@ -1618,6 +1733,7 @@ impl Kernel {
         t.completed = Some(now);
         t.updated = now;
         let (usage, cost) = self.usage(&t.session_id).await.unwrap_or_default();
+        t.stats = Some(run_stats(&t, &usage, cost));
         self.save_and_notify(&t, |persisted| {
             (persisted.background && persisted.kind != "resumed")
                 .then(|| agent_completion_note(persisted))
@@ -1632,6 +1748,7 @@ impl Kernel {
             error,
             usage,
             cost,
+            stats: t.stats,
         })
     }
 
@@ -1724,6 +1841,7 @@ impl Kernel {
                             synthetic.status = r.status;
                             synthetic.result = Some(r.text);
                             synthetic.error = r.error;
+                            synthetic.stats = r.stats;
                             k.notify(&t.parent_id, agent_completion_note(&synthetic));
                         }
                         k.live_tasks().remove(&t.id);
@@ -2159,6 +2277,7 @@ mod tests {
                 updated: now,
                 started: Some(now),
                 completed: None,
+                stats: None,
             };
             k.save(&t).await?;
             k.track(&t, &CancellationToken::new());
@@ -2329,6 +2448,7 @@ mod worktree_tests {
             updated: at,
             started: Some(at),
             completed: None,
+            stats: None,
         };
         k.track(&t, &CancellationToken::new());
         k.save(&t).await?;
@@ -2422,6 +2542,7 @@ mod worktree_tests {
             updated: at,
             started: Some(at),
             completed: Some(at),
+            stats: None,
         };
         k.save(&t).await?;
         k.shutdown().await;
@@ -2471,6 +2592,7 @@ mod worktree_tests {
             updated: at,
             started: Some(at),
             completed: None,
+            stats: None,
         };
         k.track(&t, &CancellationToken::new());
         k.finish_background(t.clone(), async move {
@@ -2483,6 +2605,7 @@ mod worktree_tests {
                 error: None,
                 usage: Usage::default(),
                 cost: 0.0,
+                stats: None,
             })
         });
         let bg = k.live_tasks().get_mut("task_att").and_then(|l| l.bg.take());
@@ -2531,6 +2654,7 @@ mod worktree_tests {
             updated: at,
             started: Some(at),
             completed: None,
+            stats: None,
         };
         k1.track(&shell_task, &CancellationToken::new());
         k1.save(&shell_task).await?;
@@ -2593,6 +2717,7 @@ mod worktree_tests {
             updated: at,
             started: Some(at),
             completed: Some(at),
+            stats: None,
         };
         k.save(&t).await?;
 

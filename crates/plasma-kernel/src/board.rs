@@ -443,6 +443,7 @@ mod tests {
             updated: at,
             started: Some(at),
             completed: None,
+            stats: None,
         }];
         let post = Post {
             seq: 1,

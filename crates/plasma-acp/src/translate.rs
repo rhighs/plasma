@@ -888,6 +888,7 @@ mod tests {
             updated: 0,
             started: None,
             completed: None,
+            stats: None,
         };
 
         let s42 = parse_bg_shell_exit(&task_with("failed", Some("exit 42")));

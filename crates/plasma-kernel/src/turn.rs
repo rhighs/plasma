@@ -214,6 +214,10 @@ impl From<&Error> for FailureCause {
 impl From<&ProviderError> for FailureCause {
     fn from(error: &ProviderError) -> Self {
         let (message, status) = match error {
+            ProviderError::Http { status, .. } if error.context_overflow() => (
+                "the conversation is too long for this model's context window, even after compacting".into(),
+                Some(*status),
+            ),
             ProviderError::Http { status, .. } => {
                 (format!("provider returned HTTP {status}"), Some(*status))
             }
@@ -226,7 +230,8 @@ impl From<&ProviderError> for FailureCause {
             ProviderError::Overloaded(_) => ("provider is overloaded".into(), None),
             ProviderError::MissingKey { .. }
             | ProviderError::Timeout(_)
-            | ProviderError::Truncated => (error.to_string(), None),
+            | ProviderError::Truncated
+            | ProviderError::Refused(_) => (error.to_string(), None),
         };
         Self {
             r#type: "provider",
@@ -1169,6 +1174,7 @@ impl Kernel {
         let is_subagent = self.inner.cfg.docker_child || self.session(sid)?.parent_id.is_some();
         let (mut last_ctx, mut session_cost) = self.session_stats(sid).await;
         let mut continued = 0;
+        let mut overflow_compacted = false;
         let mut step: u32 = 0;
         loop {
             step += 1;
@@ -1278,9 +1284,21 @@ impl Kernel {
                     return Ok("interrupted");
                 }
                 End::Failed(e) => {
+                    let overflow = e.context_overflow() && !overflow_compacted;
                     let error = Error::Provider(e);
                     self.fail(sid, turn_id, step, Some(&mid), usage, &error)
                         .await?;
+                    if overflow {
+                        overflow_compacted = true;
+                        log::info!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "step.overflow_compact", "turn_id": turn_id, "step": step}));
+                        if self
+                            .compact_overflow(sid, turn_id, step, &m, &req, cancel)
+                            .await?
+                        {
+                            last_ctx = None;
+                            continue;
+                        }
+                    }
                     return Err(error);
                 }
                 End::Done(f) => f,
@@ -1348,6 +1366,11 @@ impl Kernel {
             let steered = self.steer(sid, turn_id).await?;
             if !calls.is_empty() || steered {
                 continue;
+            }
+            if let Finish::Other(reason) = &finish
+                && finish.refused()
+            {
+                return Err(Error::Provider(ProviderError::Refused(reason.clone())));
             }
             if finish != Finish::Length {
                 return Ok("stop");

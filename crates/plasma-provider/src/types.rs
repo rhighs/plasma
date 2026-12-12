@@ -206,3 +206,22 @@ pub enum Finish {
     ToolUse,
     Other(String),
 }
+
+impl Finish {
+    pub fn refused(&self) -> bool {
+        matches!(
+            self,
+            Self::Other(r) if matches!(
+                r.as_str(),
+                "content_filter"
+                    | "refusal"
+                    | "SAFETY"
+                    | "RECITATION"
+                    | "PROHIBITED_CONTENT"
+                    | "SPII"
+                    | "BLOCKLIST"
+                    | "IMAGE_SAFETY"
+            )
+        )
+    }
+}

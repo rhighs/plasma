@@ -820,6 +820,7 @@ mod tests {
             updated: at,
             started: Some(at),
             completed: Some(at),
+            stats: None,
         };
         k.save(&t).await?;
         push(&k, &sid, note_of(&t));
@@ -968,6 +969,7 @@ mod tests {
             updated: at,
             started: Some(at),
             completed: Some(at),
+            stats: None,
         };
         k.save(&t).await?;
         k.runs().remove(&sid);

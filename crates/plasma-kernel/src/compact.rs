@@ -96,8 +96,16 @@ pub(crate) fn clear(m: &Resolved) -> Option<Clear> {
 
 impl Kernel {
     pub(crate) async fn history(&self, sid: &str, m: &Resolved) -> Result<(Vec<Message>, i64)> {
+        self.history_with(sid, m, clear(m).is_none()).await
+    }
+
+    async fn history_with(
+        &self,
+        sid: &str,
+        m: &Resolved,
+        local: bool,
+    ) -> Result<(Vec<Message>, i64)> {
         let sid = sid.to_owned();
-        let local = clear(m).is_none();
         let model = m.full.clone();
         self.query(move |r| {
             let s = r.messages_since_compaction(&sid)?;
@@ -150,6 +158,19 @@ impl Kernel {
         cancel: &CancellationToken,
     ) -> Result<bool> {
         self.summarize(sid, turn_id, step, &id("msg"), m, req, "self", cancel)
+            .await
+    }
+
+    pub(crate) async fn compact_overflow(
+        &self,
+        sid: &str,
+        turn_id: &str,
+        step: u32,
+        m: &Resolved,
+        req: &ModelRequest,
+        cancel: &CancellationToken,
+    ) -> Result<bool> {
+        self.summarize(sid, turn_id, step, &id("msg"), m, req, "overflow", cancel)
             .await
     }
 
@@ -247,7 +268,10 @@ impl Kernel {
         reason: &str,
         cancel: &CancellationToken,
     ) -> Result<bool> {
-        let (mut messages, _) = self.history(sid, m).await?;
+        let overflow = reason == "overflow";
+        let (mut messages, _) = self
+            .history_with(sid, m, overflow || clear(m).is_none())
+            .await?;
         if messages.is_empty() {
             return Ok(false);
         }
@@ -258,6 +282,7 @@ impl Kernel {
         );
         let req = ModelRequest {
             messages,
+            clear: if overflow { None } else { req.clear.clone() },
             ..req.clone()
         };
         let step_ref = json!({ "turn_id": turn_id, "step": step, "message_id": cid, "model": m.full, "compaction": true });

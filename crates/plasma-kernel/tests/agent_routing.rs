@@ -94,7 +94,7 @@ async fn replay(
                                     && m["tool_call_id"] == id
                                     && m["content"]
                                         .as_str()
-                                        .map(|s| s.split("\n<plasma-state ").next().unwrap_or(s))
+                                        .map(|s| s.split("\n\n[run: ").next().unwrap_or(s))
                                         == Some(result)
                             }),
                             "missing result for {id}: {messages:?}"

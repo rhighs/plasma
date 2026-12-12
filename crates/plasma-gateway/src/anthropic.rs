@@ -4,9 +4,9 @@ use plasma_provider::{Delta, Finish, Part, Role, Tool, Usage};
 use serde_json::{Value, json};
 
 use crate::common::{
-    Inbound, ModelEntry, Reply, error_type, has_tool_history, is_safety_finish, join_system,
-    model_of, new_id, nullable_text_of, opt_str, parse_args_object, push, req_str, schema_or_empty,
-    settle, sse, str_of, stream_of, system_parts, tokens,
+    Inbound, ModelEntry, Reply, error_type, has_tool_history, join_system, model_of, new_id,
+    nullable_text_of, opt_str, parse_args_object, push, req_str, schema_or_empty, settle, sse,
+    str_of, stream_of, system_parts, tokens,
 };
 
 pub(crate) const ROUTE: &str = "/v1/messages";
@@ -238,7 +238,7 @@ fn reason(f: &Finish) -> &'static str {
     match f {
         Finish::Length => "max_tokens",
         Finish::ToolUse => "tool_use",
-        Finish::Other(r) if is_safety_finish(r) => "refusal",
+        f if f.refused() => "refusal",
         Finish::Stop | Finish::Other(_) => "end_turn",
     }
 }

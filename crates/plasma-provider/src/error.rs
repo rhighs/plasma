@@ -25,6 +25,7 @@ pub enum Error {
     Provider(String),
     Overloaded(String),
     Truncated,
+    Refused(String),
 }
 
 impl Error {
@@ -37,6 +38,34 @@ impl Error {
             Self::Overloaded(_) | Self::Truncated | Self::Transport(_) => true,
             _ => false,
         }
+    }
+
+    pub fn context_overflow(&self) -> bool {
+        let (status, text) = match self {
+            Self::Http { status, body, .. } => (Some(*status), body.as_str()),
+            Self::Provider(msg) | Self::Request(msg) => (None, msg.as_str()),
+            _ => return false,
+        };
+        if status == Some(413) {
+            return true;
+        }
+        if status.is_some_and(|s| s != 400) {
+            return false;
+        }
+        let lower = text.to_ascii_lowercase();
+        [
+            "prompt is too long",
+            "context_length_exceeded",
+            "maximum context length",
+            "context window",
+            "input is too long",
+            "too many input tokens",
+            "exceeds the maximum number of tokens",
+            "input token count",
+            "request_too_large",
+        ]
+        .iter()
+        .any(|needle| lower.contains(needle))
     }
 }
 
@@ -68,6 +97,9 @@ impl fmt::Display for Error {
             Self::Provider(msg) => write!(f, "provider error: {msg}"),
             Self::Overloaded(msg) => write!(f, "provider is overloaded: {msg}"),
             Self::Truncated => f.write_str("provider stream ended before it finished"),
+            Self::Refused(reason) => {
+                write!(f, "the provider refused or blocked this reply ({reason})")
+            }
         }
     }
 }
