@@ -1057,6 +1057,13 @@ async fn login(args: &[String]) -> Result<u8, String> {
         println!("Logged in to anthropic. Use model anthropic/<model>.");
         return Ok(0);
     }
+    if !force_key
+        && let Ok(l) = load()
+        && let Some(spec) = l.providers.iter().find(|p| p.name == provider)
+        && matches!(spec.auth, plasma_provider::Auth::GoogleAiUltra { .. })
+    {
+        return login_google(spec, &l.paths.creds()).await;
+    }
     if provider != "chatgpt" || force_key {
         return login_key(provider);
     }
@@ -1102,6 +1109,52 @@ async fn login(args: &[String]) -> Result<u8, String> {
     Ok(0)
 }
 
+async fn login_google(
+    spec: &plasma_provider::Provider,
+    creds: &std::path::Path,
+) -> Result<u8, String> {
+    let client = plasma_provider::google_client(spec).map_err(|e| e.to_string())?;
+    let oauth = plasma_provider::OAuth::google().map_err(|e| e.to_string())?;
+    let login = plasma_provider::google_login_url(&oauth, &client).map_err(|e| e.to_string())?;
+    println!(
+        "{}\n\nOpen this URL to sign in with Google, or paste the redirect URL here:\n\n  {}\n",
+        plasma_provider::GOOGLE_TERMS_NOTICE,
+        login.url
+    );
+    plasma_kernel::open_url(&login.url);
+    let mut stdin = BufReader::new(tokio::io::stdin());
+    let read_pasted = async {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match stdin.read_line(&mut line).await {
+                Ok(0) => return std::future::pending::<Result<String, String>>().await,
+                Ok(_) if !line.trim().is_empty() => return Ok(line.trim().to_owned()),
+                Ok(_) => {}
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+    };
+    let input = tokio::select! {
+        r = plasma_provider::callback(&oauth, &login) => r.map_err(|e| e.to_string())?,
+        r = read_pasted => r?,
+    };
+    let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
+    let cred = plasma_provider::complete_google_login(
+        &http, &oauth, &client, &login, &input, creds, &spec.name,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    println!(
+        "Logged in{}. Use model {}/<model>.",
+        cred.account()
+            .map(|a| format!(" as {a}"))
+            .unwrap_or_default(),
+        spec.name
+    );
+    Ok(0)
+}
+
 fn login_key(provider: &str) -> Result<u8, String> {
     let l = load()?;
     let Some(spec) = l.providers.iter().find(|p| p.name == provider) else {
@@ -1111,6 +1164,11 @@ fn login_key(provider: &str) -> Result<u8, String> {
         plasma_provider::Auth::Key { .. } | plasma_provider::Auth::Anthropic => {}
         plasma_provider::Auth::ChatGpt => {
             return Err("chatgpt uses OAuth; run `plasma login chatgpt` without --key".into());
+        }
+        plasma_provider::Auth::GoogleAiUltra { .. } => {
+            return Err(format!(
+                "{provider} uses Google sign-in; run `plasma login {provider}` without --key"
+            ));
         }
         plasma_provider::Auth::None => {
             return Err(format!("{provider} does not use an API key"));

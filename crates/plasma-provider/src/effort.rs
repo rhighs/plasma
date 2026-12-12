@@ -197,6 +197,12 @@ const FAMILIES: &[Fam] = &[
         Think::Adaptive,
     ),
     Fam(
+        "gemini-3.5-flash-lite",
+        GEMINI_FLASH,
+        Some("minimal"),
+        Think::Adaptive,
+    ),
+    Fam(
         "gemini-3.5-flash",
         GEMINI_FLASH,
         Some("high"),
@@ -559,7 +565,9 @@ fn probes_gateway(provider: &Provider) -> bool {
         Discovery::Litellm => true,
         Discovery::Auto => {
             let host = crate::models::normalized_host(&provider.base_url);
-            provider.auth != Auth::ChatGpt && !KNOWN.contains(&host.as_str())
+            provider.auth != Auth::ChatGpt
+                && !matches!(provider.auth, Auth::GoogleAiUltra { .. })
+                && !KNOWN.contains(&host.as_str())
         }
     }
 }

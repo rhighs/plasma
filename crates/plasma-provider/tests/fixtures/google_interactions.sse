@@ -1,0 +1,21 @@
+event: interaction.start
+data: {"event_type":"interaction.start","interaction":{"id":"i1","status":"in_progress"}}
+
+data: {"event_type":"step.start","index":0,"step":{"type":"model_output","content":[]}}
+
+data: {"event_type":"step.delta","index":0,"delta":{"type":"text","text":"Hello"}}
+
+data: {"event_type":"step.delta","index":0,"delta":{"type":"text","text":" world"}}
+
+data: {"event_type":"step.stop","index":0}
+
+data: {"event_type":"step.start","index":1,"step":{"type":"function_call","id":"call_1","name":"read","arguments":{}}}
+
+data: {"event_type":"step.delta","index":1,"delta":{"type":"arguments_delta","arguments":"{\"path\":"}}
+
+data: {"event_type":"step.delta","index":1,"delta":{"type":"arguments_delta","arguments":"\"a.txt\"}"}}
+
+data: {"event_type":"step.stop","index":1}
+
+data: {"event_type":"interaction.completed","interaction":{"status":"requires_action","usage":{"total_input_tokens":12,"total_output_tokens":5,"total_cached_tokens":2}}}
+

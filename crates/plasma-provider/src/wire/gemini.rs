@@ -45,7 +45,7 @@ fn needs_thought_signature_fallback(model: &str) -> bool {
     true
 }
 
-fn extract_thought_signature(extra: Option<&Value>) -> Option<&str> {
+pub(super) fn extract_thought_signature(extra: Option<&Value>) -> Option<&str> {
     let extra = extra?;
     extra
         .pointer("/google/thought_signature")
@@ -264,7 +264,7 @@ const SCHEMA_MAPS: &[&str] = &[
 
 const SCHEMA_VALUES: &[&str] = &["const", "default", "enum", "examples", "dependentRequired"];
 
-fn normalize_schema(schema: &Value) -> Value {
+pub(super) fn normalize_schema(schema: &Value) -> Value {
     let normalized = normalize_node(&super::portable(schema));
     let Value::Object(mut map) = normalized else {
         return json!({});

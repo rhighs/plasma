@@ -1,5 +1,6 @@
 mod anthropic;
 mod gemini;
+pub(crate) mod google_interactions;
 mod openai_chat;
 mod openai_responses;
 
@@ -27,6 +28,10 @@ pub(crate) fn body(w: Wire, style: Style, req: &ModelRequest) -> (Cow<'static, s
             .into(),
             gemini::body(req),
         ),
+        Wire::GoogleInteractions => (
+            "/interactions:createPerUserQuota".into(),
+            google_interactions::body(req),
+        ),
         Wire::OpenaiChat => ("/chat/completions".into(), openai_chat::body(req, style)),
         Wire::OpenaiResponses => ("/responses".into(), openai_responses::body(req)),
     }
@@ -35,6 +40,7 @@ pub(crate) fn body(w: Wire, style: Style, req: &ModelRequest) -> (Cow<'static, s
 pub(crate) enum State {
     Anthropic(anthropic::State),
     Gemini(gemini::State),
+    GoogleInteractions(google_interactions::State),
     Chat(openai_chat::State),
     Responses(openai_responses::State),
 }
@@ -44,6 +50,7 @@ impl State {
         match w {
             Wire::Anthropic => Self::Anthropic(Default::default()),
             Wire::Gemini => Self::Gemini(Default::default()),
+            Wire::GoogleInteractions => Self::GoogleInteractions(Default::default()),
             Wire::OpenaiChat => Self::Chat(Default::default()),
             Wire::OpenaiResponses => Self::Responses(Default::default()),
         }
@@ -53,6 +60,7 @@ impl State {
         match self {
             Self::Anthropic(s) => s.frame(f, out),
             Self::Gemini(s) => s.frame(f, out),
+            Self::GoogleInteractions(s) => s.frame(f, out),
             Self::Chat(s) => s.frame(f, out),
             Self::Responses(s) => s.frame(f, out),
         }
@@ -62,7 +70,9 @@ impl State {
         match self {
             Self::Chat(s) => s.eof(out),
             Self::Gemini(s) => s.eof(out),
-            Self::Anthropic(_) | Self::Responses(_) => Err(Error::Truncated),
+            Self::Anthropic(_) | Self::GoogleInteractions(_) | Self::Responses(_) => {
+                Err(Error::Truncated)
+            }
         }
     }
 }

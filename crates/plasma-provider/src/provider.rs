@@ -25,6 +25,7 @@ fn openai_model(model: &str) -> bool {
 pub enum Wire {
     Anthropic,
     Gemini,
+    GoogleInteractions,
     OpenaiChat,
     OpenaiResponses,
 }
@@ -34,6 +35,7 @@ impl Wire {
         match self {
             Self::Anthropic => "anthropic",
             Self::Gemini => "gemini",
+            Self::GoogleInteractions => "google-interactions",
             Self::OpenaiChat => "openai-chat",
             Self::OpenaiResponses => "openai-responses",
         }
@@ -43,9 +45,16 @@ impl Wire {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Auth {
     None,
-    Key { env: String, header: Option<String> },
+    Key {
+        env: String,
+        header: Option<String>,
+    },
     ChatGpt,
     Anthropic,
+    GoogleAiUltra {
+        client_id: Option<String>,
+        client_secret: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize, Serialize)]
@@ -249,6 +258,7 @@ impl Provider {
             Auth::Anthropic => {
                 crate::anthropic_credential(cred_dir).is_ok() || self.api_key(cred_dir).is_ok()
             }
+            Auth::GoogleAiUltra { .. } => crate::google_credential(cred_dir, &self.name).is_ok(),
             Auth::Key { .. } => self.api_key(cred_dir).is_ok(),
         }
     }
@@ -256,7 +266,7 @@ impl Provider {
     pub(crate) fn api_key(&self, cred_dir: &Path) -> Result<Option<Key>, Error> {
         let secret = |s: String| Some(s.trim().to_owned()).filter(|s| !s.is_empty());
         let env = match &self.auth {
-            Auth::None | Auth::ChatGpt => return Ok(None),
+            Auth::None | Auth::ChatGpt | Auth::GoogleAiUltra { .. } => return Ok(None),
             Auth::Anthropic => "ANTHROPIC_API_KEY",
             Auth::Key { env, .. } => env.as_str(),
         };
@@ -390,15 +400,19 @@ impl Provider {
         let wire = self.wire_of(&req.model);
         let anthropic = wire == Wire::Anthropic;
         let gemini = wire == Wire::Gemini;
+        let interactions = wire == Wire::GoogleInteractions;
         req.max_tokens = s.output.or(anthropic.then_some(DEFAULT_OUTPUT));
         let label = s.levels.resolve(want);
         let think = s.levels.think.unwrap_or_default();
         req.effort = label.clone().filter(|l| {
             !((anthropic && (l.is_none() || think == Think::Budget))
-                || (gemini && (l.is_none() || think == Think::Budget)))
+                || (gemini && (l.is_none() || think == Think::Budget))
+                || (interactions && l.is_none()))
         });
         let cap = req.max_tokens.unwrap_or(DEFAULT_OUTPUT);
-        req.budget = if gemini && think == Think::Budget {
+        req.budget = if interactions {
+            None
+        } else if gemini && think == Think::Budget {
             label.as_ref().and_then(|l| {
                 if l.is_none() {
                     Some(0)
@@ -423,6 +437,7 @@ impl Provider {
             .iter()
             .find(|m| m.id == model)
             .and_then(|m| m.price)
+            .or_else(|| matches!(self.auth, Auth::GoogleAiUltra { .. }).then_some(Price::default()))
     }
 }
 
@@ -441,6 +456,7 @@ enum By {
     Env(&'static str),
     ChatGpt,
     Anthropic,
+    GoogleAiUltra,
 }
 
 struct Preset(&'static str, Wire, &'static str, By);
@@ -457,6 +473,12 @@ const PRESETS: &[Preset] = &[
         Wire::OpenaiResponses,
         "https://chatgpt.com/backend-api/codex",
         By::ChatGpt,
+    ),
+    Preset(
+        "google-ai-ultra",
+        Wire::GoogleInteractions,
+        "https://generativelanguage.googleapis.com/v1beta",
+        By::GoogleAiUltra,
     ),
     Preset(
         "openai",
@@ -565,6 +587,10 @@ pub fn builtins() -> Vec<Provider> {
                 },
                 By::ChatGpt => Auth::ChatGpt,
                 By::Anthropic => Auth::Anthropic,
+                By::GoogleAiUltra => Auth::GoogleAiUltra {
+                    client_id: None,
+                    client_secret: None,
+                },
             },
             headers: Vec::new(),
             models: Vec::new(),
@@ -574,7 +600,10 @@ pub fn builtins() -> Vec<Provider> {
                     "deepseek" => Style::Deepseek,
                     _ => Style::Default,
                 },
-                discovery: Discovery::Auto,
+                discovery: match p.3 {
+                    By::GoogleAiUltra => Discovery::None,
+                    _ => Discovery::Auto,
+                },
             },
         })
         .collect()
@@ -586,6 +615,7 @@ pub struct Patch {
     pub wire: Option<Wire>,
     pub base_url: Option<String>,
     pub auth: Option<AuthSpec>,
+    pub oauth: Option<OAuthClientSpec>,
     pub headers: Option<BTreeMap<String, String>>,
     pub models: Option<Vec<Model>>,
     pub style: Option<Style>,
@@ -601,6 +631,7 @@ impl Patch {
             wire: over.wire.or(self.wire),
             base_url: over.base_url.clone().or_else(|| self.base_url.clone()),
             auth: over.auth.clone().or_else(|| self.auth.clone()),
+            oauth: over.oauth.clone().or_else(|| self.oauth.clone()),
             headers: over.headers.clone().or_else(|| self.headers.clone()),
             models: over.models.clone().or_else(|| self.models.clone()),
             style: over.style.or(self.style),
@@ -629,13 +660,33 @@ impl Patch {
             (None, Some(b)) => b.base_url.clone(),
             (None, None) => return Err(missing("base_url")),
         };
-        let auth = match (&self.auth, base) {
-            (Some(a), _) => Auth::Key {
+        let auth = match (&self.auth, &self.oauth, base) {
+            (Some(_), Some(_), _) => {
+                return Err(fail("cannot set both `auth` and `oauth`".into()));
+            }
+            (Some(a), None, _) => Auth::Key {
                 env: a.env.clone(),
                 header: a.header.clone(),
             },
-            (None, Some(b)) => b.auth.clone(),
-            (None, None) => Auth::None,
+            (None, Some(o), _) => {
+                let cid = o.client_id.trim();
+                let sec = o.client_secret.trim();
+                if cid.is_empty() || sec.is_empty() {
+                    return Err(fail(
+                        "`oauth.client_id` and `oauth.client_secret` must not be empty".into(),
+                    ));
+                }
+                Auth::GoogleAiUltra {
+                    client_id: Some(cid.to_owned()),
+                    client_secret: Some(sec.to_owned()),
+                }
+            }
+            (None, None, Some(b)) => b.auth.clone(),
+            (None, None, None) if wire == Wire::GoogleInteractions => Auth::GoogleAiUltra {
+                client_id: None,
+                client_secret: None,
+            },
+            (None, None, None) => Auth::None,
         };
         let headers = self.headers.as_ref().map_or_else(
             || base.map(|b| b.headers.clone()).unwrap_or_default(),
@@ -676,6 +727,13 @@ pub fn catalog(patches: &Patches, file: &Path) -> Result<Vec<Provider>, Error> {
 pub struct AuthSpec {
     pub env: String,
     pub header: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct OAuthClientSpec {
+    pub client_id: String,
+    pub client_secret: String,
 }
 
 fn check_name(name: &str, fail: &dyn Fn(String) -> Error) -> Result<(), Error> {

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::Deserialize;
 
 use crate::error::Error;
-use crate::provider::{AuthSpec, Model, Patch, Patches, Price};
+use crate::provider::{AuthSpec, Model, OAuthClientSpec, Patch, Patches, Price};
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -292,6 +292,9 @@ pub(crate) fn render_patch(name: &str, patch: &Patch) -> String {
     if let Some(auth) = &patch.auth {
         o.push_str(&format!("auth = {}\n", render_auth(auth)));
     }
+    if let Some(oauth) = &patch.oauth {
+        o.push_str(&format!("oauth = {}\n", render_oauth(oauth)));
+    }
     if let Some(style) = patch.style {
         o.push_str(&format!("style = {}\n", toml_str(style.as_str())));
     }
@@ -332,6 +335,14 @@ fn render_auth(auth: &AuthSpec) -> String {
         ),
         None => format!("{{ env = {} }}", toml_str(&auth.env)),
     }
+}
+
+fn render_oauth(oauth: &OAuthClientSpec) -> String {
+    format!(
+        "{{ client_id = {}, client_secret = {} }}",
+        toml_str(&oauth.client_id),
+        toml_str(&oauth.client_secret)
+    )
 }
 
 fn render_model(o: &mut String, m: &Model) {

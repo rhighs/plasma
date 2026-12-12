@@ -5,7 +5,7 @@ use plasma_protocol::{
     AttemptStatus, AttemptTime, Error as ProtocolError, IntegrationInfo, IntegrationMethod,
     OAuthAttempt,
 };
-use plasma_provider::{Auth, Login, Wire};
+use plasma_provider::{Auth, GoogleClient, Login, OAuth, Wire};
 use serde_json::json;
 use tokio::task::AbortHandle;
 
@@ -13,13 +13,15 @@ use super::{App, bad_request, events, id, not_found};
 
 const CHATGPT_METHOD: &str = "chatgpt";
 const ANTHROPIC_METHOD: &str = "anthropic";
+const GOOGLE_METHOD: &str = "google";
 const CUSTOM: &str = "custom";
 const TTL: Duration = Duration::from_secs(600);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 enum Flow {
     ChatGpt,
     Anthropic,
+    Google(OAuth, GoogleClient),
 }
 
 pub struct Attempt {
@@ -74,6 +76,11 @@ pub(super) fn list(app: &App) -> Vec<IntegrationInfo> {
                 kind: "key".into(),
                 id: None,
                 label: Some("API key".into()),
+            }],
+            Auth::GoogleAiUltra { .. } => vec![IntegrationMethod {
+                kind: "oauth".into(),
+                id: Some(GOOGLE_METHOD.into()),
+                label: Some("Google AI Ultra plan (OAuth)".into()),
             }],
         };
         let connected = c.has_credentials(app.k.cred_dir());
@@ -175,10 +182,21 @@ pub(super) fn connect_oauth(
             }
             Flow::Anthropic
         }
+        Auth::GoogleAiUltra { .. } => {
+            if method != GOOGLE_METHOD {
+                return Err(bad_request(&format!(
+                    "{integration} logs in with method {GOOGLE_METHOD}"
+                )));
+            }
+            let client = plasma_provider::google_client(&provider)
+                .map_err(|e| bad_request(&e.to_string()))?;
+            let oauth = OAuth::google().map_err(|e| ProtocolError::Retryable(e.to_string()))?;
+            Flow::Google(oauth, client)
+        }
         _ => return Err(not_found(&format!("{integration} has no login"))),
     };
 
-    let (login, instructions, status, callback) = match flow {
+    let (login, instructions, status, callback) = match &flow {
         Flow::ChatGpt => {
             let login = plasma_provider::login_url(&app.opts.oauth)
                 .map_err(|e| ProtocolError::Retryable(e.to_string()))?;
@@ -237,6 +255,56 @@ pub(super) fn connect_oauth(
             (
                 login,
                 "sign in with Claude, then paste the code shown on the callback page",
+                status,
+                task.abort_handle(),
+            )
+        }
+        Flow::Google(oauth, client) => {
+            let login = plasma_provider::google_login_url(oauth, client)
+                .map_err(|e| ProtocolError::Retryable(e.to_string()))?;
+            let status = Arc::new(Mutex::new(Status::Pending));
+            let task = {
+                let (http, oauth, client, login, creds, name, status) = (
+                    app.k.http().clone(),
+                    oauth.clone(),
+                    client.clone(),
+                    login.clone(),
+                    app.k.cred_dir().to_owned(),
+                    integration.to_owned(),
+                    Arc::clone(&status),
+                );
+                tokio::spawn(async move {
+                    let r = tokio::time::timeout(TTL, async {
+                        let url = plasma_provider::callback(&oauth, &login).await?;
+                        {
+                            let mut guard = lock(&status);
+                            if !matches!(*guard, Status::Pending) {
+                                return Ok(None);
+                            }
+                            *guard = Status::Exchanging;
+                        }
+                        plasma_provider::complete_google_login(
+                            &http, &oauth, &client, &login, &url, &creds, &name,
+                        )
+                        .await
+                        .map(Some)
+                    })
+                    .await;
+                    let mut guard = lock(&status);
+                    match r {
+                        Ok(Ok(Some(_))) => *guard = Status::Complete,
+                        Ok(Ok(None)) => {}
+                        Ok(Err(e)) => *guard = Status::Failed(e.to_string()),
+                        Err(_) if matches!(*guard, Status::Pending) => {
+                            *guard = Status::Failed("the login expired".into());
+                        }
+                        Err(_) => {}
+                    }
+                })
+            };
+            (
+                login,
+                plasma_provider::GOOGLE_TERMS_NOTICE,
                 status,
                 task.abort_handle(),
             )
@@ -310,7 +378,7 @@ pub(super) async fn complete_oauth(
         }
         *guard = Status::Exchanging;
         (
-            a.flow,
+            a.flow.clone(),
             a.login.clone(),
             Arc::clone(&a.status),
             a.callback.clone(),
@@ -344,6 +412,17 @@ pub(super) async fn complete_oauth(
             &login,
             code,
             app.k.cred_dir(),
+        )
+        .await
+        .map(|_| ()),
+        Flow::Google(oauth, client) => plasma_provider::complete_google_login(
+            http,
+            &oauth,
+            &client,
+            &login,
+            code,
+            app.k.cred_dir(),
+            integration,
         )
         .await
         .map(|_| ()),

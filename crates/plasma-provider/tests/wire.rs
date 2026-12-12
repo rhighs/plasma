@@ -90,6 +90,7 @@ fn fixture_for(wire: Wire) -> &'static str {
     match wire {
         Wire::Anthropic => "anthropic.sse",
         Wire::Gemini => "gemini.sse",
+        Wire::GoogleInteractions => "google_interactions.sse",
         Wire::OpenaiChat => "openai_chat.sse",
         Wire::OpenaiResponses => "openai_responses.sse",
     }
@@ -289,8 +290,92 @@ async fn missing_usage_is_not_a_reported_zero() -> Test {
 async fn every_wire_yields_the_same_deltas() -> Test {
     let (c, _) = run(Wire::OpenaiChat, fixture_for(Wire::OpenaiChat)).await?;
     let (r, _) = run(Wire::OpenaiResponses, fixture_for(Wire::OpenaiResponses)).await?;
+    let (g, _) = run(
+        Wire::GoogleInteractions,
+        fixture_for(Wire::GoogleInteractions),
+    )
+    .await?;
     assert_eq!(ok(c)?, expected());
     assert_eq!(ok(r)?, expected());
+    assert_eq!(ok(g)?, expected());
+    Ok(())
+}
+
+#[tokio::test]
+async fn google_interactions_sends_steps_to_the_per_user_quota_endpoint() -> Test {
+    let req = ModelRequest {
+        effort: Some(Effort::HIGH),
+        ..request()
+    };
+    let (_, raw) = replay(
+        Wire::GoogleInteractions,
+        fixture(fixture_for(Wire::GoogleInteractions))?,
+        &req,
+    )
+    .await?;
+    assert!(
+        raw.starts_with("POST /v1/interactions:createPerUserQuota "),
+        "{raw}"
+    );
+    let body: Value = serde_json::from_str(raw.split("\r\n\r\n").nth(1).ok_or("no body")?)?;
+    assert_eq!(body["model"], "m");
+    assert_eq!(body["store"], false);
+    assert_eq!(body["system_instruction"], "be brief");
+    assert_eq!(body["generation_config"]["thinking_level"], "high");
+    assert_eq!(body["tools"][0]["type"], "function");
+    let kinds: Vec<&str> = body["input"]
+        .as_array()
+        .ok_or("no input")?
+        .iter()
+        .filter_map(|s| s["type"].as_str())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "user_input",
+            "model_output",
+            "thought",
+            "function_call",
+            "function_result",
+            "user_input"
+        ]
+    );
+    assert_eq!(body["input"][4]["name"], "read");
+    assert_eq!(body["input"][4]["call_id"], "c0");
+    Ok(())
+}
+
+#[tokio::test]
+async fn google_interactions_explains_plan_errors() -> Test {
+    let quota = r#"{"error":{"code":429,"message":"You have reached your monthly Google AI Ultra allowance.","status":"RESOURCE_EXHAUSTED"}}"#;
+    for (status, body, want, retry) in [
+        (429, quota, "ai.dev/connect", false),
+        (
+            401,
+            r#"{"error":{"message":"bad token"}}"#,
+            "plasma login google-ai-ultra",
+            false,
+        ),
+        (
+            403,
+            r#"{"error":{"message":"denied"}}"#,
+            "eligible Google AI Ultra plan",
+            false,
+        ),
+    ] {
+        let head = format!(
+            "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let (url, _server) = serve(&head, Vec::new(), Duration::ZERO).await?;
+        let provider = provider(Wire::GoogleInteractions, &format!("{url}/v1"));
+        let err = match stream(&http_client()?, &provider, None, &request(), IDLE).await {
+            Err(e) => e,
+            Ok(_) => return Err("expected an HTTP error".into()),
+        };
+        assert!(err.to_string().contains(want), "{status}: {err}");
+        assert_eq!(err.retryable(), retry, "{status}: {err}");
+    }
     Ok(())
 }
 

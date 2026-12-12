@@ -184,6 +184,8 @@ async fn open(
             AnthropicEndpoint::Messages
         };
         rb = anthropic_headers(rb, &host, key, endpoint);
+    } else if kind == Wire::GoogleInteractions {
+        rb = rb.header("user-agent", concat!("plasma/", env!("CARGO_PKG_VERSION")));
     }
     rb = authorize(rb, provider, key, kind);
     let res = match tokio::time::timeout(idle, rb.send()).await {
@@ -202,7 +204,17 @@ async fn open(
         let status = res.status().as_u16();
         log::warn!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.http_error", "status": status}));
         let retry_after = parse_retry_after(res.headers(), SystemTime::now());
-        let body = read_capped_text(res, 8000, 2000, idle).await;
+        let raw_body = read_capped_text(res, 8000, 2000, idle).await;
+        let body = if kind == Wire::GoogleInteractions {
+            wire::google_interactions::classify_http_error(
+                status,
+                retry_after,
+                &raw_body,
+                &req.model,
+            )
+        } else {
+            raw_body
+        };
         return Err(Error::Http {
             status,
             body,
@@ -372,7 +384,7 @@ fn parse_retry_after(headers: &reqwest::header::HeaderMap, now: SystemTime) -> O
     Some(target.duration_since(now).unwrap_or(Duration::ZERO))
 }
 
-fn parse_http_date(s: &str) -> Option<SystemTime> {
+pub(crate) fn parse_http_date(s: &str) -> Option<SystemTime> {
     let parts: Vec<&str> = s.split_ascii_whitespace().collect();
     let (year, month, day, time) = match parts.as_slice() {
         [day_name, day, mon, year, time, "GMT"] if day_name.ends_with(',') => (

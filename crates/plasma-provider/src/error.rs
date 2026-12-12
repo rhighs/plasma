@@ -31,7 +31,8 @@ impl Error {
     pub fn retryable(&self) -> bool {
         match self {
             Self::Http { status, body, .. } => {
-                retryable_status(*status) && !body.contains("insufficient_quota")
+                retryable_status(*status)
+                    && !crate::wire::google_interactions::is_non_retryable_quota_body(body)
             }
             Self::Overloaded(_) | Self::Truncated | Self::Transport(_) => true,
             _ => false,

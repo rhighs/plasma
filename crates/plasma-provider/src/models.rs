@@ -4,7 +4,7 @@ use std::time::Duration;
 use futures_util::stream::{self, StreamExt};
 use serde_json::{Value, json};
 
-use crate::effort::{self, Levels};
+use crate::effort::{self, Levels, Source, Think};
 use crate::error::Error;
 use crate::provider::{Auth, Key, Provider, Wire};
 use crate::stream::{
@@ -101,6 +101,11 @@ async fn fetch(
         Ok::<Value, Error>(res.json().await?)
     };
     let mut out = match host {
+        _ if matches!(provider.auth, Auth::GoogleAiUltra { .. })
+            || provider.wire == Wire::GoogleInteractions =>
+        {
+            google_ai_ultra_models()
+        }
         _ if provider.auth == Auth::ChatGpt => {
             let v = get(endpoint_url_with_query(
                 base,
@@ -225,6 +230,9 @@ async fn fetch(
                     Wire::OpenaiResponses => m["api"].is_null() || !m["api"]["responses"].is_null(),
                     Wire::Anthropic => m["api"].is_null() || !m["api"]["messages"].is_null(),
                     Wire::Gemini => m["api"].is_null() || !m["api"]["gemini"].is_null(),
+                    Wire::GoogleInteractions => {
+                        m["api"].is_null() || !m["api"]["google-interactions"].is_null()
+                    }
                 }
         })
         .filter_map(|m| listed(&m["id"], &m["limit"]["context"], &m["limit"]["output"]))
@@ -410,6 +418,43 @@ fn listed(id: &Value, context: &Value, output: &Value) -> Option<Listed> {
         output: n(output),
         levels: None,
     })
+}
+
+fn google_ai_ultra_models() -> Vec<Listed> {
+    const MODELS: &[(&str, &[&str], &str)] = &[
+        (
+            "gemini-4-hydrogen",
+            &["low", "medium", "high", "xhigh"],
+            "high",
+        ),
+        ("gemini-4-neon", &["low", "medium", "high", "xhigh"], "high"),
+        ("gemini-4-carbon", &["low", "medium", "high"], "medium"),
+        (
+            "gemini-3.5-flash-lite",
+            &["minimal", "low", "medium", "high"],
+            "minimal",
+        ),
+        (
+            "gemini-flash-lite-latest",
+            &["minimal", "low", "medium", "high"],
+            "minimal",
+        ),
+    ];
+    MODELS
+        .iter()
+        .map(|(id, efforts, default)| Listed {
+            id: (*id).to_owned(),
+            context: Some(1_048_576),
+            output: Some(65_536),
+            levels: Some(Levels {
+                efforts: efforts.iter().filter_map(|l| l.parse().ok()).collect(),
+                default: default.parse().ok(),
+                mandatory: true,
+                think: Some(Think::Adaptive),
+                source: Source::Api,
+            }),
+        })
+        .collect()
 }
 
 fn gemini_chat_id(id: &str) -> bool {

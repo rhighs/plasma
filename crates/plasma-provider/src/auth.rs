@@ -18,7 +18,7 @@ use crate::provider::{Auth, Key, Provider};
 const CLIENT: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const ANTHROPIC_CLIENT: &str = "9d1c250a-e61b-44d9-88ed-5944d962f5e";
 const REFRESH_MARGIN_MS: u64 = 60_000;
-const TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(30);
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -54,6 +54,7 @@ pub struct Login {
     pub url: String,
     pub verifier: String,
     pub state: String,
+    pub(crate) google: Option<(String, String)>,
 }
 
 impl fmt::Debug for Login {
@@ -120,6 +121,7 @@ pub fn login_url(oauth: &OAuth) -> Result<Login, Error> {
         url: url.into(),
         verifier,
         state,
+        google: None,
     })
 }
 
@@ -251,6 +253,7 @@ pub fn anthropic_login_url(oauth: &OAuth) -> Result<Login, Error> {
         url: url.into(),
         verifier,
         state,
+        google: None,
     })
 }
 
@@ -424,6 +427,9 @@ pub async fn key(
                 }
             }
         }
+        Auth::GoogleAiUltra { .. } => crate::google::google_access(http, provider, cred_dir)
+            .await
+            .map(Some),
         _ => provider.api_key(cred_dir),
     }
 }
@@ -573,7 +579,7 @@ fn parse_anthropic_code(input: &str, expected_state: &str) -> Result<(String, St
     Ok((input.to_owned(), expected_state.to_owned()))
 }
 
-fn parse_code(input: &str, state: &str) -> Result<String, Error> {
+pub(crate) fn parse_code(input: &str, state: &str) -> Result<String, Error> {
     let Ok(url) = Url::parse(input) else {
         return if input.is_empty() {
             Err(Error::Auth("missing authorization code".into()))
@@ -609,7 +615,7 @@ fn account_id(jwt: &str) -> Option<String> {
     .find_map(|p| claims.pointer(p)?.as_str().map(str::to_owned))
 }
 
-fn verifier() -> Result<String, Error> {
+pub(crate) fn verifier() -> Result<String, Error> {
     const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
     Ok(random::<43>()?
         .iter()
@@ -617,7 +623,7 @@ fn verifier() -> Result<String, Error> {
         .collect())
 }
 
-fn random<const N: usize>() -> Result<[u8; N], Error> {
+pub(crate) fn random<const N: usize>() -> Result<[u8; N], Error> {
     let mut buf = [0u8; N];
     getrandom::fill(&mut buf).map_err(|e| Error::Auth(e.to_string()))?;
     Ok(buf)
@@ -638,7 +644,7 @@ fn save(p: &Path, cred: &Credential) -> Result<(), Error> {
     write_atomic_private(p, body.as_bytes())
 }
 
-fn write_atomic_private(p: &Path, body: &[u8]) -> Result<(), Error> {
+pub(crate) fn write_atomic_private(p: &Path, body: &[u8]) -> Result<(), Error> {
     let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("cred");
     let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let tmp = p.with_file_name(format!(".{name}.{}.{seq}.tmp", std::process::id()));
@@ -675,11 +681,11 @@ fn write_private(p: &Path, body: &[u8]) -> std::io::Result<()> {
     f.write_all(body)
 }
 
-fn io(p: &Path, e: impl fmt::Display) -> Error {
+pub(crate) fn io(p: &Path, e: impl fmt::Display) -> Error {
     Error::Auth(format!("{}: {e}", p.display()))
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
