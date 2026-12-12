@@ -159,7 +159,7 @@ fn session_model(state: &AppState, session_id: &str) -> Option<String> {
         })
 }
 
-fn live(status: TaskStatus) -> bool {
+pub(crate) fn live(status: TaskStatus) -> bool {
     matches!(status, TaskStatus::Running | TaskStatus::Waiting)
 }
 

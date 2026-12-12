@@ -3273,10 +3273,6 @@ pub fn tick_redraws(state: &AppState) -> bool {
             .active_session()
             .is_some_and(|session_id| state.requests.pending_for(session_id) > 0)
         || state.home_live()
-        || state
-            .active_todos()
-            .iter()
-            .any(|item| item.status == plasma_tui_core::TodoStatus::InProgress)
         || (state.overlays.top() == Some(Overlay::Sessions)
             && state
                 .sessions

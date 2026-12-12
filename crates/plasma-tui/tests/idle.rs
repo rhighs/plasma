@@ -51,7 +51,7 @@ fn an_idle_connected_client_schedules_no_render() -> Result<(), serde_json::Erro
 }
 
 #[test]
-fn tick_redraws_detects_in_progress_todos_and_live_tools_while_idle_stays_false()
+fn tick_redraws_ignores_stale_in_progress_todos_and_detects_live_tools()
 -> Result<(), serde_json::Error> {
     use plasma_tui_core::{TodoItem, TodoStatus};
 
@@ -69,8 +69,8 @@ fn tick_redraws_detects_in_progress_todos_and_live_tools_while_idle_stays_false(
         }],
     );
     assert!(
-        tick_redraws(&state),
-        "InProgress todo requires spinner ticks"
+        !tick_redraws(&state),
+        "an in-progress step with nothing running shows a still marker, not a spinner"
     );
 
     if let Some(items) = state.todos.get_mut("ses_1") {

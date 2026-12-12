@@ -36,6 +36,19 @@ pub fn lines(state: &AppState, now: f64, width: u16, theme: Theme) -> Vec<Line<'
         theme,
     ));
 
+    let panel = crate::agents::panel(state);
+    let lead_live = state
+        .active_session()
+        .is_some_and(|sid| state.sessions.is_running(sid))
+        || state.starting_turn().is_some();
+    let live = |owner: Option<&str>| match owner {
+        None => lead_live,
+        Some(name) => panel.agents.iter().skip(1).any(|a| {
+            a.kind == crate::agents::RowKind::Agent
+                && a.name.eq_ignore_ascii_case(name)
+                && crate::agents::live(a.status)
+        }),
+    };
     let rows = tree_rows(items);
     let window = visible_window(&rows);
     let hidden = rows.len().saturating_sub(window.len());
@@ -44,8 +57,17 @@ pub fn lines(state: &AppState, now: f64, width: u16, theme: Theme) -> Vec<Line<'
             Row::Item {
                 item,
                 more_siblings,
-            } => item_line(item, *more_siblings, now, width, theme),
-            Row::Owner { name, items } => owner_line(name, items, now, width, theme),
+            } => item_line(
+                item,
+                *more_siblings,
+                live(owner_of(item)),
+                now,
+                width,
+                theme,
+            ),
+            Row::Owner { name, items } => {
+                owner_line(name, items, live(Some(name)), now, width, theme)
+            }
         });
     }
     if hidden > 0 {
@@ -166,11 +188,15 @@ fn visible_window(rows: &[Row]) -> std::ops::Range<usize> {
 
 fn status_look(
     status: TodoStatus,
+    live: bool,
     now: f64,
     theme: Theme,
 ) -> (&'static str, TextRole, TextRole, bool) {
     match status {
         TodoStatus::Done => (theme.check(), TextRole::Done, TextRole::Faint, false),
+        TodoStatus::InProgress if !live => {
+            (theme.dotted(), TextRole::Waiting, TextRole::Primary, false)
+        }
         TodoStatus::InProgress => (
             theme.spinner(now),
             TextRole::Running,
@@ -191,11 +217,12 @@ fn status_look(
 fn owner_line(
     name: &str,
     items: &[&TodoItem],
+    live: bool,
     now: f64,
     width: u16,
     theme: Theme,
 ) -> Line<'static> {
-    let (glyph, glyph_role, _, _) = status_look(group_status(items), now, theme);
+    let (glyph, glyph_role, _, _) = status_look(group_status(items), live, now, theme);
     let done = items
         .iter()
         .filter(|item| matches!(item.status, TodoStatus::Done | TodoStatus::Skipped))
@@ -224,11 +251,12 @@ fn owner_line(
 fn item_line(
     item: &TodoItem,
     more_siblings: Option<bool>,
+    live: bool,
     now: f64,
     width: u16,
     theme: Theme,
 ) -> Line<'static> {
-    let (glyph, glyph_role, title_role, bold) = status_look(item.status, now, theme);
+    let (glyph, glyph_role, title_role, bold) = status_look(item.status, live, now, theme);
     let mut title_style = theme.style(title_role);
     if bold {
         title_style = title_style.add_modifier(Modifier::BOLD);
@@ -277,8 +305,10 @@ mod tests {
                 Row::Item {
                     item,
                     more_siblings,
-                } => item_line(item, *more_siblings, 0.0, 60, theme).to_string(),
-                Row::Owner { name, items } => owner_line(name, items, 0.0, 60, theme).to_string(),
+                } => item_line(item, *more_siblings, true, 0.0, 60, theme).to_string(),
+                Row::Owner { name, items } => {
+                    owner_line(name, items, true, 0.0, 60, theme).to_string()
+                }
             })
             .collect()
     }
@@ -319,5 +349,18 @@ mod tests {
         let owned: Vec<&TodoItem> = items.iter().collect();
         assert_eq!(group_status(&owned), TodoStatus::Failed);
         assert_eq!(group_status(&owned[..1]), TodoStatus::Done);
+    }
+
+    #[test]
+    fn an_in_progress_step_spins_only_while_its_owner_works() {
+        for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(ColorTier::Mono, glyph);
+            let step = item("1", "Ship", TodoStatus::InProgress, None);
+            let busy = item_line(&step, None, true, 0.0, 60, theme).to_string();
+            let idle = item_line(&step, None, false, 0.0, 60, theme).to_string();
+            assert!(busy.contains(theme.spinner(0.0)), "{busy}");
+            assert!(idle.contains(theme.dotted()), "{idle}");
+            assert!(!idle.contains(theme.spinner(0.0)), "{idle}");
+        }
     }
 }

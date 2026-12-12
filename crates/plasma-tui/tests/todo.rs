@@ -103,12 +103,12 @@ fn multi_agent_todos_show_item_status_and_align_owners() {
         "{rows:?}"
     );
     assert!(
-        rows[4].contains(&format!("{} @tui-worker", theme.spinner(0.0))) && rows[4].contains("0/1"),
+        rows[4].contains(&format!("{} @tui-worker", theme.dotted())) && rows[4].contains("0/1"),
         "{rows:?}"
     );
     assert!(
         rows[5].contains("└─")
-            && rows[5].contains(&format!("{} Build TUI checklist", theme.spinner(0.0))),
+            && rows[5].contains(&format!("{} Build TUI checklist", theme.dotted())),
         "{rows:?}"
     );
     assert!(
