@@ -1733,7 +1733,15 @@ impl Kernel {
         t.completed = Some(now);
         t.updated = now;
         let (usage, cost) = self.usage(&t.session_id).await.unwrap_or_default();
-        t.stats = Some(run_stats(&t, &usage, cost));
+        let open = self.todo_release(&t).await.unwrap_or_else(|e| {
+            log::warn!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "todo.release_failed", "task_id": t.id, "error": e.to_string()}));
+            None
+        });
+        let stats = run_stats(&t, &usage, cost);
+        t.stats = Some(match open {
+            Some(open) => format!("{stats}\n{open}"),
+            None => stats,
+        });
         self.save_and_notify(&t, |persisted| {
             (persisted.background && persisted.kind != "resumed")
                 .then(|| agent_completion_note(persisted))

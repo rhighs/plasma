@@ -102,6 +102,7 @@ impl Kernel {
             if let Some(g) = meta.get_mut(KEY).and_then(Value::as_object_mut) {
                 g.remove("loop");
                 g.remove("reason");
+                g.remove("reconciled");
             }
         }
         self.save_goal_metadata(sid, &meta, changed).await?;
@@ -199,6 +200,39 @@ impl Kernel {
             return self.goal_pause(sid, meta, why(out.reason)).await;
         }
         if done(&out.text) {
+            let open = {
+                let reader = self.reader().await?;
+                crate::todo::open_steps(&crate::todo::items(
+                    &reader.aggregate_of(sid, &[kind::TODO_UPDATED])?,
+                ))
+            };
+            if !open.is_empty() {
+                if g.get("reconciled").and_then(Value::as_bool) == Some(true) {
+                    return self
+                        .goal_pause(
+                            sid,
+                            meta,
+                            &format!("todo steps still open, needs review: {}", open.join("; ")),
+                        )
+                        .await;
+                }
+                self.goal_write(sid, meta, |g| {
+                    g.insert("reconciled".into(), json!(true));
+                })
+                .await?;
+                let text = format!(
+                    "The goal is not complete yet: these todo steps are still open: {}. Mark each one done, skipped or failed with the todo tool (or finish them), then end your reply with a line containing only {COMPLETE}.",
+                    open.join("; ")
+                );
+                return self
+                    .goal_job(
+                        sid,
+                        text,
+                        "Goal: closing open todo steps".into(),
+                        "continue",
+                    )
+                    .await;
+            }
             self.goal_write(sid, meta, |g| {
                 g.insert("status".into(), json!("completed"));
             })

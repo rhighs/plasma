@@ -3839,6 +3839,68 @@ async fn a_goal_pauses_when_two_continuations_use_no_tools() -> Test {
 }
 
 #[tokio::test]
+async fn a_goal_with_open_todo_steps_asks_once_to_close_them() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![
+        tool(
+            "plan",
+            "todo",
+            json!({"steps": [{"title": "Write docs", "status": "in_progress"}]}),
+        ),
+        text("done\nGOAL COMPLETE"),
+        tool("close", "todo", json!({"step": "1", "status": "done"})),
+        text("closed\nGOAL COMPLETE"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    k.set_metadata(&sid, goal("ship docs")).await?;
+    let g = goal_is(&k, &sid, "completed").await?;
+    assert!(g.get("reconciled").is_some());
+    let b = bodies_of(&bodies)?;
+    assert_eq!(b.len(), 4);
+    assert!(
+        last_user(&b[2]).contains("these todo steps are still open: 1. Write docs"),
+        "{}",
+        last_user(&b[2])
+    );
+    let evs = events(&k, &sid).await?;
+    assert!(
+        descriptions(&evs).contains(&"Goal: closing open todo steps".to_owned()),
+        "{:?}",
+        descriptions(&evs)
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_goal_pauses_for_review_when_todo_steps_stay_open() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![
+        tool(
+            "plan",
+            "todo",
+            json!({"steps": [{"title": "Write docs", "status": "pending"}]}),
+        ),
+        text("done\nGOAL COMPLETE"),
+        text("still done\nGOAL COMPLETE"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    k.set_metadata(&sid, goal("ship docs")).await?;
+    let g = goal_is(&k, &sid, "paused").await?;
+    assert_eq!(
+        g["reason"],
+        "todo steps still open, needs review: 1. Write docs"
+    );
+    assert_eq!(bodies_of(&bodies)?.len(), 3);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_paused_goal_starts_nothing_and_resuming_it_does() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![text("ok\nGOAL COMPLETE")]).await?;

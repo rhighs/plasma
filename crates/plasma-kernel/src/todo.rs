@@ -200,8 +200,23 @@ impl Kernel {
             .map_err(failed)?;
         drop(reader);
         let mut current = items(&log);
+        let last_by = log
+            .iter()
+            .rev()
+            .find(|e| e.kind == kind::TODO_UPDATED)
+            .and_then(|e| e.data["by"].as_str())
+            .map(str::to_owned);
 
-        let mut caller = None;
+        let caller = if sid == root {
+            None
+        } else {
+            let team = self.team(&root).await.map_err(failed)?;
+            Some(
+                team.iter()
+                    .find(|t| t.session_id == sid)
+                    .map_or_else(|| sid.to_owned(), task_name),
+            )
+        };
         match action {
             "read" => {
                 return Ok(plasma_tools::Output {
@@ -221,19 +236,43 @@ impl Kernel {
                         "at most {MAX_STEPS} steps allowed"
                     )));
                 }
-                let mut next = Vec::with_capacity(drafts.len());
-                let mut seen_ids = std::collections::HashSet::with_capacity(drafts.len());
+                let mut next: Vec<TodoItem> = match caller.as_deref() {
+                    Some(who) => current
+                        .iter()
+                        .filter(|i| i.owner.as_deref() != Some(who))
+                        .cloned()
+                        .collect(),
+                    None => Vec::with_capacity(drafts.len()),
+                };
+                let kept = next.len();
+                if kept + drafts.len() > MAX_STEPS {
+                    return Err(plasma_tools::Error::Args(format!(
+                        "at most {MAX_STEPS} steps allowed; the shared list already has {kept} steps owned by others"
+                    )));
+                }
+                let mut seen_ids: std::collections::HashSet<String> =
+                    next.iter().map(|i| i.id.to_ascii_lowercase()).collect();
                 for (idx, draft) in drafts.into_iter().enumerate() {
                     let title = clean_title(&draft.title);
                     if title.is_empty() {
                         return Err(plasma_tools::Error::Args("step title is empty".into()));
                     }
-                    let id = draft
+                    let wanted = draft
                         .id
                         .as_deref()
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
-                        .map_or_else(|| (idx + 1).to_string(), str::to_owned);
+                        .map(str::to_owned);
+                    let id = match wanted {
+                        Some(id)
+                            if caller.is_none() || !seen_ids.contains(&id.to_ascii_lowercase()) =>
+                        {
+                            id
+                        }
+                        Some(_) => free_id(&seen_ids),
+                        None if caller.is_none() => (idx + 1).to_string(),
+                        None => free_id(&seen_ids),
+                    };
                     if !seen_ids.insert(id.to_ascii_lowercase()) {
                         return Err(plasma_tools::Error::Args(format!(
                             "duplicate step id `{id}`"
@@ -243,7 +282,9 @@ impl Kernel {
                         id,
                         title,
                         status: draft.status,
-                        owner: clean_owner(draft.owner.as_deref()),
+                        owner: caller
+                            .clone()
+                            .or_else(|| clean_owner(draft.owner.as_deref())),
                     });
                 }
                 current = next;
@@ -269,16 +310,10 @@ impl Kernel {
                         "`update` requires `updates` or `step` + `status`".into(),
                     ));
                 }
-                if sid != root {
-                    let team = self.team(&root).await.map_err(failed)?;
-                    caller = Some(
-                        team.iter()
-                            .find(|t| t.session_id == sid)
-                            .map_or_else(|| sid.to_owned(), task_name),
-                    );
-                }
                 for patch in patches {
-                    apply_patch(&mut current, patch, caller.as_deref())?;
+                    apply_patch(&mut current, patch, caller.as_deref()).map_err(|e| {
+                        replaced_hint(e, &current, last_by.as_deref(), caller.as_deref())
+                    })?;
                 }
             }
             other => {
@@ -288,16 +323,7 @@ impl Kernel {
             }
         }
 
-        let by = if sid == root {
-            LEAD.to_owned()
-        } else if let Some(who) = caller {
-            who
-        } else {
-            let team = self.team(&root).await.map_err(failed)?;
-            team.iter()
-                .find(|t| t.session_id == sid)
-                .map_or_else(|| sid.to_owned(), task_name)
-        };
+        let by = caller.unwrap_or_else(|| LEAD.to_owned());
         self.append(vec![ev(
             &root,
             kind::TODO_UPDATED,
@@ -311,6 +337,99 @@ impl Kernel {
             ..plasma_tools::Output::default()
         })
     }
+
+    pub(crate) async fn todo_release(
+        &self,
+        t: &crate::task::Task,
+    ) -> crate::Result<Option<String>> {
+        if t.session_id.is_empty() {
+            return Ok(None);
+        }
+        let root = self.tree_root(&t.session_id)?;
+        if root == t.session_id {
+            return Ok(None);
+        }
+        let who = task_name(t);
+        let _guard = self.inner.todo_lock.lock().await;
+        let reader = self.reader().await?;
+        let log = reader.aggregate_of(&root, &[kind::TODO_UPDATED])?;
+        drop(reader);
+        let mut list = items(&log);
+        let reset = if t.status == "completed" {
+            TodoStatus::Pending
+        } else {
+            TodoStatus::Failed
+        };
+        let mut open = Vec::new();
+        let mut changed = false;
+        for item in &mut list {
+            if item.owner.as_deref() != Some(who.as_str())
+                || !matches!(item.status, TodoStatus::Pending | TodoStatus::InProgress)
+            {
+                continue;
+            }
+            if item.status == TodoStatus::InProgress {
+                item.status = reset;
+                changed = true;
+            }
+            open.push(format!("{}. {}", item.id, item.title));
+        }
+        if changed {
+            self.append(vec![ev(
+                &root,
+                kind::TODO_UPDATED,
+                json!({ "todos": &list, "by": who }),
+            )])
+            .await?;
+        }
+        Ok((!open.is_empty()).then(|| {
+            format!(
+                "Todo steps @{who} left open: {}. Mark them done, reassign or remove them.",
+                open.join("; ")
+            )
+        }))
+    }
+}
+
+pub(crate) fn open_steps(list: &[TodoItem]) -> Vec<String> {
+    list.iter()
+        .filter(|i| matches!(i.status, TodoStatus::Pending | TodoStatus::InProgress))
+        .map(|i| format!("{}. {}", i.id, i.title))
+        .collect()
+}
+
+fn free_id(taken: &std::collections::HashSet<String>) -> String {
+    (1usize..)
+        .map(|n| n.to_string())
+        .find(|c| !taken.contains(c))
+        .unwrap_or_default()
+}
+
+fn replaced_hint(
+    e: plasma_tools::Error,
+    list: &[TodoItem],
+    last_by: Option<&str>,
+    caller: Option<&str>,
+) -> plasma_tools::Error {
+    let plasma_tools::Error::Args(msg) = e else {
+        return e;
+    };
+    if !msg.starts_with("no step matching") {
+        return plasma_tools::Error::Args(msg);
+    }
+    let me = caller.unwrap_or(LEAD);
+    let who = last_by.filter(|b| *b != me).map_or_else(String::new, |b| {
+        format!(" The list was last changed by @{b}.")
+    });
+    let ids: Vec<&str> = list.iter().map(|i| i.id.as_str()).collect();
+    plasma_tools::Error::Args(format!(
+        "{msg}.{who} Current step ids: {}.",
+        if ids.is_empty() {
+            "none".into()
+        } else {
+            ids.join(", ")
+        }
+    ))
 }
 
 fn apply_patch(
