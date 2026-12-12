@@ -2,6 +2,38 @@
 
 All notable changes to Plasma. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.5.0] - 2026-12-12
+
+### Features
+
+- **tui:** Draw mermaid fences as text diagrams
+- **gateway:** Add plasma serve local model gateway
+- **tui:** Compact wide mermaid sequence diagrams with legend
+- **tui:** Add mouse wheel scrolling and drag selection
+- **install:** Ship prebuilt Android binaries and Termux installer
+- **provider:** Add Google AI Ultra plan sign-in and Interactions wire
+
+### Fixes
+
+- **mcp:** Avoid stalling shutdown on hanging HTTP close or discovery
+- **tui:** Restyle injection and skill rows and cap long shell commands
+
+### Documentation
+
+- **readme:** Add terminal cinema recordings for plasma modalities
+- **readme:** Refresh terminal cinema GIFs with current 2026 models
+- **readme:** Cut marketing copy and keep technical reference concise
+
+### Build and CI
+
+- **release:** Build both Darwin targets on one macOS runner
+
+### Chores
+
+- **script:** Remove tui-drive, sandbox-smoke and helper wrappers
+- **lint:** Run ast-grep directly without custom comment script
+- **deps:** Update yanked serde 1.0.229 in Cargo.lock
+
 ## [0.4.0] - 2026-12-08
 
 ### Features
@@ -113,6 +145,7 @@ All notable changes to Plasma. Generated from conventional commits with `git cli
 - **repo:** Prune dead editor mcp, clean harness scripts and sync docs
 - **repo:** Update repository references to rhighs/plasma
 - **deps:** Update serde_json to 1.0.157
+- **release:** V0.4.0
 
 ## [0.3.1] - 2026-12-03
 

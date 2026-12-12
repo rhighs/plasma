@@ -20,8 +20,8 @@ ratatui = { version = "0.30.2", default-features = false, features = [
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = { version = "1", default-features = false, features = ["display", "parse", "serde"] }
-plasma-tui-core = { path = "../plasma-tui-core", version = "=0.4.0" }
-plasma-protocol = { path = "../plasma-protocol", version = "=0.4.0" }
+plasma-tui-core = { path = "../plasma-tui-core", version = "=0.5.0" }
+plasma-protocol = { path = "../plasma-protocol", version = "=0.5.0" }
 syntect = { version = "5.3", default-features = false, features = [
   "dump-load",
   "parsing",
@@ -40,8 +40,8 @@ signal-hook = "0.3"
 rustix = { version = "1", default-features = false, features = ["std", "pty", "time", "termios"] }
 
 [dev-dependencies]
-plasma-kernel = { path = "../plasma-kernel", version = "=0.4.0" }
-plasma-provider = { path = "../plasma-provider", version = "=0.4.0" }
+plasma-kernel = { path = "../plasma-kernel", version = "=0.5.0" }
+plasma-provider = { path = "../plasma-provider", version = "=0.5.0" }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 

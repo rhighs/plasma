@@ -8,7 +8,7 @@ repository.workspace = true
 description = "Model Context Protocol client and server pieces for the Plasma coding agent."
 
 [dependencies]
-plasma-tools = { path = "../plasma-tools", version = "=0.4.0" }
+plasma-tools = { path = "../plasma-tools", version = "=0.5.0" }
 base64 = "0.23"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
@@ -35,8 +35,8 @@ doc = false
 required-features = ["test-fixtures"]
 
 [dev-dependencies]
-plasma-mcp = { path = ".", version = "=0.4.0", features = ["test-fixtures"] }
-plasma-provider = { path = "../plasma-provider", version = "=0.4.0" }
+plasma-mcp = { path = ".", features = ["test-fixtures"] }
+plasma-provider = { path = "../plasma-provider", version = "=0.5.0" }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 
