@@ -1146,7 +1146,7 @@ async fn login_google(
     .await
     .map_err(|e| e.to_string())?;
     println!(
-        "Logged in{}. Use model {}/<model>.",
+        "Logged in{}. Next: plasma --model {}/gemini-4-hydrogen",
         cred.account()
             .map(|a| format!(" as {a}"))
             .unwrap_or_default(),
