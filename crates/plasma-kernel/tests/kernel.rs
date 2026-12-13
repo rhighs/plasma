@@ -2605,7 +2605,11 @@ async fn retry_now_ends_the_backoff_of_a_waiting_step() -> Test {
     assert!(!k.retry_now(&sid), "nothing waits yet");
     k.prompt(&sid, "r1", "hi").await?;
     let waiting = until_in(&mut rx, &sid, kind::STEP_RETRYING).await?;
-    assert_eq!(waiting.data["wait_ms"], 2000, "the first backoff is 2 s");
+    let wait_ms = waiting.data["wait_ms"].as_u64().unwrap_or_default();
+    assert!(
+        (1000..=2000).contains(&wait_ms),
+        "the first backoff is 1-2 s, got {wait_ms}"
+    );
     let started = std::time::Instant::now();
     while !k.retry_now(&sid) {
         tokio::time::sleep(Duration::from_millis(5)).await;

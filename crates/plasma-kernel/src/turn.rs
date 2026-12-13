@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::{StreamExt, stream};
-use plasma_provider::{Delta, Error as ProviderError, Finish, ModelRequest, Part, Tool, Usage};
+use plasma_provider::{
+    Delta, Error as ProviderError, Finish, ModelRequest, Part, Tool, Usage, Wire,
+};
 use plasma_store::{NewEvent, Session};
 use plasma_tools::{Change, Chunk, Ctx, Output, Reply, Request, Stream};
 use serde_json::{Value, json};
@@ -20,7 +22,7 @@ use crate::{
 
 use crate::step::retry_limit;
 
-const MAX_SUBAGENT_STEPS: u32 = 200;
+pub(crate) const MAX_SUBAGENT_STEPS: u32 = 200;
 
 const PARALLEL: usize = 10;
 
@@ -1260,12 +1262,17 @@ impl Kernel {
                 return Ok("interrupted");
             }
             self.consume_inputs(sid, turn_id, &mid).await?;
-            let patch = crate::runtime_stats::attach(&mut req.messages, &state_line);
+            let patch = crate::runtime_stats::attach(
+                &mut req.messages,
+                &state_line,
+                m.provider.wire_of(&m.id) == Wire::Anthropic,
+            );
             let step_res = self
                 .stream_step_with_retry(sid, turn_id, step, &mid, &m, &req, cancel)
                 .await;
             crate::runtime_stats::detach(&mut req.messages, patch);
-            let (acc, end, usage) = step_res?;
+            let (mut acc, end, usage) = step_res?;
+            crate::runtime_stats::strip_echo(&mut acc.text);
             let outcome = match &end {
                 End::Done(_) => "completed",
                 End::Failed(_) => "failed",

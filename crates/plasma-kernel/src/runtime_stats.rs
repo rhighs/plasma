@@ -30,13 +30,25 @@ static HOST_CACHE: Mutex<Option<(Instant, CpuRam)>> = Mutex::new(None);
 pub(crate) enum StatePatch {
     None,
     PushedPart,
+    PushedMessage,
     AppendedToolOutput(usize),
 }
 
-pub(crate) fn attach(messages: &mut [Message], state_line: &str) -> StatePatch {
+pub(crate) fn attach(
+    messages: &mut Vec<Message>,
+    state_line: &str,
+    own_message: bool,
+) -> StatePatch {
     let Some(last) = messages.last_mut().filter(|m| m.role == Role::User) else {
         return StatePatch::None;
     };
+    if own_message {
+        messages.push(Message {
+            role: Role::User,
+            parts: vec![Part::Text(format!("{state_line}\n{OWN_MESSAGE_NOTE}"))],
+        });
+        return StatePatch::PushedMessage;
+    }
     let has_text = last.parts.iter().any(|p| matches!(p, Part::Text(_)));
     if !has_text && let Some(Part::ToolResult { output, .. }) = last.parts.last_mut() {
         let orig = output.len();
@@ -50,12 +62,33 @@ pub(crate) fn attach(messages: &mut [Message], state_line: &str) -> StatePatch {
     StatePatch::PushedPart
 }
 
-pub(crate) fn detach(messages: &mut [Message], patch: StatePatch) {
+const OWN_MESSAGE_NOTE: &str =
+    "(Runtime status from Plasma, not from the user. Never repeat it in your reply.)";
+
+pub(crate) fn strip_echo(text: &mut String) {
+    loop {
+        let trimmed = text.trim_end();
+        let Some(at) = trimmed.rfind("<plasma-state") else {
+            return;
+        };
+        if !trimmed.ends_with("/>") || trimmed[at..].contains('\n') {
+            return;
+        }
+        let keep = trimmed[..at].trim_end().len();
+        text.truncate(keep);
+    }
+}
+
+pub(crate) fn detach(messages: &mut Vec<Message>, patch: StatePatch) {
+    if patch == StatePatch::PushedMessage {
+        messages.pop();
+        return;
+    }
     let Some(last) = messages.last_mut() else {
         return;
     };
     match patch {
-        StatePatch::None => {}
+        StatePatch::None | StatePatch::PushedMessage => {}
         StatePatch::PushedPart => {
             last.parts.pop();
         }
@@ -110,6 +143,22 @@ async fn sample_cpu_ram() -> CpuRam {
     CpuRam { load_1m, ram_pct }
 }
 
+const STEP_WARNING: u32 = 20;
+
+fn step_field(step: u32, is_subagent: bool) -> String {
+    if !is_subagent {
+        return step.to_string();
+    }
+    let max = crate::turn::MAX_SUBAGENT_STEPS;
+    let left = max.saturating_sub(step);
+    if left > STEP_WARNING {
+        return format!("{step}/{max}");
+    }
+    format!(
+        "{step}/{max} step_warning=\"{left} steps left before a hard stop; save findings and finish now\""
+    )
+}
+
 fn format_elapsed(ms: i64) -> String {
     let secs = u64::try_from(ms.max(0)).unwrap_or(0) / 1000;
     if secs < 60 {
@@ -145,8 +194,9 @@ impl Kernel {
         let at_pct = self.compaction_buffer().auto_compact_pct(window);
 
         let mut out = format!(
-            "<plasma-state model={} ctx={used}/{window} ({pct}%, auto-compact={at_pct}%) step={step}",
-            m.full
+            "<plasma-state model={} ctx={used}/{window} ({pct}%, auto-compact={at_pct}%) step={}",
+            m.full,
+            step_field(step, is_subagent)
         );
         if cost > 0.0 {
             let _ = write!(out, " cost=${cost:.4}");
@@ -270,7 +320,7 @@ Pages occupied by compressor:            100000.
             role: Role::User,
             parts: vec![Part::Text("hello".into())],
         }];
-        let p1 = attach(&mut text_msgs, "<plasma-state step=1/>");
+        let p1 = attach(&mut text_msgs, "<plasma-state step=1/>", false);
         assert_eq!(p1, StatePatch::PushedPart);
         assert_eq!(text_msgs[0].parts.len(), 2);
         detach(&mut text_msgs, p1);
@@ -284,7 +334,7 @@ Pages occupied by compressor:            100000.
                 is_error: false,
             }],
         }];
-        let p2 = attach(&mut tool_msgs, "<plasma-state step=2/>");
+        let p2 = attach(&mut tool_msgs, "<plasma-state step=2/>", false);
         assert_eq!(p2, StatePatch::AppendedToolOutput(2));
         assert!(
             matches!(&tool_msgs[0].parts[0], Part::ToolResult { output, .. } if output == "ok\n<plasma-state step=2/>")
@@ -293,5 +343,46 @@ Pages occupied by compressor:            100000.
         assert!(
             matches!(&tool_msgs[0].parts[0], Part::ToolResult { output, .. } if output == "ok")
         );
+    }
+
+    #[test]
+    fn subagent_step_field_warns_near_limit() {
+        assert_eq!(step_field(5, false), "5");
+        assert_eq!(step_field(5, true), "5/200");
+        assert_eq!(step_field(179, true), "179/200");
+        assert!(step_field(180, true).contains("step_warning=\"20 steps left"));
+        assert!(step_field(199, true).contains("1 steps left"));
+    }
+
+    #[test]
+    fn own_message_state_leaves_history_bytes_untouched() {
+        let mut msgs = vec![Message {
+            role: Role::User,
+            parts: vec![Part::ToolResult {
+                id: "c1".into(),
+                output: "ok".into(),
+                is_error: false,
+            }],
+        }];
+        let before = msgs.clone();
+        let patch = attach(&mut msgs, "<plasma-state step=3/>", true);
+        assert_eq!(patch, StatePatch::PushedMessage);
+        assert_eq!(msgs[..1], before[..]);
+        assert!(matches!(
+            &msgs[1].parts[..],
+            [Part::Text(t)] if t.starts_with("<plasma-state step=3/>\n") && t.contains("Never repeat")
+        ));
+        detach(&mut msgs, patch);
+        assert_eq!(msgs, before);
+    }
+
+    #[test]
+    fn strip_echo_removes_only_a_trailing_state_tag() {
+        let mut s = "OK<plasma-state model=a/b ctx=1/2 (0%) step=1/>\n".to_owned();
+        strip_echo(&mut s);
+        assert_eq!(s, "OK");
+        let mut kept = "use <plasma-state .../> tags\nthen done".to_owned();
+        strip_echo(&mut kept);
+        assert_eq!(kept, "use <plasma-state .../> tags\nthen done");
     }
 }
