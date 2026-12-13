@@ -77,6 +77,10 @@ pub enum Part {
         output: String,
         is_error: bool,
     },
+    Image {
+        media_type: String,
+        data: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]

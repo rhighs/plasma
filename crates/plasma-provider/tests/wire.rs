@@ -123,6 +123,48 @@ async fn sent(wire: Wire, req: &ModelRequest) -> Result<Value, Box<dyn std::erro
 }
 
 #[tokio::test]
+async fn tool_result_images_reach_anthropic_and_chat() -> Test {
+    let mut req = request();
+    req.messages[2].parts.insert(
+        1,
+        Part::Image {
+            media_type: "image/png".into(),
+            data: "iVBORw0K".into(),
+        },
+    );
+
+    let body = sent(Wire::Anthropic, &req).await?;
+    let user = &body["messages"][2]["content"];
+    assert_eq!(user[0]["type"], "tool_result", "{body}");
+    assert_eq!(
+        user[0]["content"],
+        json!([
+            { "type": "text", "text": "data" },
+            { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "iVBORw0K" } },
+        ])
+    );
+    assert_eq!(user[1]["text"], "next", "{body}");
+    assert_eq!(user.as_array().map(Vec::len), Some(2), "{body}");
+
+    let body = sent(Wire::OpenaiChat, &req).await?;
+    let msgs = body["messages"].as_array().ok_or("messages")?;
+    let tool = msgs
+        .iter()
+        .position(|m| m["role"] == "tool")
+        .ok_or("tool")?;
+    assert_eq!(msgs[tool]["content"], "data");
+    assert_eq!(msgs[tool + 1]["role"], "user");
+    assert_eq!(
+        msgs[tool + 1]["content"],
+        json!([
+            { "type": "text", "text": "next" },
+            { "type": "image_url", "image_url": { "url": "data:image/png;base64,iVBORw0K" } },
+        ])
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn chat_output_cap_field_follows_the_provider_style() -> Test {
     let path = std::env::temp_dir().join(format!("plasma-chat-cap-{}.toml", std::process::id()));
     for (name, base, style, cap, absent) in [

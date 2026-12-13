@@ -408,6 +408,7 @@ pub fn tool_metadata(d: &Value) -> Value {
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
+    metadata.remove("images");
     for key in ["exit", "patch"] {
         if let Some(value) = d.get(key) {
             metadata.insert(key.into(), value.clone());

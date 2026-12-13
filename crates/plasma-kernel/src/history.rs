@@ -79,10 +79,12 @@ fn render(msgs: &[plasma_store::Message], clear: bool, model: &str) -> Vec<Messa
                     let id = s("call_id").unwrap_or_default();
                     let name = s("name").unwrap_or_default();
                     let mut output = s("output").unwrap_or_else(|| "interrupted".to_owned());
+                    let mut cleared = false;
                     if clearable(p) {
                         let note = note(&name, &p.data["input"]);
                         if seen < cut && output.len() > note.len() {
                             output = note;
+                            cleared = true;
                         }
                         seen += 1;
                     }
@@ -102,6 +104,14 @@ fn render(msgs: &[plasma_store::Message], clear: bool, model: &str) -> Vec<Messa
                         output,
                         is_error: s("status").as_deref() != Some("completed"),
                     });
+                    if !cleared && let Some(images) = p.data["metadata"]["images"].as_array() {
+                        results.extend(images.iter().filter_map(|i| {
+                            Some(Part::Image {
+                                media_type: i["media_type"].as_str()?.to_owned(),
+                                data: i["data"].as_str()?.to_owned(),
+                            })
+                        }));
+                    }
                 }
                 _ => {}
             }
@@ -128,6 +138,7 @@ pub(crate) fn retained(msgs: &[Message]) -> u64 {
                 crate::prompt::estimate(name) as u64
                     + crate::prompt::estimate(&input.to_string()) as u64
             }
+            Part::Image { .. } => 1600,
             Part::Reasoning { .. } | Part::Redacted(_) => 0,
         })
         .sum()
@@ -323,6 +334,29 @@ mod tests {
             created: 0,
             parts,
         }
+    }
+
+    #[test]
+    fn tool_images_follow_their_result() {
+        let mut msg = turn("assistant", 0, 1);
+        msg.parts[1].data["metadata"] = json!({
+            "images": [{ "media_type": "image/png", "data": "iVBORw0K" }]
+        });
+        let parts: Vec<_> = request(&[msg], false, "m")
+            .into_iter()
+            .flat_map(|m| m.parts)
+            .collect();
+        let at = parts
+            .iter()
+            .position(|p| matches!(p, Part::ToolResult { .. }))
+            .unwrap_or(usize::MAX);
+        assert!(
+            matches!(
+                parts.get(at + 1),
+                Some(Part::Image { media_type, data }) if media_type == "image/png" && data == "iVBORw0K"
+            ),
+            "{parts:?}"
+        );
     }
 
     #[test]

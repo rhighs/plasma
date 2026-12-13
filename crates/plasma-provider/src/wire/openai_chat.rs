@@ -32,7 +32,25 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
                     }
                     _ => None,
                 }));
-                if !text.is_empty() {
+                let images: Vec<Value> = m
+                    .parts
+                    .iter()
+                    .filter_map(|p| match p {
+                        Part::Image { media_type, data } => Some(json!({
+                            "type": "image_url",
+                            "image_url": { "url": format!("data:{media_type};base64,{data}") },
+                        })),
+                        _ => None,
+                    })
+                    .collect();
+                if !images.is_empty() {
+                    let mut content = Vec::new();
+                    if !text.is_empty() {
+                        content.push(json!({ "type": "text", "text": text }));
+                    }
+                    content.extend(images);
+                    msgs.push(json!({ "role": "user", "content": content }));
+                } else if !text.is_empty() {
                     msgs.push(json!({ "role": "user", "content": text }));
                 }
             }
