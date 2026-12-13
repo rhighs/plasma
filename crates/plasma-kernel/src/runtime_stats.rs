@@ -126,6 +126,22 @@ async fn sample_cpu_ram() -> CpuRam {
     CpuRam { load_1m, ram_pct }
 }
 
+const STEP_WARNING: u32 = 20;
+
+fn step_field(step: u32, is_subagent: bool) -> String {
+    if !is_subagent {
+        return step.to_string();
+    }
+    let max = crate::turn::MAX_SUBAGENT_STEPS;
+    let left = max.saturating_sub(step);
+    if left > STEP_WARNING {
+        return format!("{step}/{max}");
+    }
+    format!(
+        "{step}/{max} step_warning=\"{left} steps left before a hard stop; save findings and finish now\""
+    )
+}
+
 fn format_elapsed(ms: i64) -> String {
     let secs = u64::try_from(ms.max(0)).unwrap_or(0) / 1000;
     if secs < 60 {
@@ -161,8 +177,9 @@ impl Kernel {
         let at_pct = self.compaction_buffer().auto_compact_pct(window);
 
         let mut out = format!(
-            "<plasma-state model={} ctx={used}/{window} ({pct}%, auto-compact={at_pct}%) step={step}",
-            m.full
+            "<plasma-state model={} ctx={used}/{window} ({pct}%, auto-compact={at_pct}%) step={}",
+            m.full,
+            step_field(step, is_subagent)
         );
         if cost > 0.0 {
             let _ = write!(out, " cost=${cost:.4}");
@@ -309,6 +326,15 @@ Pages occupied by compressor:            100000.
         assert!(
             matches!(&tool_msgs[0].parts[0], Part::ToolResult { output, .. } if output == "ok")
         );
+    }
+
+    #[test]
+    fn subagent_step_field_warns_near_limit() {
+        assert_eq!(step_field(5, false), "5");
+        assert_eq!(step_field(5, true), "5/200");
+        assert_eq!(step_field(179, true), "179/200");
+        assert!(step_field(180, true).contains("step_warning=\"20 steps left"));
+        assert!(step_field(199, true).contains("1 steps left"));
     }
 
     #[test]

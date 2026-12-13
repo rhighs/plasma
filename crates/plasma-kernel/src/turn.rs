@@ -22,7 +22,7 @@ use crate::{
 
 use crate::step::retry_limit;
 
-const MAX_SUBAGENT_STEPS: u32 = 200;
+pub(crate) const MAX_SUBAGENT_STEPS: u32 = 200;
 
 const PARALLEL: usize = 10;
 
