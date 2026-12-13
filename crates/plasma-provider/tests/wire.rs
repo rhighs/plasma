@@ -1074,6 +1074,48 @@ async fn current_turn_reasoning_stays_append_only_for_a_chat_model() -> Test {
 }
 
 #[tokio::test]
+async fn chat_round_trips_signed_thinking_blocks() -> Test {
+    let sse = concat!(
+        "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"plan\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"thinking_blocks\":[{\"type\":\"thinking\",\"thinking\":\"plan\",\"signature\":\"sig-1\"}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"thinking_blocks\":[{\"type\":\"redacted_thinking\",\"data\":\"opaque\"}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let (out, _) = replay(Wire::OpenaiChat, vec![sse.as_bytes().to_vec()], &request()).await?;
+    let out: Vec<Delta> = out.into_iter().collect::<Result<_, _>>()?;
+    assert!(out.contains(&Delta::Reasoning("plan".into())), "{out:?}");
+    assert!(out.contains(&Delta::Signature("sig-1".into())), "{out:?}");
+    assert!(out.contains(&Delta::Redacted("opaque".into())), "{out:?}");
+
+    let mut messages = vec![said("do it")];
+    let mut first = step("plan", Some("sig-1"), "c0");
+    first[0].parts.insert(1, Part::Redacted("opaque".into()));
+    messages.extend(first);
+    let req = ModelRequest {
+        messages,
+        ..request()
+    };
+    let body = sent(Wire::OpenaiChat, &req).await?;
+    let assistant = body["messages"]
+        .as_array()
+        .ok_or("no messages")?
+        .iter()
+        .find(|m| m["role"] == "assistant")
+        .ok_or("no assistant")?;
+    assert_eq!(
+        assistant["thinking_blocks"],
+        json!([
+            { "type": "thinking", "thinking": "plan", "signature": "sig-1" },
+            { "type": "redacted_thinking", "data": "opaque" }
+        ]),
+        "{body}"
+    );
+    assert!(assistant.get("reasoning_content").is_none(), "{body}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn responses_request_summaries_without_overriding_default_effort() -> Test {
     for model in ["gpt-5", "gpt-5.5", "o3"] {
         let req = ModelRequest {

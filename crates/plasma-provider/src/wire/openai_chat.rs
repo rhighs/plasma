@@ -74,8 +74,26 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
                         _ => None,
                     })
                     .collect();
-                if !thought.is_empty() && carry && turn.is_none_or(|t| i > t) {
-                    msg.insert("reasoning_content".into(), json!(thought));
+                let signed: Vec<Value> = m
+                    .parts
+                    .iter()
+                    .filter_map(|p| match p {
+                        Part::Reasoning {
+                            text,
+                            signature: Some(s),
+                        } => Some(json!({ "type": "thinking", "thinking": text, "signature": s })),
+                        Part::Redacted(d) => {
+                            Some(json!({ "type": "redacted_thinking", "data": d }))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                if carry && turn.is_none_or(|t| i > t) {
+                    if !signed.is_empty() {
+                        msg.insert("thinking_blocks".into(), Value::Array(signed));
+                    } else if !thought.is_empty() {
+                        msg.insert("reasoning_content".into(), json!(thought));
+                    }
                 }
                 if !calls.is_empty() {
                     msg.insert("tool_calls".into(), Value::Array(calls));
@@ -83,6 +101,7 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
                 if !text.is_empty()
                     || msg.contains_key("tool_calls")
                     || msg.contains_key("reasoning_content")
+                    || msg.contains_key("thinking_blocks")
                 {
                     msgs.push(Value::Object(msg));
                 }
@@ -277,6 +296,18 @@ impl State {
             self.past = true;
         }
         emit(out, &reasoning, Delta::Reasoning);
+        for b in choice
+            .pointer("/delta/thinking_blocks")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            match b["type"].as_str() {
+                Some("thinking") => emit(out, text(b, "/signature"), Delta::Signature),
+                Some("redacted_thinking") => emit(out, text(b, "/data"), Delta::Redacted),
+                _ => {}
+            }
+        }
         self.content(text(choice, "/delta/content"), out);
         let refusal = text(choice, "/delta/refusal");
         if !refusal.is_empty() {
