@@ -63,15 +63,15 @@ impl fmt::Debug for GoogleCredential {
 
 pub fn google_client(provider: &Provider) -> Result<GoogleClient, Error> {
     match &provider.auth {
-        Auth::GoogleAiUltra {
+        Auth::Google {
             client_id: Some(id),
             client_secret: Some(secret),
         } => Ok(GoogleClient {
             client_id: id.clone(),
             client_secret: secret.clone(),
         }),
-        Auth::GoogleAiUltra { .. } => Err(Error::Auth(format!(
-            "{name} needs a Google `Desktop app` OAuth client that Google has approved for the Google AI Ultra plan, and only a personal @gmail.com account with its own Ultra plan can use it. Google currently approves only the apps listed at https://aistudio.google.com/docs/google-ai-plan-in-other-apps and warns that using the plan in other apps may cost you access for good. Once you have an approved client, add [providers.{name}] oauth = {{ client_id = \"...apps.googleusercontent.com\", client_secret = \"GOCSPX-...\" }} to ~/.plasma/config.toml and run `plasma login {name}` again. Steps: docs/settings.md, \"Google AI Ultra plan\".",
+        Auth::Google { .. } => Err(Error::Auth(format!(
+            "Google sign-in is not set up yet: Plasma has no Google OAuth client. Add [providers.{name}] oauth = {{ client_id = \"...apps.googleusercontent.com\", client_secret = \"GOCSPX-...\" }} to ~/.plasma/config.toml and run `plasma login {name}` again, or use a Gemini API key instead (`/connect {name}`). Steps: docs/settings.md, \"Google sign-in\".",
             name = provider.name
         ))),
         _ => Err(Error::Auth(format!(
@@ -214,17 +214,17 @@ pub async fn google_access_with(
     let fresh = |c: &GoogleCredential| c.expires > now_ms().saturating_add(REFRESH_MARGIN_MS);
     let cur = stored(&p, &provider.name)?;
     if fresh(&cur) {
-        return Ok(Key::new(cur.access));
+        return Ok(Key::google_oauth(cur.access));
     }
     let _refresh = REFRESH.lock().await;
     let cur = stored(&p, &provider.name)?;
     if fresh(&cur) {
-        return Ok(Key::new(cur.access));
+        return Ok(Key::google_oauth(cur.access));
     }
     let client = google_client(provider)?;
     let next = refresh(http, oauth, &client, &cur).await?;
     save(&p, &next)?;
-    Ok(Key::new(next.access))
+    Ok(Key::google_oauth(next.access))
 }
 
 async fn refresh(
@@ -269,7 +269,7 @@ async fn refresh(
     })
 }
 
-const SIGN_IN_AGAIN: &str = "Your Google AI Ultra plan sign-in is no longer valid. Run `plasma login google-ai-ultra` or `/connect google-ai-ultra` to sign in again.";
+const SIGN_IN_AGAIN: &str = "Your Google AI Ultra plan sign-in is no longer valid. Run `plasma login google` or `/connect google` to sign in again.";
 
 async fn post_refresh(
     http: &reqwest::Client,

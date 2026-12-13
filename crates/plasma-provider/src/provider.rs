@@ -51,7 +51,7 @@ pub enum Auth {
     },
     ChatGpt,
     Anthropic,
-    GoogleAiUltra {
+    Google {
         client_id: Option<String>,
         client_secret: Option<String>,
     },
@@ -205,6 +205,7 @@ pub struct Provider {
 enum CredentialKind {
     Standard,
     AnthropicOAuth,
+    GoogleOAuth,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -239,6 +240,18 @@ impl Key {
         }
     }
 
+    pub(crate) fn google_oauth(secret: String) -> Self {
+        Self {
+            secret,
+            account: None,
+            kind: CredentialKind::GoogleOAuth,
+        }
+    }
+
+    pub(crate) fn is_google_oauth(&self) -> bool {
+        self.kind == CredentialKind::GoogleOAuth
+    }
+
     pub(crate) fn is_anthropic_oauth(&self) -> bool {
         self.kind == CredentialKind::AnthropicOAuth || self.secret.starts_with("sk-ant-oat")
     }
@@ -258,7 +271,10 @@ impl Provider {
             Auth::Anthropic => {
                 crate::anthropic_credential(cred_dir).is_ok() || self.api_key(cred_dir).is_ok()
             }
-            Auth::GoogleAiUltra { .. } => crate::google_credential(cred_dir, &self.name).is_ok(),
+            Auth::Google { .. } => {
+                crate::google_credential(cred_dir, &self.name).is_ok()
+                    || self.api_key(cred_dir).is_ok()
+            }
             Auth::Key { .. } => self.api_key(cred_dir).is_ok(),
         }
     }
@@ -266,11 +282,12 @@ impl Provider {
     pub(crate) fn api_key(&self, cred_dir: &Path) -> Result<Option<Key>, Error> {
         let secret = |s: String| Some(s.trim().to_owned()).filter(|s| !s.is_empty());
         let env = match &self.auth {
-            Auth::None | Auth::ChatGpt | Auth::GoogleAiUltra { .. } => return Ok(None),
+            Auth::None | Auth::ChatGpt => return Ok(None),
             Auth::Anthropic => "ANTHROPIC_API_KEY",
+            Auth::Google { .. } => "GEMINI_API_KEY",
             Auth::Key { env, .. } => env.as_str(),
         };
-        let envs: &[&str] = if self.name == "google" && env == "GEMINI_API_KEY" {
+        let envs: &[&str] = if env == "GEMINI_API_KEY" {
             &[
                 "GEMINI_API_KEY",
                 "GOOGLE_GENERATIVE_AI_API_KEY",
@@ -437,7 +454,6 @@ impl Provider {
             .iter()
             .find(|m| m.id == model)
             .and_then(|m| m.price)
-            .or_else(|| matches!(self.auth, Auth::GoogleAiUltra { .. }).then_some(Price::default()))
     }
 }
 
@@ -456,7 +472,7 @@ enum By {
     Env(&'static str),
     ChatGpt,
     Anthropic,
-    GoogleAiUltra,
+    Google,
 }
 
 struct Preset(&'static str, Wire, &'static str, By);
@@ -475,12 +491,6 @@ const PRESETS: &[Preset] = &[
         By::ChatGpt,
     ),
     Preset(
-        "google-ai-ultra",
-        Wire::GoogleInteractions,
-        "https://generativelanguage.googleapis.com/v1beta",
-        By::GoogleAiUltra,
-    ),
-    Preset(
         "openai",
         Wire::OpenaiResponses,
         "https://api.openai.com/v1",
@@ -490,7 +500,7 @@ const PRESETS: &[Preset] = &[
         "google",
         Wire::Gemini,
         "https://generativelanguage.googleapis.com/v1beta",
-        By::Env("GEMINI_API_KEY"),
+        By::Google,
     ),
     Preset(
         "openrouter",
@@ -587,7 +597,7 @@ pub fn builtins() -> Vec<Provider> {
                 },
                 By::ChatGpt => Auth::ChatGpt,
                 By::Anthropic => Auth::Anthropic,
-                By::GoogleAiUltra => Auth::GoogleAiUltra {
+                By::Google => Auth::Google {
                     client_id: None,
                     client_secret: None,
                 },
@@ -600,10 +610,7 @@ pub fn builtins() -> Vec<Provider> {
                     "deepseek" => Style::Deepseek,
                     _ => Style::Default,
                 },
-                discovery: match p.3 {
-                    By::GoogleAiUltra => Discovery::None,
-                    _ => Discovery::Auto,
-                },
+                discovery: Discovery::Auto,
             },
         })
         .collect()
@@ -676,13 +683,13 @@ impl Patch {
                         "`oauth.client_id` and `oauth.client_secret` must not be empty".into(),
                     ));
                 }
-                Auth::GoogleAiUltra {
+                Auth::Google {
                     client_id: Some(cid.to_owned()),
                     client_secret: Some(sec.to_owned()),
                 }
             }
             (None, None, Some(b)) => b.auth.clone(),
-            (None, None, None) if wire == Wire::GoogleInteractions => Auth::GoogleAiUltra {
+            (None, None, None) if wire == Wire::GoogleInteractions => Auth::Google {
                 client_id: None,
                 client_secret: None,
             },

@@ -407,8 +407,8 @@ fn overlays_keep_keys_values_and_state_badges_usable_at_mobile_widths_and_short_
             custom_state.composer.set_draft("/connect custom");
             update(&mut custom_state, Msg::SubmitPrompt);
             update(&mut custom_state, Msg::OverlayMove { delta: 1 });
-            update(&mut custom_state, Msg::FormInsert { value: ' ' });
-            update(&mut custom_state, Msg::FormInsert { value: ' ' });
+            update(&mut custom_state, Msg::OverlaySideways { delta: 1 });
+            update(&mut custom_state, Msg::OverlaySideways { delta: 1 });
             let custom_view =
                 overlays::view_in(&custom_state, 5_000.0, 28, 6, theme).ok_or("custom form")?;
             let custom_text = lines_text(&custom_view.lines);

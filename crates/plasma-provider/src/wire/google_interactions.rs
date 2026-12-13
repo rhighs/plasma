@@ -11,8 +11,7 @@ use crate::types::{Delta, Finish, ModelRequest, Part, Role, Usage};
 const SKIP_THOUGHT_SIGNATURE: &str = "skip_thought_signature_validator";
 const UPGRADE_URL: &str = "https://ai.dev/ultra";
 const GUIDE_URL: &str = "https://ai.dev/connect";
-const SIGN_IN_AGAIN: &str =
-    "Run `plasma login google-ai-ultra` or `/connect google-ai-ultra` to sign in again.";
+const SIGN_IN_AGAIN: &str = "Run `plasma login google` or `/connect google` to sign in again.";
 const MIN_RESET_SECONDS: u64 = 300;
 
 fn thinking_level(effort: &str) -> &str {

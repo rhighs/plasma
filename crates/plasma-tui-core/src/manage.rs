@@ -356,9 +356,6 @@ impl Form {
             return;
         };
         if !self.fields[i].choices.is_empty() {
-            if c == ' ' {
-                self.cycle(row);
-            }
             return;
         }
         let f = &mut self.fields[i];
@@ -386,7 +383,7 @@ impl Form {
         self.error = None;
     }
 
-    pub fn cycle(&mut self, row: usize) -> bool {
+    pub fn cycle(&mut self, row: usize, delta: isize) -> bool {
         let Some(&i) = self.visible().get(row) else {
             return false;
         };
@@ -396,7 +393,9 @@ impl Form {
         }
         if !f.locked {
             let at = f.choices.iter().position(|c| *c == f.value).unwrap_or(0);
-            f.value = f.choices[(at + 1) % f.choices.len()].to_owned();
+            let len = f.choices.len() as isize;
+            let next = (at as isize + delta).rem_euclid(len) as usize;
+            f.value = f.choices[next].to_owned();
             self.error = None;
         }
         true

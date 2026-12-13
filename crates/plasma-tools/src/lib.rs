@@ -5,6 +5,7 @@ mod form;
 mod fs;
 mod html;
 pub mod limits;
+pub mod private;
 mod scope;
 mod search;
 mod shell;

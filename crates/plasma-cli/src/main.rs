@@ -18,7 +18,6 @@ mod keys;
 mod mcp;
 mod paint;
 mod run;
-#[cfg(unix)]
 mod sandbox;
 mod secret;
 mod serve;
@@ -54,10 +53,7 @@ fn main() -> ExitCode {
                 println!("plasma {VERSION}");
                 Ok(0)
             }
-            #[cfg(unix)]
             Some("sandbox") => sandbox::exec(&args[1..]).await,
-            #[cfg(not(unix))]
-            Some("sandbox") => Err("sandbox requires Unix ownership and permissions".into()),
             Some("run") => run::exec(&args[1..]).await,
             Some("ask") => run::ask(&args[1..]).await,
             Some("acp") => acp::exec(&args[1..]).await,
@@ -1060,7 +1056,7 @@ async fn login(args: &[String]) -> Result<u8, String> {
     if !force_key
         && let Ok(l) = load()
         && let Some(spec) = l.providers.iter().find(|p| p.name == provider)
-        && matches!(spec.auth, plasma_provider::Auth::GoogleAiUltra { .. })
+        && matches!(spec.auth, plasma_provider::Auth::Google { .. })
     {
         return login_google(spec, &l.paths.creds()).await;
     }
@@ -1161,14 +1157,11 @@ fn login_key(provider: &str) -> Result<u8, String> {
         return Err(format!("no provider named {provider}"));
     };
     match spec.auth {
-        plasma_provider::Auth::Key { .. } | plasma_provider::Auth::Anthropic => {}
+        plasma_provider::Auth::Key { .. }
+        | plasma_provider::Auth::Anthropic
+        | plasma_provider::Auth::Google { .. } => {}
         plasma_provider::Auth::ChatGpt => {
             return Err("chatgpt uses OAuth; run `plasma login chatgpt` without --key".into());
-        }
-        plasma_provider::Auth::GoogleAiUltra { .. } => {
-            return Err(format!(
-                "{provider} uses Google sign-in; run `plasma login {provider}` without --key"
-            ));
         }
         plasma_provider::Auth::None => {
             return Err(format!("{provider} does not use an API key"));

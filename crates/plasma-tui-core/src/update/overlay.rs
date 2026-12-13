@@ -315,6 +315,16 @@ fn overlay_sideways(state: &mut AppState, delta: isize) -> Vec<Effect> {
                 _ => Vec::new(),
             }
         }
+        Some(Overlay::Form) => {
+            let row = state
+                .overlays
+                .top_surface()
+                .map_or(0, crate::overlay::Surface::selected);
+            if let Some(form) = state.manage.form.as_mut() {
+                form.cycle(row, delta.signum());
+            }
+            Vec::new()
+        }
         _ => Vec::new(),
     }
 }

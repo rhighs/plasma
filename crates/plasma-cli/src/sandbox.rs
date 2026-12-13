@@ -1,17 +1,16 @@
+mod interrupt;
 mod workspace;
 
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use std::fs::{self, DirBuilder, File};
+use std::fs::{self, File};
 use std::io::{self, IsTerminal, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-use std::os::unix::net::UnixStream;
 use std::path::{Component, Path, PathBuf};
 
 use crate::paint::Paint;
+use interrupt::Interrupt;
 use plasma_kernel::local::{Local, Opts};
 use plasma_kernel::{InteractiveSandboxMcpPolicy as McpPolicy, Kernel};
 use plasma_tools::docker::Runner;
-use rustix::fs::{Mode, OFlags, open};
+use plasma_tools::private as secure;
 use serde::{Deserialize, Serialize};
 
 type Result<T> = std::result::Result<T, String>;
@@ -159,11 +158,7 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 
 fn checked_dir(path: &Path, private: bool) -> Result<()> {
-    let m = path.symlink_metadata().map_err(err)?;
-    if m.is_dir()
-        && m.uid() == rustix::process::geteuid().as_raw()
-        && m.mode() & (if private { 0o077 } else { 0o022 }) == 0
-    {
+    if secure::check_dir(path, private) {
         Ok(())
     } else {
         Err(format!(
@@ -174,7 +169,7 @@ fn checked_dir(path: &Path, private: bool) -> Result<()> {
 }
 
 fn make_dir(path: &Path) -> Result<()> {
-    match DirBuilder::new().mode(0o700).create(path) {
+    match secure::create_dir(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         Err(e) => Err(format!("{}: {e}", path.display())),
@@ -217,26 +212,10 @@ fn registry(data: &Path, create: bool) -> Result<PathBuf> {
         return Err("sandbox data path must be absolute".into());
     }
     if create {
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(parent)
-            .map_err(err)?;
+        secure::create_dir_all(parent).map_err(err)?;
     }
     let parent = parent.canonicalize().map_err(err)?;
-    for p in parent.ancestors() {
-        let m = p.metadata().map_err(err)?;
-        if (m.uid() != 0 && m.uid() != rustix::process::geteuid().as_raw())
-            || (m.mode() & 0o022 != 0
-                && m.mode() & 0o1000 == 0
-                && !(cfg!(target_os = "macos")
-                    && m.uid() == 0
-                    && m.gid() == 80
-                    && m.mode() & 0o002 == 0))
-        {
-            return Err(format!("untrusted sandbox data ancestor: {}", p.display()));
-        }
-    }
+    secure::check_ancestors(&parent)?;
     let data = parent.join(data.file_name().ok_or("invalid sandbox data path")?);
     let dir = data.join("sandboxes");
     if create {
@@ -252,17 +231,13 @@ fn registry(data: &Path, create: bool) -> Result<PathBuf> {
 
 fn read_record(dir: &Path, id: &str) -> Result<Record> {
     checked_dir(dir, true)?;
-    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
-    let f = File::from(open(dir.join("record.json"), flags, Mode::empty()).map_err(err)?);
-    let m = f.metadata().map_err(err)?;
-    if !m.is_file()
-        || m.uid() != rustix::process::geteuid().as_raw()
-        || m.mode() & 0o077 != 0
-        || m.nlink() != 1
-        || m.len() > 65536
-    {
-        return Err("unsafe sandbox record".into());
-    }
+    let f = secure::open_private_file(&dir.join("record.json"), 65536).map_err(|e| {
+        if e.kind() == io::ErrorKind::InvalidData {
+            "unsafe sandbox record".into()
+        } else {
+            err(e)
+        }
+    })?;
     let r: Record = serde_json::from_reader(f.take(65537)).map_err(err)?;
     if r.version != 1
         || r.id != id
@@ -281,7 +256,7 @@ fn save(dir: &Path, r: &Record) -> Result<()> {
     serde_json::to_writer(&mut tmp, r).map_err(err)?;
     tmp.as_file().sync_all().map_err(err)?;
     tmp.persist(dir.join("record.json")).map_err(err)?;
-    File::open(dir).and_then(|d| d.sync_all()).map_err(err)
+    secure::sync_dir(dir).map_err(err)
 }
 
 struct SandboxLock(File);
@@ -294,87 +269,29 @@ impl Drop for SandboxLock {
 
 fn reserve(dir: &Path, record: &Record) -> Result<SandboxLock> {
     let parent = dir.parent().ok_or("invalid sandbox directory")?;
-    let tmp = tempfile::Builder::new()
-        .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir_in(parent)
-        .map_err(err)?;
-    let guard = lock(tmp.path())?;
+    let tmp = secure::tempdir_in(parent, ".tmp").map_err(err)?;
+    checked_dir(tmp.path(), true)?;
+    let guard = held(secure::lock_reserved(tmp.path(), dir))?;
     save(tmp.path(), record)?;
     if dir.symlink_metadata().is_ok() {
         return Err("sandbox ID already exists".into());
     }
     fs::rename(tmp.path(), dir).map_err(err)?;
     let _ = tmp.keep();
-    File::open(parent).and_then(|d| d.sync_all()).map_err(err)?;
+    secure::sync_dir(parent).map_err(err)?;
     Ok(guard)
+}
+
+fn held(locked: io::Result<Option<File>>) -> Result<SandboxLock> {
+    locked
+        .map_err(err)?
+        .map(SandboxLock)
+        .ok_or_else(|| "cannot lock sandbox (another command may be active)".into())
 }
 
 fn lock(dir: &Path) -> Result<SandboxLock> {
     checked_dir(dir, true)?;
-    let file = File::open(dir).map_err(err)?;
-    file.try_lock()
-        .map_err(|e| format!("cannot lock sandbox (another command may be active): {e}"))?;
-    Ok(SandboxLock(file))
-}
-
-struct Interrupt {
-    reader: UnixStream,
-    handlers: Vec<signal_hook::SigId>,
-}
-
-impl Interrupt {
-    fn arm() -> Result<Self> {
-        use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-        let (reader, writer) = UnixStream::pair().map_err(err)?;
-        let mut guard = Self {
-            reader,
-            handlers: Vec::new(),
-        };
-        for sig in [SIGINT, SIGHUP, SIGTERM] {
-            guard.handlers.push(
-                signal_hook::low_level::pipe::register(sig, writer.try_clone().map_err(err)?)
-                    .map_err(err)?,
-            );
-        }
-        Ok(guard)
-    }
-
-    fn poll_signal(&self, tty: bool) -> Result<bool> {
-        let stdin = io::stdin();
-        let mut fds = [
-            PollFd::new(&self.reader, PollFlags::IN),
-            PollFd::new(&stdin, PollFlags::IN),
-        ];
-        let timeout = (!tty).then_some(Timespec {
-            tv_sec: 0,
-            tv_nsec: 0,
-        });
-        loop {
-            let watched = if tty { &mut fds[..] } else { &mut fds[..1] };
-            match poll(watched, timeout.as_ref()) {
-                Err(rustix::io::Errno::INTR) => continue,
-                Err(e) => return Err(err(e)),
-                Ok(_) if !fds[0].revents().is_empty() => return Ok(true),
-                Ok(_) => return Ok(false),
-            }
-        }
-    }
-
-    fn wait(&self, tty: bool) -> Result<()> {
-        if self.poll_signal(tty)? {
-            Err("sandbox interrupted".into())
-        } else {
-            Ok(())
-        }
-    }
-}
-
-impl Drop for Interrupt {
-    fn drop(&mut self) {
-        for id in self.handlers.drain(..) {
-            signal_hook::low_level::unregister(id);
-        }
-    }
+    held(secure::lock_dir(dir))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -565,7 +482,9 @@ fn cleanup_result<T>(result: Result<T>, cleanup: Result<()>) -> Result<T> {
 fn discard(dir: &Path, id: &str, r: &Runner) -> Result<()> {
     r.validate_for(id)?;
     r.remove()?;
-    fs::remove_dir_all(dir).map_err(err)
+    fs::remove_dir_all(dir).map_err(err)?;
+    secure::remove_lock(dir);
+    Ok(())
 }
 
 fn recover(r: &Record) -> String {
@@ -747,15 +666,20 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
     let registry = registry(data, true)?;
     let id = plasma_kernel::session_id().map_err(err)?;
     let dir = registry.join(&id);
-    let m = root.as_ref().map(fs::metadata).transpose().map_err(err)?;
+    let (device, inode) = root
+        .as_deref()
+        .map(secure::identity)
+        .transpose()
+        .map_err(err)?
+        .unwrap_or((0, 0));
     let mut record = Record {
         version: 1,
         id: id.clone(),
         root: root.clone(),
         settings_dir: (!project).then_some(cwd),
         mcp,
-        device: m.as_ref().map_or(0, |m| m.dev()),
-        inode: m.as_ref().map_or(0, |m| m.ino()),
+        device,
+        inode,
         phase: Phase::Creating,
         context: opts.context.clone(),
         runner: None,
@@ -835,8 +759,7 @@ fn verify_target(record: &Record) -> Result<&Path> {
     let m = root.symlink_metadata().map_err(err)?;
     if !m.is_dir()
         || root.canonicalize().map_err(err)? != root
-        || m.ino() != record.inode
-        || m.dev() != record.device
+        || secure::identity(root).map_err(err)? != (record.device, record.inode)
     {
         return Err(format!(
             "original project directory changed: {}",
@@ -898,6 +821,7 @@ async fn manage(op: &str, id: &str, yes: bool, registry: &Path) -> Result<u8> {
             return Ok(code);
         }
         fs::remove_dir_all(&dir).map_err(err)?;
+        secure::remove_lock(&dir);
         println!("Discarded reservation {id}.");
         return Ok(0);
     };
@@ -1059,7 +983,7 @@ pub(super) async fn exec(args: &[String]) -> Result<u8> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;

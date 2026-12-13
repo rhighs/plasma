@@ -901,7 +901,7 @@ fn connect_opens_interactive_forms_for_multi_method_key_and_custom_providers() -
         state.manage.form.as_ref().map(|f| &f.kind),
         Some(plasma_tui_core::manage::Kind::ConnectChoice { integration, .. }) if integration == "anthropic"
     ));
-    update(&mut state, Msg::FormInsert { value: ' ' });
+    update(&mut state, Msg::OverlaySideways { delta: 1 });
     update(&mut state, Msg::OverlayMove { delta: 1 });
     for ch in "sk-ant-secret".chars() {
         update(&mut state, Msg::FormInsert { value: ch });
@@ -963,8 +963,8 @@ fn connect_opens_interactive_forms_for_multi_method_key_and_custom_providers() -
         update(&mut state, Msg::FormInsert { value: ch });
     }
     update(&mut state, Msg::OverlayMove { delta: 1 });
-    update(&mut state, Msg::FormInsert { value: ' ' });
-    update(&mut state, Msg::FormInsert { value: ' ' });
+    update(&mut state, Msg::OverlaySideways { delta: 1 });
+    update(&mut state, Msg::OverlaySideways { delta: 1 });
     update(&mut state, Msg::OverlayMove { delta: 1 });
     for ch in "https://proxy.example/v1".chars() {
         update(&mut state, Msg::FormInsert { value: ch });

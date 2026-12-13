@@ -215,14 +215,14 @@ async fn ultra_login_refresh_and_tool_call_against_a_fake_google() -> Test {
     let dir = tmp()?;
     let mut provider = builtins()
         .into_iter()
-        .find(|p| p.name == "google-ai-ultra")
-        .ok_or("no google-ai-ultra preset")?;
+        .find(|p| p.name == "google")
+        .ok_or("no google preset")?;
     let missing = google_client(&provider).err().ok_or("accepted no client")?;
     assert!(
         missing.to_string().contains("docs/settings.md"),
         "{missing}"
     );
-    provider.auth = Auth::GoogleAiUltra {
+    provider.auth = Auth::Google {
         client_id: Some(CLIENT_ID.into()),
         client_secret: Some("test-secret".into()),
     };
@@ -263,12 +263,12 @@ async fn ultra_login_refresh_and_tool_call_against_a_fake_google() -> Test {
     )
     .await?;
     assert_eq!(cred.account(), Some("someone@gmail.com"));
-    let saved = std::fs::read_to_string(dir.join("google-ai-ultra.toml"))?;
+    let saved = std::fs::read_to_string(dir.join("google.toml"))?;
     assert!(saved.contains("refresh-1"));
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(dir.join("google-ai-ultra.toml"))?
+        let mode = std::fs::metadata(dir.join("google.toml"))?
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o600);
@@ -276,7 +276,7 @@ async fn ultra_login_refresh_and_tool_call_against_a_fake_google() -> Test {
 
     let key = google_access_with(&http, &oauth, &provider, &dir).await?;
     google_access_with(&http, &oauth, &provider, &dir).await?;
-    let saved = std::fs::read_to_string(dir.join("google-ai-ultra.toml"))?;
+    let saved = std::fs::read_to_string(dir.join("google.toml"))?;
     assert!(saved.contains("access-2") && saved.contains("server-nonce"));
     assert_eq!(
         google_credential(&dir, &provider.name)?.account(),

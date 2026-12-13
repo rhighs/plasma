@@ -101,10 +101,8 @@ async fn fetch(
         Ok::<Value, Error>(res.json().await?)
     };
     let mut out = match host {
-        _ if matches!(provider.auth, Auth::GoogleAiUltra { .. })
-            || provider.wire == Wire::GoogleInteractions =>
-        {
-            google_ai_ultra_models()
+        _ if key.is_some_and(Key::is_google_oauth) || provider.wire == Wire::GoogleInteractions => {
+            google_oauth_models()
         }
         _ if provider.auth == Auth::ChatGpt => {
             let v = get(endpoint_url_with_query(
@@ -420,7 +418,7 @@ fn listed(id: &Value, context: &Value, output: &Value) -> Option<Listed> {
     })
 }
 
-fn google_ai_ultra_models() -> Vec<Listed> {
+fn google_oauth_models() -> Vec<Listed> {
     const MODELS: &[(&str, &[&str], &str)] = &[
         (
             "gemini-4-hydrogen",

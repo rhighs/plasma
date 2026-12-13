@@ -77,11 +77,18 @@ pub(super) fn list(app: &App) -> Vec<IntegrationInfo> {
                 id: None,
                 label: Some("API key".into()),
             }],
-            Auth::GoogleAiUltra { .. } => vec![IntegrationMethod {
-                kind: "oauth".into(),
-                id: Some(GOOGLE_METHOD.into()),
-                label: Some("Google AI Ultra plan (OAuth)".into()),
-            }],
+            Auth::Google { .. } => vec![
+                IntegrationMethod {
+                    kind: "oauth".into(),
+                    id: Some(GOOGLE_METHOD.into()),
+                    label: Some("Google account (OAuth)".into()),
+                },
+                IntegrationMethod {
+                    kind: "key".into(),
+                    id: None,
+                    label: Some("API key".into()),
+                },
+            ],
         };
         let connected = c.has_credentials(app.k.cred_dir());
         data.push(IntegrationInfo {
@@ -114,12 +121,13 @@ pub(super) fn connect_key(app: &App, integration: &str, key: &str) -> Result<(),
     if key.is_empty() {
         return Err(bad_request("key is required"));
     }
-    if !app
-        .k
-        .providers()
-        .iter()
-        .any(|c| c.name == integration && matches!(c.auth, Auth::Key { .. } | Auth::Anthropic))
-    {
+    if !app.k.providers().iter().any(|c| {
+        c.name == integration
+            && matches!(
+                c.auth,
+                Auth::Key { .. } | Auth::Anthropic | Auth::Google { .. }
+            )
+    }) {
         return Err(not_found(&format!("{integration} takes no API key")));
     }
     plasma_provider::save_key(app.k.cred_dir(), integration, key)
@@ -182,7 +190,7 @@ pub(super) fn connect_oauth(
             }
             Flow::Anthropic
         }
-        Auth::GoogleAiUltra { .. } => {
+        Auth::Google { .. } => {
             if method != GOOGLE_METHOD {
                 return Err(bad_request(&format!(
                     "{integration} logs in with method {GOOGLE_METHOD}"

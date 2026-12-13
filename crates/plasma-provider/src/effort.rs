@@ -565,9 +565,7 @@ fn probes_gateway(provider: &Provider) -> bool {
         Discovery::Litellm => true,
         Discovery::Auto => {
             let host = crate::models::normalized_host(&provider.base_url);
-            provider.auth != Auth::ChatGpt
-                && !matches!(provider.auth, Auth::GoogleAiUltra { .. })
-                && !KNOWN.contains(&host.as_str())
+            provider.auth != Auth::ChatGpt && !KNOWN.contains(&host.as_str())
         }
     }
 }

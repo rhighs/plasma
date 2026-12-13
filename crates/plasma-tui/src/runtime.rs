@@ -77,7 +77,10 @@ pub fn key_context(state: &AppState, popup: bool) -> KeyContext {
         popup: popup && !form && !overlay,
         slash_popup: false,
         overlay,
-        sideways: state.overlays.top() == Some(Overlay::Settings),
+        sideways: matches!(
+            state.overlays.top(),
+            Some(Overlay::Settings | Overlay::Form)
+        ),
         form: form && !overlay,
         guard: false,
         running: active.is_some_and(|session_id| state.sessions.is_running(session_id)),

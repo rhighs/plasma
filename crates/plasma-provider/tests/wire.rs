@@ -395,7 +395,7 @@ async fn google_interactions_explains_plan_errors() -> Test {
         (
             401,
             r#"{"error":{"message":"bad token"}}"#,
-            "plasma login google-ai-ultra",
+            "plasma login google",
             false,
         ),
         (

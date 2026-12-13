@@ -107,7 +107,12 @@ pub async fn stream(
     idle: Duration,
 ) -> Result<DeltaStream, Error> {
     let by_default = provider.defaults_to_responses(&req.model);
-    let res = open(http, provider, key, req, idle, provider.wire_of(&req.model)).await;
+    let wire = if key.is_some_and(Key::is_google_oauth) {
+        Wire::GoogleInteractions
+    } else {
+        provider.wire_of(&req.model)
+    };
+    let res = open(http, provider, key, req, idle, wire).await;
     match res {
         Err(Error::Http { status, body, .. }) if by_default && lacks_responses(status, &body) => {
             let res = open(http, provider, key, req, idle, Wire::OpenaiChat).await;
@@ -285,6 +290,9 @@ pub(crate) fn authorize(
                 }
             }
             Auth::Key { header: None, .. } if wire == Wire::Gemini => {
+                rb.header("x-goog-api-key", k.secret.as_str())
+            }
+            Auth::Google { .. } if !k.is_google_oauth() => {
                 rb.header("x-goog-api-key", k.secret.as_str())
             }
             _ => rb.bearer_auth(&k.secret),

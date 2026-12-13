@@ -427,9 +427,15 @@ pub async fn key(
                 }
             }
         }
-        Auth::GoogleAiUltra { .. } => crate::google::google_access(http, provider, cred_dir)
-            .await
-            .map(Some),
+        Auth::Google { .. } => match provider.api_key(cred_dir) {
+            Ok(Some(key)) => Ok(Some(key)),
+            key => match crate::google::google_credential(cred_dir, &provider.name) {
+                Ok(_) => crate::google::google_access(http, provider, cred_dir)
+                    .await
+                    .map(Some),
+                Err(_) => key,
+            },
+        },
         _ => provider.api_key(cred_dir),
     }
 }

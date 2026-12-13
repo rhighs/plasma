@@ -193,7 +193,7 @@ Stdio memory servers work the same way with `command` and `args`. Inspect a serv
 
 ## Providers
 
-Built-in presets compiled into `plasma`: `anthropic` (Claude Pro/Max OAuth or API key), `chatgpt` (subscription OAuth), `google-ai-ultra` (Google AI Ultra plan OAuth; see below), `openai`, `google` (Google Gemini API via `GEMINI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, or `GOOGLE_API_KEY`), `openrouter`, `opencode`, `opencode-go`, `deepseek`, `groq`, `mistral`, `xai`, `together`, `cerebras`, `fireworks`, `ollama` (`localhost:11434`), `lmstudio` (`localhost:1234`), and `openai-compatible` (`localhost:8000`).
+Built-in presets compiled into `plasma`: `anthropic` (Claude Pro/Max OAuth or API key), `chatgpt` (subscription OAuth), `openai`, `google` (Google account OAuth, see below, or a Gemini API key via `GEMINI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, or `GOOGLE_API_KEY`), `openrouter`, `opencode`, `opencode-go`, `deepseek`, `groq`, `mistral`, `xai`, `together`, `cerebras`, `fireworks`, `ollama` (`localhost:11434`), `lmstudio` (`localhost:1234`), and `openai-compatible` (`localhost:8000`).
 
 Add custom OpenAI-, Anthropic-, or Gemini-compatible gateways or override preset fields under `[providers.<name>]` in `~/.plasma/config.toml` (or interactively with `/connect custom`):
 
@@ -255,9 +255,9 @@ On non-OpenRouter `openai-chat` gateways, models matching `gpt-*`, `o1*`, `o3*`,
 
 Credentials resolve from the configured env var first, then `~/.local/share/plasma/credentials/<provider>` (mode `0600`, never logged). `plasma login chatgpt` / `/connect chatgpt` writes `credentials/chatgpt.toml`; `/connect <provider> <key>` saves `credentials/<provider>`; `plasma doctor` prints provider sources, wires, URLs, and credential status. When exposing providers with `plasma serve`, `PLASMA_GATEWAY_KEY` sets the gateway API key without passing `--key` on the command line (see [Gateway](serve.md)).
 
-### Google AI Ultra plan
+### Google sign-in
 
-`google-ai-ultra` uses a Google AI Ultra subscription instead of a Gemini API key, the same way Pi does: Google sign-in with the `generative-language.peruserquota` scope, requests to `POST /v1beta/interactions:createPerUserQuota` (the Interactions API, `wire = "google-interactions"`), and a DPoP key bound to this machine for token refresh. Google only lets approved apps use the plan, so you supply your own approved `Desktop app` OAuth client (see [Use your Google AI plan in other apps](https://aistudio.google.com/docs/google-ai-plan-in-other-apps)).
+`google` signs in with OAuth (your Google AI Ultra plan) or a Gemini API key. A stored OAuth sign-in is used when no API key is set. With OAuth: Google sign-in with the `generative-language.peruserquota` scope, requests to `POST /v1beta/interactions:createPerUserQuota` (the Interactions API, `wire = "google-interactions"`), and a DPoP key bound to this machine for token refresh. Google only lets approved apps use the plan, so you supply your own approved `Desktop app` OAuth client (see [Use your Google AI plan in other apps](https://aistudio.google.com/docs/google-ai-plan-in-other-apps)).
 
 Getting a client, as of December 2026:
 
@@ -270,11 +270,11 @@ Then add the client:
 
 ```toml
 # ~/.plasma/config.toml
-[providers.google-ai-ultra]
+[providers.google]
 oauth = { client_id = "...apps.googleusercontent.com", client_secret = "GOCSPX-..." }
 ```
 
-Then run `plasma login google-ai-ultra` or `/connect google-ai-ultra`, sign in in the browser (or paste the final redirect URL), and pick a model such as `google-ai-ultra/gemini-4-hydrogen`. The sign-in, refresh token and DPoP key are saved to `credentials/google-ai-ultra.toml` (mode `0600`); `plasma logout google-ai-ultra` removes them. Usage counts against the plan's allowance, so it shows no cost. Errors name the cause: an allowance that ran out (with its reset time), a model not on the plan, an ineligible account, or a sign-in that needs renewing. Requests on the plan fall under Google's [Unpaid Services terms](https://ai.google.dev/gemini-api/terms#unpaid-services).
+Then run `plasma login google` or `/connect google`, sign in in the browser (or paste the final redirect URL), and pick a model such as `google/gemini-4-hydrogen`. The sign-in, refresh token and DPoP key are saved to `credentials/google.toml` (mode `0600`); `plasma logout google` removes them. Usage counts against the plan's allowance, so it shows no cost. Errors name the cause: an allowance that ran out (with its reset time), a model not on the plan, an ineligible account, or a sign-in that needs renewing. Requests on the plan fall under Google's [Unpaid Services terms](https://ai.google.dev/gemini-api/terms#unpaid-services).
 
 ## Skills
 

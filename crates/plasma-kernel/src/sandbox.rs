@@ -30,15 +30,13 @@ pub(crate) fn require_host_store(dir: &Path) -> io::Result<()> {
     }
 }
 
-#[cfg(unix)]
 fn bind(store: &Path, runner: &Runner) -> io::Result<PathBuf> {
-    use std::fs::{self, DirBuilder, OpenOptions};
+    use plasma_tools::private as secure;
+    use std::fs;
     use std::io::{Read, Write};
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 
     let private = |p: &Path| -> io::Result<()> {
-        let m = p.symlink_metadata()?;
-        if m.is_dir() && m.uid() == rustix::process::geteuid().as_raw() && m.mode() & 0o077 == 0 {
+        if secure::check_dir(p, true) {
             Ok(())
         } else {
             Err(io::Error::other(
@@ -59,15 +57,10 @@ fn bind(store: &Path, runner: &Runner) -> io::Result<PathBuf> {
     let marker = store.join(MARKER);
     let identity = serde_json::to_vec(runner)?;
     let stage = store.join("staging");
-    let make = |p: &Path| DirBuilder::new().mode(0o700).create(p);
-    match make(store) {
+    match secure::create_dir(store) {
         Ok(()) => {
-            make(&stage)?;
-            let mut f = OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .mode(0o600)
-                .open(marker)?;
+            secure::create_dir(&stage)?;
+            let mut f = secure::create_file(&marker)?;
             f.write_all(&identity)?;
             f.sync_all()?;
         }
@@ -98,16 +91,8 @@ fn bind(store: &Path, runner: &Runner) -> io::Result<PathBuf> {
         }
         Err(e) => return Err(e),
     }
-    stage.canonicalize()
+    stage.canonicalize().map(|p| secure::plain(&p))
 }
-
-#[cfg(not(unix))]
-fn bind(_: &Path, _: &Runner) -> io::Result<PathBuf> {
-    Err(io::Error::other(
-        "private sandbox stores require Unix permissions",
-    ))
-}
-
 fn configure_mcp(
     sandbox: &Sandbox,
     policy: InteractiveSandboxMcpPolicy,

@@ -1,14 +1,23 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File, Permissions};
+use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use plasma_tools::docker::Runner;
-use rustix::fs::{AtFlags, Mode, OFlags, openat, statat};
+use plasma_tools::private as secure;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+#[cfg(unix)]
+mod unix;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(unix)]
+use unix::*;
+#[cfg(windows)]
+use windows::*;
 
 const MAX: usize = 64 << 20;
 const COUNT: usize = 8192;
@@ -53,14 +62,8 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 
 fn git(dir: &Path) -> Command {
-    let mut c = Command::new(if Path::new("/usr/bin/git").is_file() {
-        "/usr/bin/git"
-    } else {
-        "/usr/local/bin/git"
-    });
-    c.env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("LC_ALL", "C")
+    let mut c = command();
+    c.env("LC_ALL", "C")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -155,108 +158,6 @@ fn project(root: &Path) -> Result<PathBuf> {
     Ok(root)
 }
 
-#[derive(Default)]
-struct CreatedDirs(Vec<(File, String, u64)>);
-impl Drop for CreatedDirs {
-    fn drop(&mut self) {
-        for (dir, name, ino) in self.0.iter().rev() {
-            if statat(dir, name.as_str(), AtFlags::SYMLINK_NOFOLLOW).is_ok_and(|s| s.st_ino == *ino)
-            {
-                let _ = rustix::fs::unlinkat(dir, name.as_str(), AtFlags::REMOVEDIR);
-            }
-        }
-    }
-}
-
-fn parent(
-    root: &File,
-    path: &str,
-    mut created: Option<&mut CreatedDirs>,
-) -> Result<Option<(File, String)>> {
-    safe_path(path)?;
-    let mut d = root.try_clone().map_err(err)?;
-    let mut parts = path.split('/').peekable();
-    while let Some(p) = parts.next() {
-        if parts.peek().is_none() {
-            return Ok(Some((d, p.into())));
-        }
-        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::DIRECTORY | OFlags::CLOEXEC;
-        let fd = match openat(&d, p, flags, Mode::empty()) {
-            Ok(fd) => fd,
-            Err(rustix::io::Errno::NOENT) if created.is_some() => {
-                rustix::fs::mkdirat(&d, p, Mode::from_raw_mode(0o755)).map_err(err)?;
-                let fd = openat(&d, p, flags, Mode::empty()).map_err(err)?;
-                if let Some(cleanup) = created.as_deref_mut() {
-                    cleanup.0.push((
-                        d.try_clone().map_err(err)?,
-                        p.to_owned(),
-                        rustix::fs::fstat(&fd).map_err(err)?.st_ino,
-                    ));
-                }
-                fd
-            }
-            Err(rustix::io::Errno::NOENT) => return Ok(None),
-            Err(e) => return Err(format!("unsafe parent of {path:?}: {e}")),
-        };
-        d = File::from(fd);
-        match statat(&d, ".git", AtFlags::SYMLINK_NOFOLLOW) {
-            Err(rustix::io::Errno::NOENT) => (),
-            _ => return Err(format!("nested repository in {path:?}")),
-        }
-    }
-    Err("empty path".into())
-}
-
-fn read_blob(root: &File, path: &str, budget: usize) -> Result<Option<(Blob, u32)>> {
-    let Some((dir, name)) = parent(root, path, None)? else {
-        return Ok(None);
-    };
-    match statat(&dir, name.as_str(), AtFlags::SYMLINK_NOFOLLOW) {
-        Ok(st)
-            if rustix::fs::FileType::from_raw_mode(st.st_mode)
-                != rustix::fs::FileType::RegularFile =>
-        {
-            return Err(format!("unsupported file type: {path:?}"));
-        }
-        Ok(_) => (),
-        Err(rustix::io::Errno::NOENT) => return Ok(None),
-        Err(e) => return Err(err(e)),
-    }
-    let f = match openat(
-        dir,
-        name.as_str(),
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-        Mode::empty(),
-    ) {
-        Ok(fd) => File::from(fd),
-        Err(rustix::io::Errno::NOENT) => return Ok(None),
-        Err(e) => return Err(format!("cannot safely open {path:?}: {e}")),
-    };
-    let m = f.metadata().map_err(err)?;
-    if !m.is_file() || m.nlink() != 1 || m.mode() & 0o7000 != 0 {
-        return Err(format!(
-            "unsupported linked, special or privileged file: {path:?}"
-        ));
-    }
-    if m.len() > budget as u64 {
-        return Err("workspace exceeds 64 MiB snapshot limit".into());
-    }
-    let mut data = Vec::new();
-    f.take(budget as u64 + 1)
-        .read_to_end(&mut data)
-        .map_err(err)?;
-    if data.len() as u64 != m.len() {
-        return Err(format!("file changed while reading: {path:?}"));
-    }
-    Ok(Some((
-        Blob {
-            exec: m.mode() & 0o100 != 0,
-            data,
-        },
-        m.mode() & 0o777,
-    )))
-}
-
 fn ignored(root: &Path, path: &str) -> Result<bool> {
     let mut c = project_git(root)?;
     c.env_remove("GIT_CONFIG_GLOBAL")
@@ -326,7 +227,7 @@ pub fn plan(root: &Path, includes: &[String]) -> Result<Manifest> {
         return Err("workspace exceeds 8192 files".into());
     }
     layout(paths.iter())?;
-    let dir = File::open(&root).map_err(err)?;
+    let dir = open_dir(&root).map_err(err)?;
     let mut tree = Tree::new();
     let mut remaining = MAX;
     for path in &paths {
@@ -479,7 +380,6 @@ pub fn empty() -> Manifest {
 
 pub fn import(manifest: &Manifest, runner: &Runner, state_dir: &Path) -> Result<()> {
     let state = state_dir.canonicalize().map_err(err)?;
-    let m = state.metadata().map_err(err)?;
     if let Some(root) = &manifest.root
         && (root.canonicalize().map_err(err)? != *root
             || state.starts_with(root)
@@ -487,7 +387,7 @@ pub fn import(manifest: &Manifest, runner: &Runner, state_dir: &Path) -> Result<
     {
         return Err("invalid private workspace state directory or source root".into());
     }
-    if m.mode() & 0o077 != 0 || m.uid() != rustix::process::geteuid().as_raw() {
+    if !secure::check_dir(&state, true) {
         return Err("invalid private workspace state directory or source root".into());
     }
     runner.validate()?;
@@ -543,8 +443,7 @@ fn materialize(dir: &Path, path: &str, b: &Blob) -> Result<()> {
     fs::create_dir_all(p.parent().ok_or("missing parent")?).map_err(err)?;
     let mut f = File::create_new(p).map_err(err)?;
     f.write_all(&b.data).map_err(err)?;
-    f.set_permissions(Permissions::from_mode(if b.exec { 0o755 } else { 0o644 }))
-        .map_err(err)
+    set_mode(&f, if b.exec { 0o755 } else { 0o644 }).map_err(err)
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
@@ -563,10 +462,7 @@ type Changes = BTreeMap<String, (Option<Stamp>, Option<Stamp>)>;
 fn diff(a: &Tree, b: &Tree) -> Result<Vec<u8>> {
     let names: BTreeSet<_> = a.keys().chain(b.keys()).collect();
     layout(names.iter().copied())?;
-    let tmp = tempfile::Builder::new()
-        .permissions(Permissions::from_mode(0o700))
-        .tempdir()
-        .map_err(err)?;
+    let tmp = secure::tempdir("plasma-").map_err(err)?;
     let left = tmp.path().join("a");
     let right = tmp.path().join("b");
     fs::create_dir(&left)
@@ -632,7 +528,7 @@ pub fn apply(root: &Path, bytes: &[u8]) -> Result<()> {
         return Ok(());
     }
     let root = project(root)?;
-    let dir = File::open(&root).map_err(err)?;
+    let dir = open_dir(&root).map_err(err)?;
     let bytes = bytes
         .strip_prefix(HEADER)
         .ok_or("missing workspace conflict checks")?;
@@ -645,10 +541,7 @@ pub fn apply(root: &Path, bytes: &[u8]) -> Result<()> {
         return Err("invalid workspace change count".into());
     }
     layout(changes.keys())?;
-    let tmp = tempfile::Builder::new()
-        .permissions(Permissions::from_mode(0o700))
-        .tempdir()
-        .map_err(err)?;
+    let tmp = secure::tempdir("plasma-").map_err(err)?;
     let mut remaining = MAX;
     let mut permissions = BTreeMap::new();
     for (p, (old, new)) in &changes {
@@ -674,7 +567,7 @@ pub fn apply(root: &Path, bytes: &[u8]) -> Result<()> {
             .args(["apply", "--whitespace=nowarn", "--binary", "-"])
             .stdin(input),
     )?;
-    let scratch = File::open(tmp.path()).map_err(err)?;
+    let scratch = open_dir(tmp.path()).map_err(err)?;
     let mut writes = Tree::new();
     remaining = MAX;
     for (p, (_, new)) in &changes {
@@ -690,22 +583,9 @@ pub fn apply(root: &Path, bytes: &[u8]) -> Result<()> {
     install(&root, &dir, &changes, &writes, &permissions, |_| Ok(()))
 }
 
-fn move_new(src: &File, old: &str, dst: &File, new: &str) -> Result<()> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        rustix::fs::renameat_with(src, old, dst, new, rustix::fs::RenameFlags::NOREPLACE)
-            .map_err(err)
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        let _ = (src, old, dst, new);
-        Err("safe workspace apply requires no-replace rename support".into())
-    }
-}
-
 struct Entry<'a> {
     path: &'a str,
-    dir: File,
+    dir: Dir,
     name: String,
     old: String,
     new: String,
@@ -715,18 +595,14 @@ struct Entry<'a> {
 
 fn install(
     root: &Path,
-    dir: &File,
+    dir: &Dir,
     changes: &Changes,
     writes: &Tree,
     modes: &BTreeMap<&str, u32>,
     mut before: impl FnMut(usize) -> Result<()>,
 ) -> Result<()> {
-    let txn = tempfile::Builder::new()
-        .prefix(".plasma-apply-")
-        .permissions(Permissions::from_mode(0o700))
-        .tempdir_in(root)
-        .map_err(err)?;
-    let store = File::open(txn.path()).map_err(err)?;
+    let txn = secure::tempdir_in(root, ".plasma-apply-").map_err(err)?;
+    let store = open_dir(txn.path()).map_err(err)?;
     fs::write(
         txn.path().join("changes.json"),
         serde_json::to_vec_pretty(changes).map_err(err)?,
@@ -757,7 +633,7 @@ fn install(
             };
             let mut f = File::create_new(txn.path().join(&e.new)).map_err(err)?;
             f.write_all(&b.data)
-                .and_then(|_| f.set_permissions(Permissions::from_mode(perms)))
+                .and_then(|_| set_mode(&f, perms))
                 .map_err(err)?;
         }
         entries.push(e);
@@ -817,11 +693,11 @@ fn install(
         }
         return Err(failure);
     }
-    created.0.clear();
+    created.keep();
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
