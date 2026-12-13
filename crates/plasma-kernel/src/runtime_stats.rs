@@ -30,13 +30,25 @@ static HOST_CACHE: Mutex<Option<(Instant, CpuRam)>> = Mutex::new(None);
 pub(crate) enum StatePatch {
     None,
     PushedPart,
+    PushedMessage,
     AppendedToolOutput(usize),
 }
 
-pub(crate) fn attach(messages: &mut [Message], state_line: &str) -> StatePatch {
+pub(crate) fn attach(
+    messages: &mut Vec<Message>,
+    state_line: &str,
+    own_message: bool,
+) -> StatePatch {
     let Some(last) = messages.last_mut().filter(|m| m.role == Role::User) else {
         return StatePatch::None;
     };
+    if own_message {
+        messages.push(Message {
+            role: Role::User,
+            parts: vec![Part::Text(state_line.to_owned())],
+        });
+        return StatePatch::PushedMessage;
+    }
     let has_text = last.parts.iter().any(|p| matches!(p, Part::Text(_)));
     if !has_text && let Some(Part::ToolResult { output, .. }) = last.parts.last_mut() {
         let orig = output.len();
@@ -50,12 +62,16 @@ pub(crate) fn attach(messages: &mut [Message], state_line: &str) -> StatePatch {
     StatePatch::PushedPart
 }
 
-pub(crate) fn detach(messages: &mut [Message], patch: StatePatch) {
+pub(crate) fn detach(messages: &mut Vec<Message>, patch: StatePatch) {
+    if patch == StatePatch::PushedMessage {
+        messages.pop();
+        return;
+    }
     let Some(last) = messages.last_mut() else {
         return;
     };
     match patch {
-        StatePatch::None => {}
+        StatePatch::None | StatePatch::PushedMessage => {}
         StatePatch::PushedPart => {
             last.parts.pop();
         }
@@ -270,7 +286,7 @@ Pages occupied by compressor:            100000.
             role: Role::User,
             parts: vec![Part::Text("hello".into())],
         }];
-        let p1 = attach(&mut text_msgs, "<plasma-state step=1/>");
+        let p1 = attach(&mut text_msgs, "<plasma-state step=1/>", false);
         assert_eq!(p1, StatePatch::PushedPart);
         assert_eq!(text_msgs[0].parts.len(), 2);
         detach(&mut text_msgs, p1);
@@ -284,7 +300,7 @@ Pages occupied by compressor:            100000.
                 is_error: false,
             }],
         }];
-        let p2 = attach(&mut tool_msgs, "<plasma-state step=2/>");
+        let p2 = attach(&mut tool_msgs, "<plasma-state step=2/>", false);
         assert_eq!(p2, StatePatch::AppendedToolOutput(2));
         assert!(
             matches!(&tool_msgs[0].parts[0], Part::ToolResult { output, .. } if output == "ok\n<plasma-state step=2/>")
@@ -293,5 +309,27 @@ Pages occupied by compressor:            100000.
         assert!(
             matches!(&tool_msgs[0].parts[0], Part::ToolResult { output, .. } if output == "ok")
         );
+    }
+
+    #[test]
+    fn own_message_state_leaves_history_bytes_untouched() {
+        let mut msgs = vec![Message {
+            role: Role::User,
+            parts: vec![Part::ToolResult {
+                id: "c1".into(),
+                output: "ok".into(),
+                is_error: false,
+            }],
+        }];
+        let before = msgs.clone();
+        let patch = attach(&mut msgs, "<plasma-state step=3/>", true);
+        assert_eq!(patch, StatePatch::PushedMessage);
+        assert_eq!(msgs[..1], before[..]);
+        assert_eq!(
+            msgs[1].parts,
+            vec![Part::Text("<plasma-state step=3/>".into())]
+        );
+        detach(&mut msgs, patch);
+        assert_eq!(msgs, before);
     }
 }
