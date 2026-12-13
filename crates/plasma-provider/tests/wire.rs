@@ -1366,6 +1366,15 @@ async fn openai_cache_writes_are_reported_apart_from_uncached_input() -> Test {
             ),
         ),
         (
+            Wire::OpenaiChat,
+            concat!(
+                "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+                "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":5,",
+                "\"prompt_tokens_details\":{\"cached_tokens\":40},\"cache_creation_input_tokens\":30}}\n\n",
+                "data: [DONE]\n\n"
+            ),
+        ),
+        (
             Wire::OpenaiResponses,
             concat!(
                 "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":100,",

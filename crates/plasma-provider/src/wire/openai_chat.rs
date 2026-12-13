@@ -255,7 +255,12 @@ impl State {
                 .or_else(|| u.get("prompt_cache_hit_tokens").and_then(Value::as_u64))
                 .unwrap_or(0)
                 .min(input);
-            let written = num(u, "/prompt_tokens_details/cache_write_tokens").min(input - cached);
+            let written = u
+                .pointer("/prompt_tokens_details/cache_write_tokens")
+                .or_else(|| u.get("cache_creation_input_tokens"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+                .min(input - cached);
             out.push_back(Delta::Usage(Usage {
                 input: input - cached - written,
                 output,
