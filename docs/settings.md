@@ -220,6 +220,16 @@ effort = "high"                         # legacy ladder up to this level
 wire = "openai-responses"               # optional per-model wire override
 ```
 
+For Claude models behind a gateway that also serves Anthropic's `/v1/messages` (Varco, LiteLLM), prefer `wire = "anthropic"`. It sends prompt-cache breakpoints, replays signed and redacted thinking, accepts every effort level, and reports cache reads and writes. `openai-chat` cannot carry `cache_control`, caps Claude effort at `high`, and relies on the gateway's `thinking_blocks` extension for thinking signatures:
+
+```toml
+[providers.varco]
+wire = "anthropic"
+base_url = "https://varco.superaligned.cloud/v1"
+```
+
+To keep other models on chat, leave the provider on `openai-chat` and pin only Claude models with `[[providers.varco.models]]` entries that set `id = "claude-opus-5-5"` and `wire = "anthropic"`.
+
 Preset overrides merge field by field; brand-new provider names require `wire` and `base_url`. Project `.plasma/config.toml` files cannot define `[providers]` so cloned repositories cannot redirect API keys.
 
 `openai-chat` providers pointing at `https://api.openai.com` automatically select `style = "openai"` (all other origins default to `"default"` unless overridden). Built-in `openai` and `chatgpt` use `openai-responses`; ChatGPT subscription calls omit `max_output_tokens`.
@@ -229,6 +239,7 @@ Preset overrides merge field by field; brand-new provider names require `wire` a
 | `openai-chat` (`style = "openai"`) | `max_completion_tokens` (includes reasoning tokens) |
 | `openai-chat` (`style = "default"` or `"openrouter"`) | `max_tokens` |
 | `openai-responses` | `max_output_tokens` |
+| `anthropic` | `max_tokens` (always sent) |
 | `gemini` | `generationConfig.maxOutputTokens` |
 | `google-interactions` | `generation_config.max_output_tokens` |
 
