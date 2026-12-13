@@ -86,6 +86,13 @@ async fn results_errors_and_list_changes_come_back() -> R {
         call(&s, "mcp__fake__image", json!({})).await?,
         "a chart\n[image: image/png, 300 bytes]"
     );
+    let (_, images) = s
+        .call_with_images("mcp__fake__image", json!({}), &CancellationToken::new())
+        .await?;
+    assert_eq!(
+        images,
+        vec![json!({ "media_type": "image/png", "data": "A".repeat(400) })]
+    );
     let big = call(&s, "mcp__fake__big", json!({})).await?;
     assert!(big.ends_with("\n[truncated: showing 25000 of 30000 characters]"));
     assert_eq!(big.chars().filter(|&c| c == 'y').count(), 25_000);

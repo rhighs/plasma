@@ -1580,9 +1580,14 @@ impl Kernel {
     }
 
     async fn call_mcp(&self, name: &str, input: Value, cancel: &CancellationToken) -> ToolRes {
-        match self.inner.mcp.call(name, input, cancel).await {
-            Ok(text) => Ok(Output {
+        match self.inner.mcp.call_with_images(name, input, cancel).await {
+            Ok((text, images)) => Ok(Output {
                 text,
+                metadata: if images.is_empty() {
+                    Value::Null
+                } else {
+                    json!({ "images": images })
+                },
                 ..Output::default()
             }),
             Err(plasma_mcp::CallError::Cancelled) => Err(plasma_tools::Error::Cancelled),

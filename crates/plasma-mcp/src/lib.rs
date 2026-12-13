@@ -554,6 +554,17 @@ impl Servers {
         args: Value,
         cancel: &CancellationToken,
     ) -> Result<String, CallError> {
+        self.call_with_images(name, args, cancel)
+            .await
+            .map(|(text, _)| text)
+    }
+
+    pub async fn call_with_images(
+        &self,
+        name: &str,
+        args: Value,
+        cancel: &CancellationToken,
+    ) -> Result<(String, Vec<Value>), CallError> {
         if cancel.is_cancelled() {
             return Err(CallError::Cancelled);
         }
@@ -653,7 +664,8 @@ impl Servers {
             }
             Err(other) => return Err(CallError::Failed(other.to_string())),
         };
-        tools::render(&res, link.modern())
+        let text = tools::render(&res, link.modern())?;
+        Ok((text, tools::images(&res)))
     }
 
     pub async fn login(&self, name: &str) -> Result<String, String> {

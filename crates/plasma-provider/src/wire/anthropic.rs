@@ -86,7 +86,25 @@ fn message(m: &Message) -> Option<Value> {
         Role::User => "user",
         Role::Assistant => "assistant",
     };
-    let content: Vec<Value> = m.parts.iter().filter_map(part).collect();
+    let mut content: Vec<Value> = Vec::new();
+    for p in &m.parts {
+        let Some(v) = part(p) else { continue };
+        match content.last_mut() {
+            Some(last) if v["type"] == "image" && last["type"] == "tool_result" => {
+                if let Some(t) = last["content"].as_str() {
+                    last["content"] = if t.is_empty() {
+                        json!([])
+                    } else {
+                        json!([{ "type": "text", "text": t }])
+                    };
+                }
+                if let Some(c) = last["content"].as_array_mut() {
+                    c.push(v);
+                }
+            }
+            _ => content.push(v),
+        }
+    }
     (!content.is_empty()).then(|| json!({ "role": role, "content": content }))
 }
 
@@ -113,6 +131,10 @@ fn part(p: &Part) -> Option<Value> {
         Part::ToolResult { id, output, .. } => {
             json!({ "type": "tool_result", "tool_use_id": id, "content": output })
         }
+        Part::Image { media_type, data } => json!({
+            "type": "image",
+            "source": { "type": "base64", "media_type": media_type, "data": data },
+        }),
     })
 }
 

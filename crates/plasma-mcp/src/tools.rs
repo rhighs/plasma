@@ -324,6 +324,24 @@ pub(crate) fn render(res: &Value, modern: bool) -> Result<String, CallError> {
     Ok(text)
 }
 
+const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const IMAGE_MAX: usize = 5 * 1024 * 1024;
+
+pub(crate) fn images(res: &Value) -> Vec<Value> {
+    res.get("content")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .filter(|b| b.get("type").and_then(Value::as_str) == Some("image"))
+        .filter_map(|b| {
+            let mime = b.get("mimeType").and_then(Value::as_str)?;
+            let data = b.get("data").and_then(Value::as_str)?;
+            (IMAGE_TYPES.contains(&mime) && !data.is_empty() && data.len() <= IMAGE_MAX)
+                .then(|| json!({ "media_type": mime, "data": data }))
+        })
+        .collect()
+}
+
 fn truncate(text: String) -> String {
     let total = text.chars().count();
     if total <= RESULT_MAX {
