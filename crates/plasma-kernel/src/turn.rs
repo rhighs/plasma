@@ -1271,7 +1271,8 @@ impl Kernel {
                 .stream_step_with_retry(sid, turn_id, step, &mid, &m, &req, cancel)
                 .await;
             crate::runtime_stats::detach(&mut req.messages, patch);
-            let (acc, end, usage) = step_res?;
+            let (mut acc, end, usage) = step_res?;
+            crate::runtime_stats::strip_echo(&mut acc.text);
             let outcome = match &end {
                 End::Done(_) => "completed",
                 End::Failed(_) => "failed",

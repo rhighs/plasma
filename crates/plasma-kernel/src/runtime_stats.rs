@@ -45,7 +45,7 @@ pub(crate) fn attach(
     if own_message {
         messages.push(Message {
             role: Role::User,
-            parts: vec![Part::Text(state_line.to_owned())],
+            parts: vec![Part::Text(format!("{state_line}\n{OWN_MESSAGE_NOTE}"))],
         });
         return StatePatch::PushedMessage;
     }
@@ -60,6 +60,23 @@ pub(crate) fn attach(
     }
     last.parts.push(Part::Text(state_line.to_owned()));
     StatePatch::PushedPart
+}
+
+const OWN_MESSAGE_NOTE: &str =
+    "(Runtime status from Plasma, not from the user. Never repeat it in your reply.)";
+
+pub(crate) fn strip_echo(text: &mut String) {
+    loop {
+        let trimmed = text.trim_end();
+        let Some(at) = trimmed.rfind("<plasma-state") else {
+            return;
+        };
+        if !trimmed.ends_with("/>") || trimmed[at..].contains('\n') {
+            return;
+        }
+        let keep = trimmed[..at].trim_end().len();
+        text.truncate(keep);
+    }
 }
 
 pub(crate) fn detach(messages: &mut Vec<Message>, patch: StatePatch) {
@@ -351,11 +368,21 @@ Pages occupied by compressor:            100000.
         let patch = attach(&mut msgs, "<plasma-state step=3/>", true);
         assert_eq!(patch, StatePatch::PushedMessage);
         assert_eq!(msgs[..1], before[..]);
-        assert_eq!(
-            msgs[1].parts,
-            vec![Part::Text("<plasma-state step=3/>".into())]
-        );
+        assert!(matches!(
+            &msgs[1].parts[..],
+            [Part::Text(t)] if t.starts_with("<plasma-state step=3/>\n") && t.contains("Never repeat")
+        ));
         detach(&mut msgs, patch);
         assert_eq!(msgs, before);
+    }
+
+    #[test]
+    fn strip_echo_removes_only_a_trailing_state_tag() {
+        let mut s = "OK<plasma-state model=a/b ctx=1/2 (0%) step=1/>\n".to_owned();
+        strip_echo(&mut s);
+        assert_eq!(s, "OK");
+        let mut kept = "use <plasma-state .../> tags\nthen done".to_owned();
+        strip_echo(&mut kept);
+        assert_eq!(kept, "use <plasma-state .../> tags\nthen done");
     }
 }
