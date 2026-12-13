@@ -178,11 +178,19 @@ pub(crate) fn retry_wait(error: &Error, tries: u32) -> Option<Duration> {
             retry_after: Some(d),
             ..
         } => *d,
-        _ => FIRST_WAIT
-            .saturating_mul(2u32.saturating_pow(tries))
-            .min(MAX_WAIT),
+        _ => jitter(
+            FIRST_WAIT
+                .saturating_mul(2u32.saturating_pow(tries))
+                .min(MAX_WAIT),
+        ),
     };
     (wait <= MAX_RETRY_AFTER).then_some(wait)
+}
+
+fn jitter(wait: Duration) -> Duration {
+    let half = wait / 2;
+    let roll = f64::from(getrandom::u32().unwrap_or(u32::MAX)) / f64::from(u32::MAX);
+    half + half.mul_f64(roll)
 }
 
 #[cfg(test)]
@@ -267,5 +275,24 @@ mod tests {
             retry_after: None,
         };
         assert_eq!(retry_wait(&permanent, 0), None);
+    }
+
+    #[test]
+    fn retry_wait_jitters_backoff_but_honors_retry_after() {
+        let overloaded = Error::Http {
+            status: 529,
+            body: String::new(),
+            retry_after: None,
+        };
+        for _ in 0..50 {
+            let wait = retry_wait(&overloaded, 3).unwrap();
+            assert!(wait >= Duration::from_secs(8) && wait <= Duration::from_secs(16));
+        }
+        let limited = Error::Http {
+            status: 429,
+            body: String::new(),
+            retry_after: Some(Duration::from_secs(7)),
+        };
+        assert_eq!(retry_wait(&limited, 3), Some(Duration::from_secs(7)));
     }
 }
