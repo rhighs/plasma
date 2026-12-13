@@ -71,7 +71,7 @@ pub fn google_client(provider: &Provider) -> Result<GoogleClient, Error> {
             client_secret: secret.clone(),
         }),
         Auth::GoogleAiUltra { .. } => Err(Error::Auth(format!(
-            "{name} needs your own Google `Desktop app` OAuth client approved for the Google AI Ultra plan; set [providers.{name}] oauth = {{ client_id = \"...\", client_secret = \"...\" }} in config.toml",
+            "{name} needs a Google `Desktop app` OAuth client that Google has approved for the Google AI Ultra plan, and only a personal @gmail.com account with its own Ultra plan can use it. Google currently approves only the apps listed at https://aistudio.google.com/docs/google-ai-plan-in-other-apps and warns that using the plan in other apps may cost you access for good. Once you have an approved client, add [providers.{name}] oauth = {{ client_id = \"...apps.googleusercontent.com\", client_secret = \"GOCSPX-...\" }} to ~/.plasma/config.toml and run `plasma login {name}` again. Steps: docs/settings.md, \"Google AI Ultra plan\".",
             name = provider.name
         ))),
         _ => Err(Error::Auth(format!(
@@ -124,6 +124,7 @@ pub fn google_login_url(oauth: &OAuth, client: &GoogleClient) -> Result<Login, E
         ("code_challenge_method", "S256"),
         ("state", state.as_str()),
         ("nonce", nonce.as_str()),
+        ("prompt", "consent"),
     ]);
     Ok(Login {
         url: url.into(),

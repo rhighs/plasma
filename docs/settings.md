@@ -257,7 +257,16 @@ Credentials resolve from the configured env var first, then `~/.local/share/plas
 
 ### Google AI Ultra plan
 
-`google-ai-ultra` uses a Google AI Ultra subscription instead of a Gemini API key, the same way Pi does: Google sign-in with the `generative-language.peruserquota` scope, requests to `POST /v1beta/interactions:createPerUserQuota` (the Interactions API, `wire = "google-interactions"`), and a DPoP key bound to this machine for token refresh. Google only lets approved apps use the plan, so you supply your own approved `Desktop app` OAuth client (see [Use your Google AI plan in other apps](https://aistudio.google.com/docs/google-ai-plan-in-other-apps)):
+`google-ai-ultra` uses a Google AI Ultra subscription instead of a Gemini API key, the same way Pi does: Google sign-in with the `generative-language.peruserquota` scope, requests to `POST /v1beta/interactions:createPerUserQuota` (the Interactions API, `wire = "google-interactions"`), and a DPoP key bound to this machine for token refresh. Google only lets approved apps use the plan, so you supply your own approved `Desktop app` OAuth client (see [Use your Google AI plan in other apps](https://aistudio.google.com/docs/google-ai-plan-in-other-apps)).
+
+Getting a client, as of December 2026:
+
+1. Google runs this as a 30-day pilot through January 9, 2027, open only to the apps it lists (Amp, fx, Hermes Agent, omp, OpenClaw, OpenCode, Pi). Plasma is not on that list. Google warns that using the plan in unlisted apps "may result in permanent loss of access to this feature", so don't sign in until Google has approved your client.
+2. Google has no public application form yet. Developers ask in the [Gemini API forum](https://discuss.ai.google.dev/c/gemini-api/4).
+3. If Google approves you, create a `Desktop app` OAuth client in the [Google Cloud console](https://console.cloud.google.com/auth/clients), using the Google Cloud project Google approved, and ask Google to allow the `https://www.googleapis.com/auth/generative-language.peruserquota` scope and the `interactions:createPerUserQuota` method for it. Never reuse another app's client ID or secret.
+4. Sign in with a personal `@gmail.com` account that pays for its own Google AI Ultra plan. Workspace or Education accounts, family members on a shared plan, and Google AI Pro or Plus don't qualify. You must be 18 or older, with your age verified, and in a supported region.
+
+Then add the client:
 
 ```toml
 # ~/.plasma/config.toml
