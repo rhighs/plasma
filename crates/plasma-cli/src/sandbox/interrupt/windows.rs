@@ -18,7 +18,7 @@ impl Interrupt {
         let mut logoff = ctrl_logoff().map_err(err)?;
         let mut shutdown = ctrl_shutdown().map_err(err)?;
         let fired = Arc::new(AtomicBool::new(false));
-        let flag = fired.clone();
+        let flag = Arc::clone(&fired);
         let task = tokio::spawn(async move {
             tokio::select! {
                 _ = c.recv() => {}

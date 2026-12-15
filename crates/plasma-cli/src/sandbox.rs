@@ -983,10 +983,11 @@ pub(super) async fn exec(args: &[String]) -> Result<u8> {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 
     const ID: &str = "00000000-0000-4000-8000-000000000001";
 

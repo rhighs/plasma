@@ -15,9 +15,9 @@ mod unix;
 mod windows;
 
 #[cfg(unix)]
-use unix::*;
+use unix::{CreatedDirs, Dir, command, move_new, open_dir, parent, read_blob, set_mode};
 #[cfg(windows)]
-use windows::*;
+use windows::{CreatedDirs, Dir, command, move_new, open_dir, parent, read_blob, set_mode};
 
 const MAX: usize = 64 << 20;
 const COUNT: usize = 8192;
@@ -697,10 +697,11 @@ fn install(
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{MetadataExt, symlink};
 
     fn repo() -> tempfile::TempDir {
         let d = tempfile::tempdir().unwrap();
