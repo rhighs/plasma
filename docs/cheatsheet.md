@@ -160,7 +160,7 @@ Applies to sessions, models, tasks, questions, commands, skills, MCP servers, in
 
 Drafts starting with a recognized `/name` run as commands; unrecognized `/paths` submit as normal prompt text. Press `/help`, `f1`, `ctrl+g`, or `?` (on an empty draft) for live commands and keys.
 
-The tables below generate directly from `crates/plasma-tui-core/src/commands.rs`. Regenerate with `PLASMA_UPDATE_CHEATSHEET=1 cargo test -p plasma-tui-core --test commands` whenever commands change; CI fails if they drift.
+The tables below generate directly from `crates/plasma-tui-core/src/commands.rs`. Regenerate with `PLASMA_UPDATE_CHEATSHEET=1 cargo test -p plasma-tui-core --test commands` whenever commands change; the test fails if they drift.
 
 <!-- commands:start (generated from crates/plasma-tui-core/src/commands.rs) -->
 

@@ -8,7 +8,6 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/rhighs/plasma/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/rhighs/plasma/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/rhighs/plasma/releases"><img alt="Release" src="https://img.shields.io/github/v/release/rhighs/plasma?include_prereleases&label=release&sort=semver"></a>
   <a href="https://github.com/rhighs/plasma"><img alt="License" src="https://img.shields.io/crates/l/MIT?label=license"></a>
   <a href="https://github.com/rhighs/plasma"><img alt="MSRV" src="https://img.shields.io/badge/MSRV-1.93-orange"></a>
