@@ -225,6 +225,7 @@ fn cfg(o: &Oauth) -> ServerCfg {
         },
         tools: None,
         timeout: Duration::from_secs(20),
+        instructions: false,
     }
 }
 

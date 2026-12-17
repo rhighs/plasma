@@ -120,6 +120,7 @@ async fn disconnect_with_stalled_http_reader(send_headers: bool) -> Result {
                 },
                 tools: None,
                 timeout: deadline,
+                instructions: false,
             }],
             &client,
             std::env::temp_dir(),

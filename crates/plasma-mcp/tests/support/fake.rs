@@ -36,6 +36,8 @@ fn main() {
         mirror: env["mirror"].as_bool().unwrap_or(false),
         bad_mirror: env["bad_mirror"].as_bool().unwrap_or(false),
         listen_id: None,
+        instructions: env["instructions"].as_str().map(str::to_owned),
+        links: env["links"].as_bool().unwrap_or(false),
     };
     if let Some(path) = env["reqlog"].as_str()
         && let Ok(mut f) = std::fs::OpenOptions::new()

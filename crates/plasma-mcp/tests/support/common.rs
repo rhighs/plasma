@@ -25,6 +25,7 @@ pub fn stdio(name: &str, env: &Value) -> ServerCfg {
         },
         tools: None,
         timeout: Duration::from_secs(20),
+        instructions: false,
     }
 }
 
@@ -39,6 +40,7 @@ pub fn http_cfg(url: &str, token: Option<&str>) -> ServerCfg {
         },
         tools: None,
         timeout: Duration::from_secs(20),
+        instructions: false,
     }
 }
 

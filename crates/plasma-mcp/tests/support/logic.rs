@@ -11,6 +11,8 @@ pub struct Scenario {
     pub mirror: bool,
     pub bad_mirror: bool,
     pub listen_id: Option<Value>,
+    pub instructions: Option<String>,
+    pub links: bool,
 }
 
 pub struct Out {
@@ -119,14 +121,18 @@ pub fn handle(sc: &mut Scenario, msg: &Value) -> Out {
     match method {
         "server/discover" if sc.modern => {
             let sup = versions(sc);
-            out.send.push(reply(json!({
+            let mut r = json!({
                 "resultType": "complete",
                 "supportedVersions": sup,
                 "capabilities": { "tools": { "listChanged": true } },
                 "_meta": { "io.modelcontextprotocol/serverInfo": { "name": "fake", "version": "0" } },
                 "ttlMs": 0,
                 "cacheScope": "public"
-            })));
+            });
+            if let Some(i) = &sc.instructions {
+                r["instructions"] = json!(i);
+            }
+            out.send.push(reply(r));
         }
         "initialize" if sc.modern => out.send.push(err(
             -32601,
@@ -151,11 +157,15 @@ pub fn handle(sc: &mut Scenario, msg: &Value) -> Out {
                     .unwrap_or("2025-11-25")
                     .to_owned()
             });
-            out.send.push(reply(json!({
+            let mut r = json!({
                 "protocolVersion": v,
                 "capabilities": { "tools": { "listChanged": true } },
                 "serverInfo": { "name": "fake", "version": "0" }
-            })));
+            });
+            if let Some(i) = &sc.instructions {
+                r["instructions"] = json!(i);
+            }
+            out.send.push(reply(r));
         }
         "tools/list" => {
             let from: usize = msg["params"]["cursor"]
@@ -166,6 +176,9 @@ pub fn handle(sc: &mut Scenario, msg: &Value) -> Out {
                 NAMES[..if sc.count == 0 { NAMES.len() } else { sc.count }].to_vec();
             if sc.dup {
                 names.push("odd_name_");
+            }
+            if sc.links {
+                names.push("linked");
             }
             let all = names.len();
             let size = if sc.page == 0 { all } else { sc.page };
@@ -237,10 +250,33 @@ pub fn handle(sc: &mut Scenario, msg: &Value) -> Out {
                 "crash" => out.exit = true,
                 "odd name!" => out.send.push(reply(finish(modern_req, text("odd")))),
                 "odd_name_" => out.send.push(reply(finish(modern_req, text("odd_")))),
+                "linked" => out.send.push(reply(finish(
+                    modern_req,
+                    json!({ "content": [
+                        { "type": "text", "text": "see" },
+                        { "type": "resource_link", "uri": "file:///ok.txt", "name": "ok" },
+                        { "type": "resource_link", "uri": "file:///gone.txt", "name": "gone" }
+                    ] }),
+                ))),
                 _ => out.send.push(json!({
                     "jsonrpc": "2.0", "id": id,
                     "error": { "code": -32602, "message": format!("unknown tool {name}") }
                 })),
+            }
+        }
+        "resources/read" => {
+            let uri = msg["params"]["uri"].as_str().unwrap_or("");
+            if uri == "file:///ok.txt" {
+                out.send.push(reply(finish(
+                    modern_req,
+                    json!({ "contents": [{ "uri": uri, "mimeType": "text/plain", "text": "resource body" }] }),
+                )));
+            } else {
+                out.send.push(err(
+                    -32002,
+                    &format!("resource not found: {uri}"),
+                    Value::Null,
+                ));
             }
         }
         "ping" => out.send.push(reply(json!({}))),

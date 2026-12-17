@@ -3820,7 +3820,8 @@ async fn mcp_server() -> std::io::Result<String> {
                     "initialize" => Some(json!({
                         "protocolVersion": "2025-11-25",
                         "capabilities": { "tools": {} },
-                        "serverInfo": { "name": "ping", "version": "0" }
+                        "serverInfo": { "name": "ping", "version": "0" },
+                        "instructions": "Ping before you pong."
                     })),
                     "tools/list" => Some(json!({ "tools": [{
                         "name": "echo",
@@ -3860,6 +3861,7 @@ fn with_mcp(mut c: Config, url: &str) -> Config {
         },
         tools: None,
         timeout: Duration::from_secs(10),
+        instructions: false,
     });
     c
 }
@@ -3886,6 +3888,32 @@ async fn an_mcp_tool_runs_directly_without_asking() -> Test {
     Ok(())
 }
 
+#[tokio::test]
+async fn opted_in_mcp_instructions_reach_the_system_prompt() -> Test {
+    for opted in [false, true] {
+        let e = env()?;
+        let mcp = mcp_server().await?;
+        let (url, bodies) = serve(vec![text("done")]).await?;
+        let mut c = with_mcp(cfg(&e.data, &url), &mcp);
+        c.mcp[0].instructions = opted;
+        let (k, sid, mut rx) = open(&e, c).await?;
+        turn(&k, &mut rx, &sid, "r1", "hi").await?;
+        let sent = bodies_of(&bodies)?;
+        let system = sent[0]["messages"][0]["content"]
+            .as_str()
+            .ok_or("no system prompt")?
+            .to_owned();
+        assert_eq!(
+            system.ends_with("\n\nMCP server ping instructions:\nPing before you pong."),
+            opted,
+            "{system}"
+        );
+        assert_eq!(system.contains("Ping before you pong."), opted);
+        k.shutdown().await;
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn kernel_open_defers_mcp_startup_until_requested() -> Test {
@@ -3905,6 +3933,7 @@ async fn kernel_open_defers_mcp_startup_until_requested() -> Test {
         },
         tools: None,
         timeout: Duration::from_secs(5),
+        instructions: false,
     });
     assert!(c.mcp_lazy);
 
@@ -6037,6 +6066,7 @@ async fn a_hung_mcp_server_delays_the_first_turn_by_10s_and_later_turns_by_2s() 
         },
         tools: None,
         timeout: Duration::from_secs(60),
+        instructions: false,
     });
     let (k, sid, mut rx) = open(&e, c).await?;
     let t = std::time::Instant::now();

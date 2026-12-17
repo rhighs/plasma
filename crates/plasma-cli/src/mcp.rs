@@ -399,6 +399,7 @@ mod tests {
             },
             tools: None,
             timeout: Duration::from_secs(30),
+            instructions: false,
         };
         let http = plasma_provider::http_client()?;
         let servers = plasma_mcp::Servers::start_with(

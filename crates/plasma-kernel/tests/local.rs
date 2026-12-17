@@ -1926,6 +1926,7 @@ async fn mcp_servers_list_log_in_and_toggle_locally_without_secrets() -> Test {
             },
             tools: None,
             timeout: Duration::from_secs(10),
+            instructions: false,
         });
         c.mcp.push(plasma_mcp::ServerCfg {
             name: "gone".into(),
@@ -1937,6 +1938,7 @@ async fn mcp_servers_list_log_in_and_toggle_locally_without_secrets() -> Test {
             },
             tools: None,
             timeout: Duration::from_secs(10),
+            instructions: false,
         });
         c.mcp_off
             .push(("idle".into(), "set enabled = true to run it".into()));
