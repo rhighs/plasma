@@ -978,7 +978,7 @@ impl Kernel {
         name: &str,
         args: &str,
     ) -> Result<Admission> {
-        self.command_with_blocks(sid, request_id, name, args, None)
+        self.command_with_blocks(sid, request_id, name, args, Vec::new(), None)
             .await
     }
 
@@ -988,6 +988,7 @@ impl Kernel {
         request_id: &str,
         name: &str,
         args: &str,
+        files: Vec<Attachment>,
         acp_prompt: Option<Value>,
     ) -> Result<Admission> {
         let s = self.session(sid)?;
@@ -1004,6 +1005,7 @@ impl Kernel {
             format!("/{name} {args}")
         };
         let job = Job {
+            files,
             acp_prompt,
             command: Some(Invocation {
                 name: skill.name.clone(),
@@ -1363,8 +1365,16 @@ impl Kernel {
         Ok(cid)
     }
 
-    pub async fn compact_with_id(&self, sid: &str, request_id: &str) -> Result<Admission> {
+    pub async fn compact_with_id(
+        &self,
+        sid: &str,
+        request_id: &str,
+        acp_prompt: Option<Value>,
+    ) -> Result<Admission> {
         self.session(sid)?;
+        if acp_prompt.is_some() {
+            self.require_host("file attachments and ACP blocks")?;
+        }
         let event_id = format!("compact:{sid}:{request_id}");
         if self.read(|r| Ok(r.has_in(sid, &event_id)?))? {
             return Ok(Admission::Duplicate);
@@ -1391,6 +1401,7 @@ impl Kernel {
         }
         run.queue.push_back(Job {
             request_id: Some(request_id.to_owned()),
+            acp_prompt,
             compact: Some(cid),
             ..Job::default()
         });

@@ -278,7 +278,13 @@ impl Kernel {
         }
         if let Some(cid) = &job.compact {
             return self
-                .compact_turn(sid, cid, job.request_id.as_deref(), cancel)
+                .compact_turn(
+                    sid,
+                    cid,
+                    job.request_id.as_deref(),
+                    job.acp_prompt.as_ref(),
+                    cancel,
+                )
                 .await
                 .map(|()| Outcome::default());
         }

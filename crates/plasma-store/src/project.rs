@@ -233,6 +233,8 @@ struct Compacted {
     id: String,
     summary: String,
     reason: String,
+    request_id: Option<String>,
+    acp_prompt: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -411,7 +413,16 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
                     id: d.id.clone(),
                     session_id: sid.clone(),
                     role: "compaction".to_owned(),
-                    data: json!({ "reason": d.reason }),
+                    data: {
+                        let mut data = json!({ "reason": d.reason });
+                        if let Some(rid) = d.request_id {
+                            data["request_id"] = json!(rid);
+                        }
+                        if let Some(p) = d.acp_prompt {
+                            data["acp_prompt"] = p;
+                        }
+                        data
+                    },
                     created: ev.created,
                     parts: vec![Part {
                         id: "summary".to_owned(),

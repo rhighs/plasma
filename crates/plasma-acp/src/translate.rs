@@ -612,6 +612,15 @@ fn legacy_user_blocks(msg: &Message, cwd: &Path) -> Vec<ContentBlock> {
     blocks
 }
 
+fn user_message_id(msg: &Message) -> String {
+    msg.data
+        .get("request_id")
+        .and_then(Value::as_str)
+        .filter(|rid| rid.starts_with("acp:") || rid.starts_with("acp_n_"))
+        .map(|rid| format!("usr_{rid}"))
+        .unwrap_or_else(|| msg.id.clone())
+}
+
 pub(crate) fn replay_message(
     msg: &Message,
     cwd: &Path,
@@ -629,15 +638,8 @@ pub(crate) fn replay_message(
                 .and_then(|v| Vec::<ContentBlock>::deserialize(v).ok())
                 .unwrap_or_else(|| legacy_user_blocks(msg, cwd));
             if !blocks.is_empty() {
-                let id = msg
-                    .data
-                    .get("request_id")
-                    .and_then(Value::as_str)
-                    .filter(|rid| rid.starts_with("acp:") || rid.starts_with("acp_n_"))
-                    .map(|rid| format!("usr_{rid}"))
-                    .unwrap_or_else(|| msg.id.clone());
                 updates.push(SessionUpdate::UserMessage(
-                    UserMessage::new(id).content(blocks),
+                    UserMessage::new(user_message_id(msg)).content(blocks),
                 ));
             }
         }
@@ -756,6 +758,16 @@ pub(crate) fn replay_message(
             }
         }
         "compaction" => {
+            if let Some(blocks) = msg
+                .data
+                .get("acp_prompt")
+                .and_then(|v| Vec::<ContentBlock>::deserialize(v).ok())
+                .filter(|b| !b.is_empty())
+            {
+                updates.push(SessionUpdate::UserMessage(
+                    UserMessage::new(user_message_id(msg)).content(blocks),
+                ));
+            }
             let summary = msg
                 .parts
                 .iter()

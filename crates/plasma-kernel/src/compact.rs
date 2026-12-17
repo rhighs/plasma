@@ -144,8 +144,18 @@ impl Kernel {
         if used.saturating_add(self.compaction_buffer().tokens(window)) <= window {
             return Ok(false);
         }
-        self.summarize(sid, turn_id, step, &id("msg"), m, req, "auto", cancel)
-            .await
+        self.summarize(
+            sid,
+            turn_id,
+            step,
+            &id("msg"),
+            m,
+            req,
+            "auto",
+            json!({}),
+            cancel,
+        )
+        .await
     }
 
     pub(crate) async fn compact_now(
@@ -157,8 +167,18 @@ impl Kernel {
         req: &ModelRequest,
         cancel: &CancellationToken,
     ) -> Result<bool> {
-        self.summarize(sid, turn_id, step, &id("msg"), m, req, "self", cancel)
-            .await
+        self.summarize(
+            sid,
+            turn_id,
+            step,
+            &id("msg"),
+            m,
+            req,
+            "self",
+            json!({}),
+            cancel,
+        )
+        .await
     }
 
     pub(crate) async fn compact_overflow(
@@ -170,8 +190,18 @@ impl Kernel {
         req: &ModelRequest,
         cancel: &CancellationToken,
     ) -> Result<bool> {
-        self.summarize(sid, turn_id, step, &id("msg"), m, req, "overflow", cancel)
-            .await
+        self.summarize(
+            sid,
+            turn_id,
+            step,
+            &id("msg"),
+            m,
+            req,
+            "overflow",
+            json!({}),
+            cancel,
+        )
+        .await
     }
 
     pub(crate) async fn compact_turn(
@@ -179,6 +209,7 @@ impl Kernel {
         sid: &str,
         cid: &str,
         request_id: Option<&str>,
+        acp_prompt: Option<&Value>,
         cancel: &CancellationToken,
     ) -> Result<()> {
         let turn_id = id("turn");
@@ -224,9 +255,18 @@ impl Kernel {
                     };
                     m.provider.tune(&mut req, &m.effort);
                     let mut step = 0;
-                    self.summarize(sid, &turn_id, &mut step, cid, &m, &req, "manual", cancel)
-                        .await
-                        .map(|_| ())
+                    let mut origin = json!({});
+                    if let Some(rid) = request_id {
+                        origin["request_id"] = json!(rid);
+                    }
+                    if let Some(p) = acp_prompt {
+                        origin["acp_prompt"] = p.clone();
+                    }
+                    self.summarize(
+                        sid, &turn_id, &mut step, cid, &m, &req, "manual", origin, cancel,
+                    )
+                    .await
+                    .map(|_| ())
                 }
                 .await
             }
@@ -267,6 +307,7 @@ impl Kernel {
         m: &Resolved,
         req: &ModelRequest,
         reason: &str,
+        mut origin: Value,
         cancel: &CancellationToken,
     ) -> Result<bool> {
         let overflow = reason == "overflow";
@@ -324,13 +365,12 @@ impl Kernel {
         let (evs, err) = match res {
             Ok(()) if finish == Some(Finish::Stop) && !summary.is_empty() => {
                 data["finish"] = json!("stop");
+                origin["id"] = json!(cid);
+                origin["summary"] = json!(summary);
+                origin["reason"] = json!(reason);
                 (
                     vec![
-                        ev(
-                            sid,
-                            kind::SESSION_COMPACTED,
-                            json!({ "id": cid, "summary": summary, "reason": reason }),
-                        ),
+                        ev(sid, kind::SESSION_COMPACTED, origin),
                         ev(sid, kind::STEP_FINISHED, data),
                     ],
                     None,

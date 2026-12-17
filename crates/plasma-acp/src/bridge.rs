@@ -773,6 +773,12 @@ async fn handle_live(
 fn map_stop_reason(data: &Value, last_finish: Option<&str>) -> StopReason {
     match data.get("reason").and_then(Value::as_str) {
         Some("interrupted") => StopReason::Cancelled,
+        Some("failed")
+            if last_finish
+                .is_some_and(|f| plasma_provider::Finish::Other(f.to_owned()).refused()) =>
+        {
+            StopReason::Refusal
+        }
         Some("failed") => {
             let msg = data
                 .get("error")
