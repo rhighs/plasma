@@ -123,7 +123,7 @@ fn load(r: &Reader, sid: &str) -> Result<Vec<Asked>> {
     let Some(s) = r.session(sid)?.val else {
         return Ok(Vec::new());
     };
-    let mut qs = fold(sid, &r.aggregate_of(sid, &KINDS)?);
+    let mut qs = fold(sid, &r.scan_of(sid, &KINDS)?);
     if let Some(parent) = &s.parent_id {
         for q in &mut qs {
             if q.status == Status::Open

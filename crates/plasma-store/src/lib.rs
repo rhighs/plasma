@@ -752,6 +752,48 @@ impl State {
         self.sync_aggregate(agg, false)
     }
 
+    fn scan_unloaded(&self, agg: &str, kinds: &[&str]) -> Result<Vec<Event>> {
+        if is_meta_aggregate(agg) || self.loaded_all || self.loaded_aggs.contains(agg) {
+            return Ok(Vec::new());
+        }
+        let mut file = match File::open(session_file_path(&self.store_dir, agg)) {
+            Ok(f) => f,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(err.into()),
+        };
+        let offset = self.file_offsets.get(agg).copied().unwrap_or(0);
+        let from = if file.metadata()?.len() < offset {
+            0
+        } else {
+            offset
+        };
+        file.seek(SeekFrom::Start(from))?;
+        let needles: Vec<String> = kinds.iter().map(|k| format!("\"{k}\"")).collect();
+        let mut reader = BufReader::new(file);
+        let mut raw = Vec::new();
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        loop {
+            raw.clear();
+            if reader.read_until(b'\n', &mut raw)? == 0 || !raw.ends_with(b"\n") {
+                break;
+            }
+            let line = std::str::from_utf8(&raw)
+                .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
+            if !needles.iter().any(|n| line.contains(n.as_str())) {
+                continue;
+            }
+            let ev: Event = serde_json::from_str(line.trim())?;
+            if kinds.contains(&ev.kind.as_str())
+                && !self.event_ids.contains(&ev.id)
+                && seen.insert(ev.id.clone())
+            {
+                out.push(ev);
+            }
+        }
+        Ok(out)
+    }
+
     fn ensure_kind(&mut self, kind: &str) -> Result<()> {
         if self.loaded_all {
             return Ok(());
@@ -1801,22 +1843,30 @@ impl Reader {
         })
     }
 
+    pub fn scan_of(&self, id: &str, kinds: &[&str]) -> Result<Vec<Event>> {
+        self.with_state(|s| {
+            let mut out: Vec<Event> = s
+                .aggregate_events(id)
+                .filter(|ev| kinds.contains(&ev.kind.as_str()))
+                .cloned()
+                .collect();
+            out.extend(s.scan_unloaded(id, kinds)?);
+            Ok(out)
+        })
+    }
+
     pub fn events_where(&self, kind: &str, path: &str, val: &str) -> Result<Vec<Event>> {
-        self.read_with(
-            |s| {
-                !s.loaded_all
-                    && s.agg_kinds
-                        .iter()
-                        .any(|(agg, kinds)| !s.loaded_aggs.contains(agg) && kinds.contains(kind))
-            },
-            |s| s.ensure_kind(kind),
-            |s| {
-                Ok(s.kind_events(kind)
-                    .filter(|ev| json_path(&ev.data, path).and_then(Value::as_str) == Some(val))
-                    .cloned()
-                    .collect())
-            },
-        )
+        let hit = |ev: &Event| json_path(&ev.data, path).and_then(Value::as_str) == Some(val);
+        self.with_state(|s| {
+            let mut out: Vec<Event> = s.kind_events(kind).filter(|ev| hit(ev)).cloned().collect();
+            for (agg, kinds) in &s.agg_kinds {
+                if kinds.contains(kind) {
+                    out.extend(s.scan_unloaded(agg, &[kind])?.into_iter().filter(hit));
+                }
+            }
+            out.sort_by_key(|ev| ev.stream_seq);
+            Ok(out)
+        })
     }
 
     pub fn has_in(&self, aggregate_id: &str, event_id: &str) -> Result<bool> {

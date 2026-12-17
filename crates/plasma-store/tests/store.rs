@@ -932,3 +932,53 @@ fn a_store_whose_journal_is_ignored_recovers_from_session_files() -> R {
     assert_eq!(reopened.append(vec![created("c4", "s4")])?[0].stream_seq, 5);
     Ok(())
 }
+
+#[test]
+fn events_where_scans_unloaded_sessions_without_loading_them() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    store.append(vec![
+        created("c1", "s1"),
+        ev(
+            "t1",
+            "s1",
+            "task.updated",
+            json!({ "task": { "id": "a", "kind": "resumed" } }),
+        ),
+        ev(
+            "t2",
+            "s1",
+            "task.updated",
+            json!({ "task": { "id": "b", "kind": "shell" } }),
+        ),
+        created("c2", "s2"),
+        ev(
+            "t3",
+            "s2",
+            "task.updated",
+            json!({ "task": { "id": "c", "kind": "resumed" } }),
+        ),
+        ev("p2", "s2", "prompt.queued", json!({ "request_id": "r2" })),
+    ])?;
+    drop(store);
+
+    let reopened = Store::open(dir.path())?;
+    let r = reopened.reader()?;
+    let hits = r.events_where("task.updated", "$.task.kind", "resumed")?;
+    let ids: Vec<&str> = hits.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(ids, ["t1", "t3"]);
+    let scanned = r.scan_of("s2", &["task.updated", "prompt.queued"])?;
+    let ids: Vec<&str> = scanned.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(ids, ["t3", "p2"]);
+    assert_eq!(reopened.loaded_sessions_count(), 0);
+
+    let all = r.aggregate("s1")?;
+    let ids: Vec<&str> = all.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(ids, ["c1", "t1", "t2"]);
+    assert_eq!(reopened.loaded_sessions_count(), 1);
+    let hits = r.events_where("task.updated", "$.task.kind", "resumed")?;
+    let ids: Vec<&str> = hits.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(ids, ["t1", "t3"]);
+    assert_eq!(r.scan_of("s1", &["task.updated"])?.len(), 2);
+    Ok(())
+}
