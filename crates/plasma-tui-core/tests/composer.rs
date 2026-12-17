@@ -282,18 +282,20 @@ fn a_long_paste_shows_as_one_placeholder_and_sends_in_full() -> Test {
 }
 
 #[test]
-fn a_legacy_paste_placeholder_still_expands_when_a_draft_is_restored() -> Test {
-    let pasted = "Keep MiXeD Case\n".repeat(20);
+fn a_long_paste_survives_a_serialized_snapshot_and_sends_in_full() -> Test {
+    let mut composer = Composer::default();
+    composer.editor_mut().insert("see ");
+    let pasted = long_paste(30);
+    composer.paste(&pasted);
+    let json = serde_json::to_string(&composer.snapshot())?;
+
     let mut restored = Composer::default();
-    restored.restore_snapshot(serde_json::from_value(json!({
-        "editor": {"text": "[Pasted text #1 +20 lines]", "cursor": 0, "mode": "Prompt"},
-        "picked": [],
-        "pastes": {"1": pasted}
-    }))?);
+    restored.restore_snapshot(serde_json::from_str(&json)?);
+    assert_eq!(restored.draft(), "see [pasted text #1 +30 lines]");
     let submitted = restored
         .submit("ses_1")
         .ok_or("the restored draft submits")?;
-    assert_eq!(submitted.text, pasted);
+    assert_eq!(submitted.text, format!("see {pasted}"));
     Ok(())
 }
 

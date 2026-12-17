@@ -11,51 +11,6 @@ pub const PASTE_LINES: usize = 10;
 
 const PLACEHOLDER: &str = "[pasted text #";
 
-pub fn placeholders(text: &str) -> Vec<(usize, usize, u64)> {
-    let chars: Vec<char> = text.chars().collect();
-    let head: Vec<char> = PLACEHOLDER.chars().collect();
-    let legacy_head: Vec<char> = "[Pasted text #".chars().collect();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i + head.len() <= chars.len() {
-        if !chars[i..].starts_with(&head) && !chars[i..].starts_with(&legacy_head) {
-            i += 1;
-            continue;
-        }
-        let digits = chars[i + head.len()..]
-            .iter()
-            .take_while(|c| c.is_ascii_digit())
-            .count();
-        let after = i + head.len() + digits;
-        let Some(close) = chars[after..].iter().position(|c| *c == ']') else {
-            break;
-        };
-        let tail: String = chars[after..after + close].iter().collect();
-        let id: String = chars[i + head.len()..after].iter().collect();
-        match id.parse::<u64>() {
-            Ok(id) if valid_tail(&tail) => {
-                out.push((i, after + close + 1, id));
-                i = after + close + 1;
-            }
-            _ => i += 1,
-        }
-    }
-    out
-}
-
-fn valid_tail(tail: &str) -> bool {
-    if tail.is_empty() {
-        return true;
-    }
-    let Some(rest) = tail.strip_prefix(" +") else {
-        return false;
-    };
-    let Some((n, unit)) = rest.split_once(' ') else {
-        return false;
-    };
-    !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) && matches!(unit, "lines" | "chars")
-}
-
 fn placeholder(id: u64, text: &str) -> String {
     let lines = text.lines().count();
     if lines > 1 {
@@ -726,15 +681,9 @@ impl Composer {
         }
     }
 
-    pub fn restore_snapshot(&mut self, mut snapshot: Snapshot) {
+    pub fn restore_snapshot(&mut self, snapshot: Snapshot) {
         self.revision += 1;
         self.rollback = None;
-        if snapshot.editor.marks.is_empty() && !snapshot.pastes.is_empty() {
-            snapshot.editor.marks = placeholders(&snapshot.editor.text)
-                .into_iter()
-                .filter(|(_, _, id)| snapshot.pastes.contains_key(id))
-                .collect();
-        }
         self.editor.restore(snapshot.editor);
         self.picked = snapshot.picked;
         for (id, text) in snapshot.pastes {
