@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -142,6 +143,8 @@ async fn a_server_that_dies_mid_call_fails_the_call_and_the_server() -> R {
     assert!(s.tools().is_empty());
     assert_eq!(s.take_failures().len(), 1);
     assert!(s.take_failures().is_empty());
+    until("the server to reconnect", || s.status()[0].state == "ready").await?;
+    assert_eq!(s.tools().len(), 8);
     Ok(())
 }
 
@@ -286,7 +289,7 @@ struct Mode {
     modern: bool,
     sse: bool,
     token: Option<String>,
-    expire: bool,
+    expire: Arc<AtomicBool>,
     versions: Option<Vec<String>>,
     sessionless: bool,
     empty_cursor: bool,
@@ -330,7 +333,8 @@ async fn handle(
                         let _ = closed.send(read);
                         return;
                     }
-                    Some(note) = rx.recv() => {
+                    note = rx.recv() => {
+                        let Some(note) = note else { return };
                         if sock.write_all(format!("data: {note}\n\n").as_bytes()).await.is_err() {
                             return;
                         }
@@ -381,7 +385,7 @@ async fn handle(
         && headers.get("mcp-session-id").map(String::as_str) != Some("sess-1")
     {
         return reply(sock, "400 Bad Request", &[], "no session").await;
-    } else if mode.expire && m == "tools/call" {
+    } else if m == "tools/call" && mode.expire.swap(false, Ordering::SeqCst) {
         return reply(sock, "404 Not Found", &[], "gone").await;
     }
     let mut call = body.clone();
@@ -647,18 +651,54 @@ async fn streamable_http_probes_then_initialises_and_json_and_sse_both_work() ->
 }
 
 #[tokio::test]
-async fn an_expired_session_fails_the_call() -> R {
+async fn an_expired_session_reconnects_and_retries_the_call() -> R {
     let h = serve(Mode {
-        expire: true,
+        expire: Arc::new(AtomicBool::new(true)),
         ..Mode::default()
     })
     .await?;
     let s = start(vec![http_cfg(&h.url, None)]).await?;
-    let res = call(&s, "mcp__web__echo", json!({})).await;
-    assert!(
-        matches!(&res, Err(CallError::Failed(m)) if m.contains("session expired")),
-        "{res:?}"
+    assert_eq!(
+        call(&s, "mcp__web__echo", json!({ "text": "again" })).await?,
+        "echo:again"
     );
+    assert_eq!(h.posts("initialize").len(), 2);
+    assert_eq!(h.posts("tools/call").len(), 2);
+    assert_eq!(s.status()[0].state, "ready");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_dropped_legacy_get_stream_reconnects_and_a_refused_one_does_not() -> R {
+    let (readers, mut received) = mpsc::unbounded_channel();
+    let h = serve(Mode {
+        readers: Some(readers),
+        ..Mode::default()
+    })
+    .await?;
+    let s = start(vec![http_cfg(&h.url, None)]).await?;
+    let first = tokio::time::timeout(Duration::from_secs(2), received.recv())
+        .await?
+        .ok_or("missing reader")?;
+    let lists = h.posts("tools/list").len();
+    drop(first);
+    let second = tokio::time::timeout(Duration::from_secs(5), received.recv())
+        .await?
+        .ok_or("missing second reader")?;
+    until("a relist after the reconnect", || {
+        h.posts("tools/list").len() > lists
+    })
+    .await?;
+    let gets = |h: &Http| h.all().iter().filter(|r| r.method == "GET").count();
+    assert_eq!(gets(&h), 2);
+    drop(second);
+    s.shutdown().await;
+
+    let refused = serve(Mode::default()).await?;
+    let s = start(vec![http_cfg(&refused.url, None)]).await?;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(gets(&refused), 1);
+    assert_eq!(s.status()[0].state, "ready");
     Ok(())
 }
 

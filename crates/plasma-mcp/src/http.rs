@@ -197,8 +197,8 @@ impl Link {
                     .unwrap_or_else(PoisonError::into_inner)
                     .is_some()
             {
-                self.die("the session expired");
-                return Err(Fail::Closed("the session expired".into()));
+                self.clear_session();
+                return Err(Fail::Expired);
             }
             if !status.is_success() {
                 let text = read_capped_text(res, ERROR_BODY_MAX).await;
@@ -410,55 +410,35 @@ impl Link {
 
     pub(crate) fn listen(self: &Arc<Self>) {
         let link = Arc::downgrade(self);
-        let rb = self.decorate(self.http.get(&self.url).header(ACCEPT, "text/event-stream"));
         let task = tokio::spawn(async move {
-            let Ok(res) = rb.send().await else { return };
-            if !res.status().is_success() {
-                return;
-            }
-            let mut sse = Sse::default();
-            let mut body = res.bytes_stream();
+            let mut wait = RETRY_MIN;
+            let mut again = false;
             loop {
-                #[cfg(not(test))]
-                let chunk = body.next().await;
-                #[cfg(test)]
-                let chunk = std::future::poll_fn(|cx| {
-                    let poll = body.poll_next_unpin(cx);
-                    if poll.is_pending()
-                        && let Some(link) = link.upgrade()
-                    {
-                        let signal = link
-                            .reader_body_pending
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .take();
-                        if let Some(signal) = signal {
-                            let _ = signal.send(());
-                        }
+                let rb = match link.upgrade() {
+                    Some(l) if !l.dead.load(Ordering::Acquire) => {
+                        l.decorate(l.http.get(&l.url).header(ACCEPT, "text/event-stream"))
                     }
-                    poll
-                })
-                .await;
-                let Some(Ok(chunk)) = chunk else { break };
-                let Ok(events) = sse.push(&chunk) else {
-                    break;
+                    _ => return,
                 };
-                for data in events {
-                    if let Ok(msg) = serde_json::from_str::<Value>(&data)
-                        && let Some(link) = link.upgrade()
-                    {
-                        link.incoming(&msg);
+                let started = tokio::time::Instant::now();
+                if let Ok(res) = rb.send().await {
+                    let status = res.status();
+                    if matches!(status.as_u16(), 401 | 404 | 405) {
+                        return;
+                    }
+                    if status.is_success() {
+                        if again && let Some(l) = link.upgrade() {
+                            let _ = l.changed.send(());
+                        }
+                        read_stream(&link, res).await;
                     }
                 }
-            }
-            if let Ok(events) = sse.finish() {
-                for data in events {
-                    if let Ok(msg) = serde_json::from_str::<Value>(&data)
-                        && let Some(link) = link.upgrade()
-                    {
-                        link.incoming(&msg);
-                    }
+                again = true;
+                if started.elapsed() >= RETRY_STABLE {
+                    wait = RETRY_MIN;
                 }
+                tokio::time::sleep(wait).await;
+                wait = (wait * 2).min(RETRY_MAX);
             }
         });
         *self.reader.lock().unwrap_or_else(PoisonError::into_inner) = Some(task);
@@ -536,6 +516,54 @@ impl Link {
 }
 
 const CLOSE_TIMEOUT: Duration = Duration::from_millis(250);
+pub(crate) const RETRY_MIN: Duration = Duration::from_secs(1);
+pub(crate) const RETRY_MAX: Duration = Duration::from_secs(60);
+pub(crate) const RETRY_STABLE: Duration = Duration::from_secs(30);
+
+async fn read_stream(link: &std::sync::Weak<Link>, res: Response) {
+    let mut sse = Sse::default();
+    let mut body = res.bytes_stream();
+    loop {
+        #[cfg(not(test))]
+        let chunk = body.next().await;
+        #[cfg(test)]
+        let chunk = std::future::poll_fn(|cx| {
+            let poll = body.poll_next_unpin(cx);
+            if poll.is_pending()
+                && let Some(link) = link.upgrade()
+            {
+                let signal = link
+                    .reader_body_pending
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take();
+                if let Some(signal) = signal {
+                    let _ = signal.send(());
+                }
+            }
+            poll
+        })
+        .await;
+        let Some(Ok(chunk)) = chunk else { break };
+        let Ok(events) = sse.push(&chunk) else {
+            return;
+        };
+        deliver(link, events);
+    }
+    if let Ok(events) = sse.finish() {
+        deliver(link, events);
+    }
+}
+
+fn deliver(link: &std::sync::Weak<Link>, events: Vec<String>) {
+    for data in events {
+        if let Ok(msg) = serde_json::from_str::<Value>(&data)
+            && let Some(link) = link.upgrade()
+        {
+            link.incoming(&msg);
+        }
+    }
+}
 
 impl Drop for Link {
     fn drop(&mut self) {

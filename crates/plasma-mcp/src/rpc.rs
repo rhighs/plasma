@@ -19,6 +19,7 @@ pub enum Fail {
     Timeout(Duration),
     Cancelled,
     Closed(String),
+    Expired,
     Proto(String),
     Auth(String),
 }
@@ -39,6 +40,7 @@ impl fmt::Display for Fail {
             Self::Timeout(d) => fmt_timeout(f, *d),
             Self::Cancelled => f.write_str("cancelled"),
             Self::Closed(why) => write!(f, "server closed: {why}"),
+            Self::Expired => f.write_str("the session expired"),
             Self::Proto(why) => write!(f, "protocol error: {why}"),
             Self::Auth(_) => f.write_str("HTTP 401: sign-in required"),
         }

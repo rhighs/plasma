@@ -407,7 +407,7 @@ done
 
 #[cfg(unix)]
 #[tokio::test]
-async fn stdio_server_dying_mid_session_fails_once_and_does_not_retry() -> R {
+async fn stdio_server_dying_mid_session_fails_once_and_reconnects_without_replay() -> R {
     let dir = tempfile::tempdir()?;
     let starts = dir.path().join("starts");
     let script = format!(
@@ -461,37 +461,43 @@ done"#,
     assert_eq!(s.take_failures().len(), 1);
     assert!(s.take_failures().is_empty());
 
+    until("the server to reconnect", || s.status()[0].state == "ready").await?;
+    assert_eq!(s.tools().len(), 1);
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(std::fs::read_to_string(&starts)?, "x");
-    assert_eq!(s.status()[0].state, "failed");
+    assert_eq!(std::fs::read_to_string(&starts)?, "xx");
+    assert_eq!(s.status()[0].state, "ready");
 
     s.shutdown().await;
     Ok(())
 }
 
 #[tokio::test]
-async fn http_server_dying_mid_session_fails_once_and_does_not_retry() -> R {
+async fn http_server_dying_mid_session_fails_once_and_a_dead_reconnect_ends_failed() -> R {
     for modern in [false, true] {
         let ln = TcpListener::bind("127.0.0.1:0").await?;
         let url = format!("http://{}/mcp", ln.local_addr()?);
         let dead = Arc::new(AtomicBool::new(false));
         let post_calls = Arc::new(AtomicUsize::new(0));
+        let dead_conns = Arc::new(AtomicUsize::new(0));
         let sub_calls = Arc::new(AtomicUsize::new(0));
         let (sub_drop_tx, _) = tokio::sync::broadcast::channel::<()>(1);
 
         let dead_srv = Arc::clone(&dead);
         let posts_srv = Arc::clone(&post_calls);
+        let conns_srv = Arc::clone(&dead_conns);
         let subs_srv = Arc::clone(&sub_calls);
         let drop_tx = sub_drop_tx.clone();
         let srv = tokio::spawn(async move {
             while let Ok((mut sock, _)) = ln.accept().await {
                 let dead = Arc::clone(&dead_srv);
                 let posts = Arc::clone(&posts_srv);
+                let conns = Arc::clone(&conns_srv);
                 let subs = Arc::clone(&subs_srv);
                 let drop_tx = drop_tx.clone();
                 let mut drop_rx = drop_tx.subscribe();
                 tokio::spawn(async move {
                     if dead.load(Ordering::SeqCst) {
+                        conns.fetch_add(1, Ordering::SeqCst);
                         return;
                     }
                     let Some(req) = read_req(&mut sock).await else {
@@ -598,7 +604,18 @@ async fn http_server_dying_mid_session_fails_once_and_does_not_retry() -> R {
         assert!(s.take_failures().is_empty(), "modern={modern}");
 
         let subs_before = sub_calls.load(Ordering::SeqCst);
-        tokio::time::sleep(Duration::from_millis(350)).await;
+        until("one reconnect attempt", || {
+            dead_conns.load(Ordering::SeqCst) > 0
+        })
+        .await?;
+        until("the reconnect to fail", || s.status()[0].state == "failed").await?;
+        let attempts = dead_conns.load(Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        assert_eq!(
+            dead_conns.load(Ordering::SeqCst),
+            attempts,
+            "modern={modern}"
+        );
         assert_eq!(post_calls.load(Ordering::SeqCst), 1, "modern={modern}");
         assert_eq!(
             sub_calls.load(Ordering::SeqCst),
