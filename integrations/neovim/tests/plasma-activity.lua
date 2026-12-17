@@ -24,6 +24,12 @@ local function expect(label)
   assert(vim.endswith(vim.wo[win].winbar, '· ' .. label), vim.wo[win].winbar)
   assert(api.nvim_get_current_win() == src and vim.wo[src].winbar == 'Source')
 end
+local function tool_hl(title)
+  for _, m in ipairs(api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
+    local line = api.nvim_buf_get_lines(buf, m[2], m[2] + 1, false)[1] or ''
+    if m[4].hl_group and line:find('[' .. title .. ']', 1, true) then return m[4].hl_group end
+  end
+end
 local function stopped() assert(#fn.timer_info() == 0, 'timer left running') end
 expect('Connecting')
 assert(request.method == 'initialize' and vim.deep_equal(request.params.capabilities, vim.empty_dict()))
@@ -55,12 +61,18 @@ tool('s', 'completed'); expect('Thinking')
 local transcript = table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), '\n')
 assert(select(2, transcript:gsub('%[Edit file%]', '')) == 1, transcript)
 update('agent_message_chunk', { messageId = 'm', content = { type = 'text', text = 'ok' } }); expect('Replying')
+tool('b', 'in_progress', { name = 'bash', kind = 'execute', title = 'Background shell' })
 update('state_update', { state = 'idle', stopReason = 'end_turn' }); expect('Ready'); stopped()
+assert(tool_hl('Background shell') == 'PlasmaToolRunning', tostring(tool_hl('Background shell')))
 assert(fn.prompt_getinput(buf) == draft)
-ask(); chat.cancel(); expect('Cancelling')
+ask(); tool('c', 'in_progress', { name = 'bash', kind = 'execute', title = 'Cancelled shell' })
+chat.cancel(); expect('Cancelling')
 update('state_update', { state = 'idle', stopReason = 'cancelled' }); expect('Cancelled'); stopped()
+assert(tool_hl('Cancelled shell') == 'PlasmaToolError', tostring(tool_hl('Cancelled shell')))
 update('state_update', { state = 'idle' }); expect('Cancelled')
-ask(); update('state_update', { state = 'idle', stopReason = 'error', error = { message = 'oops' } }); expect('Error'); stopped()
+ask(); tool('f', 'in_progress', { name = 'bash', kind = 'execute', title = 'Failed shell' })
+update('state_update', { state = 'idle', stopReason = 'error', error = { message = 'oops' } }); expect('Error'); stopped()
+assert(tool_hl('Failed shell') == 'PlasmaToolError', tostring(tool_hl('Failed shell')))
 ask(); job.on_exit(42, 1); expect('Error'); stopped()
 ask(); api.nvim_buf_delete(buf, { force = true }); stopped()
 ask(); api.nvim_exec_autocmds('VimLeavePre', {}); stopped()

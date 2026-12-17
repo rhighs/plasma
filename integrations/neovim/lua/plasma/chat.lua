@@ -388,9 +388,9 @@ local function end_turn(s, final_status)
     local req = s.pending[turn.prompt_id]
     if req then fn.timer_stop(req.timer); s.pending[turn.prompt_id] = nil end
     for _, tool in ipairs(turn.active) do
-      if not tool.done then
+      if final_status and not tool.done then
         tool.done = true
-        tool.status = final_status or 'cancelled'
+        tool.status = final_status
         tool.elapsed_ms = tool.started_at and math.floor((uv.hrtime() - tool.started_at) / 1e6) or nil
         render_tool(s, tool)
       end
@@ -722,7 +722,7 @@ local function update(s, u)
     turn_activity(s)
   elseif kind == 'state_update' and u.state == 'idle' then
     local reason, had_turn = u.stopReason, s.turn ~= nil
-    end_turn(s, reason == 'error' and 'failed' or 'cancelled')
+    end_turn(s, reason == 'error' and 'failed' or reason == 'cancelled' and 'cancelled' or nil)
     if reason == 'error' then activity(s, 'Error')
     elseif reason == 'cancelled' then activity(s, 'Cancelled')
     elseif had_turn or reason then activity(s, 'Ready') end

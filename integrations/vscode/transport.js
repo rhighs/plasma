@@ -165,7 +165,10 @@ async function run({
         turnDone = true;
         if (u.stopReason === 'cancelled') idle.reject(abortError());
         else if (u.stopReason === 'error') idle.reject(Error(idleError(u)));
-        else if (u.stopReason && u.stopReason !== 'end_turn') idle.reject(Error(`Plasma stopped: ${u.stopReason}`));
+        else if (u.stopReason === 'max_tokens' || u.stopReason === 'refusal') {
+          onNotice?.({ title: `Plasma stopped: ${u.stopReason}`, severity: 'warning' });
+          idle.resolve();
+        } else if (u.stopReason && u.stopReason !== 'end_turn') idle.reject(Error(`Plasma stopped: ${u.stopReason}`));
         else idle.resolve();
       }
     }
