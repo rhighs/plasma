@@ -313,17 +313,17 @@ pub fn accept(state: &mut AppState, popup: &Popup) -> bool {
     let chars: Vec<char> = editor.text().chars().collect();
     let start = popup.start.min(chars.len());
     let end = popup.end.min(chars.len()).max(start);
-    let end = if popup.kind == PopupKind::Slash {
-        end + chars[end..]
+    let end = end
+        + chars[end..]
             .iter()
             .take_while(|ch| !ch.is_whitespace())
-            .count()
-    } else {
-        end
-    };
+            .count();
     let clean = crate::sanitise::sanitise(&item.value).replace(['\n', '\t'], " ");
     let insertion = match popup.kind {
         PopupKind::Slash => format!("/{clean}"),
+        PopupKind::Mention if chars.get(end).is_some_and(|ch| ch.is_whitespace()) => {
+            format!("@{clean}")
+        }
         PopupKind::Mention => format!("@{clean} "),
         PopupKind::Arg => clean.clone(),
     };
@@ -949,6 +949,55 @@ mod completion_tests {
                 unreachable!("help command");
             };
             menu.selected = help;
+            assert!(super::accept(&mut state, &menu));
+            assert_eq!(state.composer.draft(), expected, "{draft} at {cursor}");
+        }
+    }
+
+    #[test]
+    fn accepting_a_mention_mid_word_replaces_the_whole_token() {
+        for (draft, cursor, expected) in [
+            ("@buil", 5, "@build "),
+            ("@build", 3, "@build "),
+            ("@bu rest", 3, "@build rest"),
+            ("@bu rest", 2, "@build rest"),
+        ] {
+            let mut state = AppState::default();
+            state.catalog.agents.items = vec![plasma_protocol::AgentInfo {
+                id: "build".into(),
+                name: "Build".into(),
+                description: None,
+                model: None,
+            }];
+            state.composer.set_draft(draft);
+            state.composer.editor_mut().set_cursor(cursor);
+            let Some(menu) = popup(&state, 0) else {
+                unreachable!("mention menu for {draft}");
+            };
+            assert_eq!(menu.kind, super::PopupKind::Mention);
+            assert!(super::accept(&mut state, &menu));
+            assert_eq!(state.composer.draft(), expected, "{draft} at {cursor}");
+        }
+    }
+
+    #[test]
+    fn accepting_a_command_argument_mid_word_replaces_the_whole_token() {
+        for (draft, cursor, expected) in [
+            ("/review br", 10, "/review branch"),
+            ("/review branch", 10, "/review branch"),
+            ("/review brxyz", 10, "/review branch"),
+        ] {
+            let mut state = AppState::default();
+            state.composer.set_draft(draft);
+            state.composer.editor_mut().set_cursor(cursor);
+            let Some(menu) = popup(&state, 0) else {
+                unreachable!("arg menu for {draft}");
+            };
+            assert_eq!(menu.kind, super::PopupKind::Arg);
+            assert_eq!(
+                menu.selected_item().map(|i| i.value.as_str()),
+                Some("branch")
+            );
             assert!(super::accept(&mut state, &menu));
             assert_eq!(state.composer.draft(), expected, "{draft} at {cursor}");
         }
