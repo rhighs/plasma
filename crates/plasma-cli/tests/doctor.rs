@@ -27,6 +27,10 @@ const HEALTHY: &str = "[mcp.healthy]\ncommand = '/bin/sh'\nargs = ['fake-mcp.sh'
 const BROKEN: &str = "[mcp.broken]\ncommand = './missing-mcp'\n";
 
 fn doctor(env: &common::TestEnv, mcp: &str) -> R<Output> {
+    doctor_with(env, "fake/m", mcp)
+}
+
+fn doctor_with(env: &common::TestEnv, model: &str, mcp: &str) -> R<Output> {
     let home = env.home();
     let work = home.join("work");
     std::fs::create_dir_all(&work)?;
@@ -35,7 +39,7 @@ fn doctor(env: &common::TestEnv, mcp: &str) -> R<Output> {
     std::fs::write(
         home.join(".plasma/config.toml"),
         format!(
-            "model = 'fake/m'\n\
+            "model = '{model}'\n\
              [web.search]\nprovider = 'none'\n\
              [providers.fake]\nwire = 'openai-chat'\nbase_url = 'http://127.0.0.1:9/v1'\n\
              auth = {{ env = 'PLASMA_DOCTOR_TEST_KEY' }}\n\
@@ -66,6 +70,19 @@ fn doctor_prints_the_full_report_when_an_mcp_check_fails() -> R {
     assert!(text.contains("tokens added to the prefix"), "{text}");
     assert!(text.contains("providers:"), "{text}");
     assert!(text.contains("effort:"), "{text}");
+    Ok(())
+}
+
+#[test]
+fn doctor_fails_on_model_error() -> R {
+    let env = common::TestEnv::new()?;
+    let out = doctor_with(&env, "ghost/m", HEALTHY)?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(has_row(&text, &["configured", "ghost/m"]), "{text}");
+    assert!(has_row(&text, &["healthy", "1", "tools,"]), "{text}");
+    assert!(text.contains("providers:"), "{text}");
+    assert!(has_row(&text, &["fake", "config"]), "{text}");
     Ok(())
 }
 
