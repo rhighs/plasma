@@ -275,6 +275,8 @@ fn read(file: &Path) -> Result<String, String> {
 
 pub fn save(file: &Path, text: &str) -> Result<(), String> {
     use std::io::Write;
+    let resolved = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let file = resolved.as_path();
     let err = |e: std::io::Error| format!("{}: {e}", file.display());
     let dir = match file.parent() {
         Some(p) if !p.as_os_str().is_empty() => {

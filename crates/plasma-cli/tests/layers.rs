@@ -255,3 +255,34 @@ fn config_set_handles_rollback_reasoning_alias_and_commented_headers() -> R {
     assert_eq!(std::fs::read_to_string(&cfg)?, saved);
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn config_set_writes_through_symlinked_config() -> R {
+    let env = common::TestEnv::new()?;
+    let home = env.home();
+    let dotfiles = home.join("dotfiles");
+    std::fs::create_dir_all(&dotfiles)?;
+    std::fs::create_dir_all(home.join(".plasma"))?;
+    let target = dotfiles.join("config.toml");
+    std::fs::write(&target, "[web]\nallow_private = false\n")?;
+    let link = home.join(".plasma/config.toml");
+    std::os::unix::fs::symlink(&target, &link)?;
+
+    plasma(&env, home, &["config", "set", "effort", "low"])?;
+
+    assert!(std::fs::symlink_metadata(&link)?.file_type().is_symlink());
+    let saved = std::fs::read_to_string(&target)?;
+    assert!(saved.contains("effort = \"low\""), "{saved}");
+    assert!(saved.contains("allow_private = false"), "{saved}");
+    let names = |dir: &Path| -> R<Vec<String>> {
+        let mut v = std::fs::read_dir(dir)?
+            .map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned()))
+            .collect::<Result<Vec<_>, _>>()?;
+        v.sort();
+        Ok(v)
+    };
+    assert_eq!(names(&dotfiles)?, ["config.toml"]);
+    assert_eq!(names(&home.join(".plasma"))?, ["config.toml"]);
+    Ok(())
+}
