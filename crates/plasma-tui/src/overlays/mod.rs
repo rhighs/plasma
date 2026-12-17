@@ -241,7 +241,7 @@ fn footer_pairs(kind: plasma_tui_core::Overlay, theme: Theme) -> Vec<(String, &'
             ("r".into(), "restart"),
         ],
         Overlay::Questions => vec![("enter".into(), "answer"), ("d".into(), "dismiss")],
-        Overlay::Palette => vec![("enter".into(), "run")],
+        Overlay::Palette => vec![("enter".into(), "insert")],
         Overlay::Help | Overlay::Skills => vec![("enter".into(), "insert")],
         Overlay::Mcp => vec![
             ("enter".into(), "toggle"),
