@@ -165,8 +165,6 @@ pub(crate) struct StoredMessage {
 pub(crate) struct TranscriptRow {
     pub(crate) kind: &'static str,
     pub(crate) id: String,
-    pub(crate) rev: i64,
-    pub(crate) tie: i64,
     pub(crate) public_id: String,
 }
 
@@ -1611,29 +1609,21 @@ impl Reader {
     ) -> Result<Snapshot<Option<MessagePage>>> {
         self.snapshot_aggregate(session, |s| {
             let rows = s.transcript.get(session).map(Vec::as_slice).unwrap_or(&[]);
-            let mut ordered: Vec<&TranscriptRow> = rows.iter().collect();
-            ordered.sort_by_key(|r| (r.rev, r.tie));
-            if asc {
-                ordered.reverse();
-            }
-
-            let mut public_counts: HashMap<&str, usize> = HashMap::with_capacity(ordered.len());
-            let mut exact_keys: HashSet<String> = HashSet::with_capacity(ordered.len());
-            for r in &ordered {
-                *public_counts.entry(r.public_id.as_str()).or_insert(0) += 1;
-                exact_keys.insert(format!("{}:{}", r.kind, r.id));
-            }
+            let n = rows.len();
+            let at = |i: usize| if asc { &rows[i] } else { &rows[n - 1 - i] };
+            let is_key = |r: &TranscriptRow, key: &str| {
+                key.split_once(':')
+                    .is_some_and(|(k, id)| r.kind == k && r.id == id)
+            };
+            let unique_public =
+                |id: &str| rows.iter().filter(|r| r.public_id == id).take(2).count() == 1;
 
             let start = match cursor {
                 None => 0,
                 Some(c) => {
-                    let exact = ordered.iter().position(|r| {
-                        c.split_once(':')
-                            .is_some_and(|(k, id)| r.kind == k && r.id == id)
-                    });
-                    let found = exact.or_else(|| {
-                        (public_counts.get(c).copied() == Some(1))
-                            .then(|| ordered.iter().position(|r| r.public_id == c))
+                    let found = (0..n).position(|i| is_key(at(i), c)).or_else(|| {
+                        unique_public(c)
+                            .then(|| (0..n).position(|i| at(i).public_id == c))
                             .flatten()
                     });
                     match found {
@@ -1643,22 +1633,16 @@ impl Reader {
                 }
             };
 
-            let slice = &ordered[start..];
-            let has_more = slice.len() > limit;
-            let chosen = &slice[..slice.len().min(limit)];
-            let next = if has_more {
-                chosen.last().map(|r| {
-                    if public_counts.get(r.public_id.as_str()).copied() == Some(1)
-                        && !exact_keys.contains(&r.public_id)
-                    {
-                        r.public_id.clone()
-                    } else {
-                        format!("{}:{}", r.kind, r.id)
-                    }
-                })
-            } else {
-                None
-            };
+            let end = n.min(start.saturating_add(limit));
+            let chosen = (start..end).map(at);
+            let next = (end < n && end > start).then(|| {
+                let r = at(end - 1);
+                if unique_public(&r.public_id) && !rows.iter().any(|x| is_key(x, &r.public_id)) {
+                    r.public_id.clone()
+                } else {
+                    format!("{}:{}", r.kind, r.id)
+                }
+            });
 
             let mut msg_ids: HashSet<&str> = HashSet::new();
             let mut extra_ids: HashSet<&str> = HashSet::new();
