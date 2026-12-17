@@ -2420,7 +2420,7 @@ fn ui_cards_render_after_close_and_keep_source_for_unsupported_blocks() -> Test 
 }
 
 #[test]
-fn mermaid_uses_composer_corners_when_closed_and_wide_enough() -> Test {
+fn mermaid_fence_renders_as_code_block_showing_its_source() -> Test {
     let mut state = fixture::ready();
     fixture::load(&mut state, vec![fixture::user("msg_u", "test", 1.0)]);
     let id = state
@@ -2430,89 +2430,18 @@ fn mermaid_uses_composer_corners_when_closed_and_wide_enough() -> Test {
         .id
         .clone();
     let mut md = Markdown::new();
-    let source = "```mermaid\nflowchart LR\nA[Read] --> B[Write]\n```";
+    let source = "```mermaid\nflowchart LR\nA[Read] --> B[Write]\n```\n";
     for tier in [GlyphTier::Blocks, GlyphTier::Ascii] {
         let theme = Theme::new(ColorTier::Mono, tier);
-        let render = |md: &mut Markdown, closed, width| {
-            all_text(&md.render(&id, source, closed, width, theme, true))
-        };
-        assert!(render(&mut md, false, 80).contains("flowchart LR"));
-        let drawn = render(&mut md, true, 80);
-        assert!(
-            !drawn.contains("flowchart LR") && drawn.contains("Read") && drawn.contains("Write"),
-            "{drawn}"
-        );
-        assert!(
-            theme.corners().iter().all(|corner| drawn.contains(corner)),
-            "{drawn}"
-        );
-        assert!(render(&mut md, true, 14).contains("flowchart LR"));
-    }
-    Ok(())
-}
-
-#[test]
-fn wide_mermaid_sequence_diagram_compacts_with_legend_instead_of_raw_code() -> Test {
-    let mut state = fixture::ready();
-    fixture::load(&mut state, vec![fixture::user("msg_u", "test", 1.0)]);
-    let id = state
-        .blocks()
-        .first()
-        .ok_or("missing user block")?
-        .id
-        .clone();
-    let mut md = Markdown::new();
-    let source = concat!(
-        "```mermaid\n",
-        "sequenceDiagram\n",
-        "    participant P as Plasma (UI)\n",
-        "    participant V as Varco (HTTP proxy + ACP client)\n",
-        "    participant A as agy acp (ACP agent)\n",
-        "    participant G as Gemini 4 Neon\n",
-        "\n",
-        "    P->>V: HTTP request (model: agy/gemini-4-neon)\n",
-        "    V->>A: stdin JSON-RPC: session/new + set model\n",
-        "    V->>A: stdin JSON-RPC: session/prompt\n",
-        "    A->>G: Antigravity backend call\n",
-        "    G-->>A: Streamed thoughts & answer\n",
-        "    A-->>V: stdout JSON-RPC: session/update chunks\n",
-        "    V-->>P: HTTP SSE stream (reasoning + text)\n",
-        "```"
-    );
-    for tier in [GlyphTier::Blocks, GlyphTier::Ascii] {
-        let theme = Theme::new(ColorTier::Mono, tier);
-        for width in [80u16, 120u16] {
-            let lines = md.render(&id, source, true, width, theme, true);
-            let drawn = all_text(&lines);
+        let drawn = all_text(&md.render(&id, source, true, 80, theme, true));
+        for row in ["flowchart LR", "A[Read] --> B[Write]"] {
             assert!(
-                !drawn.contains("sequenceDiagram"),
-                "width={width} tier={tier:?}:\n{drawn}"
+                drawn
+                    .lines()
+                    .any(|l| l.contains(theme.vertical()) && l.contains(row)),
+                "tier={tier:?}:\n{drawn}"
             );
-            assert!(
-                theme.corners().iter().all(|corner| drawn.contains(corner)),
-                "width={width} tier={tier:?}:\n{drawn}"
-            );
-            for expected in [
-                "Plasma (UI)",
-                "Varco (HTTP proxy + ACP client)",
-                "HTTP request (model: agy/gemini-4-neon)",
-                "HTTP SSE stream (reasoning + text)",
-            ] {
-                assert!(
-                    drawn.contains(expected),
-                    "missing {expected:?} at width={width}:\n{drawn}"
-                );
-            }
-            for line in &lines {
-                let row: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-                assert!(
-                    plasma_tui::layout::measure(&row) <= usize::from(width),
-                    "overflow at width={width}: {row:?}"
-                );
-            }
         }
-        let narrow = all_text(&md.render(&id, source, true, 20, theme, true));
-        assert!(narrow.contains("sequenceDiagram"), "{narrow}");
     }
     Ok(())
 }

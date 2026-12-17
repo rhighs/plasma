@@ -7,7 +7,7 @@ type R<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const SECTIONS: [&str; 5] = ["Start:", "Run:", "Inspect:", "Configure:", "Options:"];
 
 const COMMANDS: &[&str] = &[
-    "run", "sandbox", "ask", "acp", "doctor", "init", "config", "login", "logout", "mcp", "update",
+    "run", "sandbox", "ask", "acp", "doctor", "init", "config", "login", "logout", "mcp",
 ];
 
 fn plasma(env: &common::TestEnv, args: &[&str]) -> R<Output> {
@@ -60,12 +60,16 @@ fn all_help_pages_satisfy_layout_sections_and_clean_state() -> R {
 
     assert_eq!(text(&env, &["-h"])?, top);
     assert_eq!(text(&env, &["help"])?, top);
-    let update_help = pages
+    assert!(
+        !top.lines().any(|l| l.trim_start().starts_with("update")),
+        "--help lists update"
+    );
+    let mcp_help = pages
         .iter()
-        .find(|(c, _)| *c == "update")
+        .find(|(c, _)| *c == "mcp")
         .map(|(_, s)| s.as_str())
-        .ok_or("missing update help")?;
-    assert_eq!(text(&env, &["help", "update"])?, update_help);
+        .ok_or("missing mcp help")?;
+    assert_eq!(text(&env, &["help", "mcp"])?, mcp_help);
     let run_help = pages
         .iter()
         .find(|(c, _)| *c == "run")
@@ -78,6 +82,16 @@ fn all_help_pages_satisfy_layout_sections_and_clean_state() -> R {
     assert!(out.stdout.is_empty());
     let stderr = String::from_utf8(out.stderr)?;
     assert!(stderr.contains("unknown help topic `updaet`"), "{stderr}");
+
+    let out = plasma(&env, &["help", "update"])?;
+    assert!(!out.status.success());
+    let stderr = String::from_utf8(out.stderr)?;
+    assert!(stderr.contains("unknown help topic `update`"), "{stderr}");
+
+    let out = plasma(&env, &["update"])?;
+    assert!(!out.status.success());
+    let stderr = String::from_utf8(out.stderr)?;
+    assert!(stderr.contains("unknown argument `update`"), "{stderr}");
 
     let out = plasma(&env, &["confug", "--help"])?;
     assert_eq!(out.status.code(), Some(1));

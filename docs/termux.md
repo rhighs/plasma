@@ -22,7 +22,7 @@ Rolling builds from `main`:
 curl -fsSL https://raw.githubusercontent.com/rhighs/plasma/main/install.sh | PLASMA_CHANNEL=dev sh
 ```
 
-The installer places `plasma` in `~/.local/share/plasma/bin/plasma` and links `$PREFIX/bin/plasma` (already on Termux's `PATH`). If the latest tagged release has no Android tarball yet, `install.sh` falls back to `dev`. Run `plasma update` to upgrade later.
+The installer places `plasma` in `~/.local/share/plasma/bin/plasma` and links `$PREFIX/bin/plasma` (already on Termux's `PATH`). If the latest tagged release has no Android tarball yet, `install.sh` falls back to `dev`. Rerun the installer to upgrade later.
 
 ## Small and mobile screens
 

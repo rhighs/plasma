@@ -65,7 +65,6 @@ Tool calls execute directly without permission prompts.
 | `plasma init` | Scaffold `.plasma/config.toml` in the current directory. |
 | `plasma config` | Inspect effective settings, read or update keys in `~/.plasma/config.toml` (`get`, `set`, `unset`, `path`), or pass `--prompt` to print the assembled system prompt. |
 | `plasma doctor` | Print version, resolved paths, providers and credential status, active model, resource limits, MCP server status, and first-request token estimate. |
-| `plasma update` | Check (`--check`) or install updates from the `stable` or `dev` channel, or build from a local checkout (`--source <dir>`). |
 
 See [settings](settings.md) for file locations, `PLASMA_MODEL`, and environment variables. Restart `plasma` after editing config files or environment variables on disk.
 

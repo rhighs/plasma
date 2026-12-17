@@ -4,7 +4,7 @@ use crate::paint::Paint;
 
 pub const USAGE: &str = "usage: plasma config get <key> | set <key> <value> | unset <key> | path";
 
-const KEYS: [&str; 18] = [
+const KEYS: [&str; 17] = [
     "model",
     "image_model",
     "sandbox.image",
@@ -13,7 +13,6 @@ const KEYS: [&str; 18] = [
     "web.search.provider",
     "web.search.key_env",
     "web.search.url",
-    "update.channel",
     "resources.enabled",
     "resources.host.memory",
     "resources.host.cpu",
@@ -59,10 +58,6 @@ fn literal(key: &str, val: &str) -> Result<String, String> {
         "sandbox.image" if !plasma_tools::docker::valid_image_ref(val) => {
             Err("sandbox.image needs a Docker image reference".into())
         }
-        "update.channel" => match val {
-            "stable" | "dev" => Ok(format!("\"{val}\"")),
-            _ => Err(format!("{key} is stable or dev")),
-        },
         _ if val.is_empty() => Err(format!("{key} needs a value")),
         _ => Ok(plasma_kernel::config_edit::escape_toml_string(val)),
     }
@@ -280,12 +275,9 @@ mod tests {
     }
 
     #[test]
-    fn literal_validates_booleans_channels_and_escapes_strings()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn literal_validates_booleans_and_escapes_strings() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(literal("web.allow_private", "true")?, "true");
         assert!(literal("web.allow_private", "yes").is_err());
-        assert_eq!(literal("update.channel", "dev")?, "\"dev\"");
-        assert!(literal("update.channel", "nightly").is_err());
         assert!(literal("model", "").is_err());
 
         let raw = "a\nb\rc\td\\e\"f\u{0008}\u{000C}\u{0000}\u{001B}\u{007F}g";

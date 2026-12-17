@@ -29,9 +29,6 @@ max_concurrent = 16                     # max concurrent subagents across sessio
 # fast = "openai/gpt-5.4-mini"          # optional model for subagents spawned with model = "fast"
 # strong = "openai/gpt-5.4-pro"         # optional model for subagents spawned with model = "strong"
 
-[update]
-channel = "stable"                      # release track for `plasma update`: "stable" or "dev"
-
 [resources]
 enabled = false                         # off by default; also editable live in /settings
 
@@ -116,20 +113,11 @@ Resource governance is orthogonal to sandboxing and disabled by default (`[resou
 
 Plasma does not import history from the legacy `kernel.db` SQLite file. When a data directory contains that file but no current Plasma store, Plasma refuses to initialize an empty store over it. Keep the original file unchanged and use the Plasma version that created it to open that history; do not point a newer version at the same directory to start fresh. Copy the file to a separate backup before any manual recovery attempt. A future importer should be used only after it can verify and preserve the source database.
 
-### Updates
-
-`plasma update [--channel stable|dev] [--check] [--source <dir>]` updates the installed binary explicitly in the foreground (Plasma never auto-updates in the background):
-
-- `stable`: tagged `vX.Y.Z` releases (`/releases/latest`).
-- `dev` (alias `latest`): rolling builds from `main` (`/releases/tags/dev`).
-
-Channel priority: `--channel` flag, then `[update] channel` in `~/.plasma/config.toml` (also editable via `plasma config set update.channel dev`), then the active binary's build type (`-dev.` builds track `dev`, tagged builds track `stable`). Project configs cannot set `[update]`. Downloads verify SHA-256 against `checksums.txt`, codesign on macOS, and swap atomically into `$PLASMA_INSTALL_DIR/plasma` (default `~/.local/share/plasma/bin/plasma`) with a symlink at `$PLASMA_BIN_DIR/plasma` (default `~/.local/bin/plasma`, or `$PREFIX/bin/plasma` on Termux). Pass `--source <repo-dir>` to build and swap atomically from a clean local git clone.
-
 ## Project layers: `.plasma/`
 
 Every `.plasma/` folder from `~/.plasma` down to your working directory stacks outermost first (`~/.plasma`, `~/code/.plasma`, `~/code/app/.plasma`). Run `plasma init` to generate a commented template `.plasma/config.toml` (run it in `~` for your global config). The project root is the innermost directory below `~` containing `.plasma/`, or else your working directory. Any `.plasma/` owned by another OS user (such as `/tmp/.plasma`) is skipped.
 
-Project `.plasma/config.toml` layers apply directly, including `[mcp.<name>]` and `[web]` settings. User-only sections (`[providers]`, `[resources]`, `[sandbox]`, `[tui]`, and `[update]`) load strictly from `~/.plasma/config.toml`.
+Project `.plasma/config.toml` layers apply directly, including `[mcp.<name>]` and `[web]` settings. User-only sections (`[providers]`, `[resources]`, `[sandbox]`, and `[tui]`) load strictly from `~/.plasma/config.toml`.
 
 | File in layer | Merging behavior |
 | --- | --- |

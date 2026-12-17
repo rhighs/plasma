@@ -19,16 +19,30 @@ fn config_set_preserves_multiline_values_that_look_like_settings() -> R {
     let home = env.home();
     std::fs::create_dir(home.join(".plasma"))?;
     let file = home.join(".plasma/config.toml");
-    let seed = "image_model = \"\"\"\nmodel = \"alpha/beta\"\n\"\"\"\n[mcp.demo]\ncommand = 'fake'\nargs = ['''\n[update]\nchannel = \"dev\"\n''']\n";
+    let seed = "image_model = \"\"\"\nmodel = \"alpha/beta\"\n\"\"\"\n[mcp.demo]\ncommand = 'fake'\nargs = ['''\n[web.search]\nprovider = \"brave\"\n''']\n";
     std::fs::write(&file, seed)?;
     let before: toml::Table = toml::from_str(seed)?;
-    for (key, val) in [("model", "openai/gpt-5"), ("update.channel", "stable")] {
+    for (key, val) in [("model", "openai/gpt-5"), ("web.search.provider", "none")] {
         plasma(&env, &["config", "set", key, val], &[])?;
         assert_eq!(plasma(&env, &["config", "get", key], &[])?.trim(), val);
     }
     let after: toml::Table = toml::from_str(&std::fs::read_to_string(file)?)?;
     assert_eq!(after["image_model"], before["image_model"]);
     assert_eq!(after["mcp"], before["mcp"]);
+    Ok(())
+}
+
+#[test]
+fn legacy_global_update_table_still_loads() -> R {
+    let env = common::TestEnv::new()?;
+    let home = env.home();
+    std::fs::create_dir(home.join(".plasma"))?;
+    std::fs::write(
+        home.join(".plasma/config.toml"),
+        "model = \"openai/gpt-5\"\n[update]\nchannel = \"dev\"\n",
+    )?;
+    let report = plasma(&env, &["config"], &[])?;
+    assert!(report.contains("openai/gpt-5"), "{report}");
     Ok(())
 }
 

@@ -68,7 +68,6 @@ Or authenticate from the shell with `plasma login <provider>`. Sessions, credent
 plasma -c
 plasma --session <id>
 plasma doctor
-plasma update
 plasma run "Summarize the changes in this checkout"
 plasma ask "What does this project do?"
 ```
@@ -102,7 +101,7 @@ plasma init
 plasma config
 ```
 
-Settings layer from `~/.plasma/` to `.plasma/config.toml`. Project config applies MCP servers, `[web]`, skills, and prompt files; `[providers]`, `[resources]`, `[sandbox]`, `[tui]`, and `[update]` stay global. Tool calls run without permission prompts; see [settings](docs/settings.md).
+Settings layer from `~/.plasma/` to `.plasma/config.toml`. Project config applies MCP servers, `[web]`, skills, and prompt files; `[providers]`, `[resources]`, `[sandbox]`, and `[tui]` stay global. Tool calls run without permission prompts; see [settings](docs/settings.md).
 
 ## Documentation
 
