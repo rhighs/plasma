@@ -5,7 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use common::{Res, call, config, events, gateway, gateway_with, post, read_request, upstream};
+use common::{
+    Res, call, config, events, gateway, gateway_with, post, post_timed, read_request, upstream,
+    upstream_paced, upstream_status,
+};
 use plasma_gateway::{Api, Config, serve, serve_on};
 use plasma_provider::{Auth, Provider, Reasoning, Wire};
 use serde_json::{Value, json};
@@ -595,5 +598,163 @@ async fn pre_stream_overload_returns_429_or_529() -> Res {
     assert_eq!(status, 529, "{body}");
     let v: Value = serde_json::from_str(&body)?;
     assert_eq!(v["error"]["type"], "overloaded_error");
+    Ok(())
+}
+
+const REASONING_SSE: &str =
+    "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"thinking\"}}]}\n\n";
+const TEXT_SSE: &str = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"done\"}}]}\n\n";
+const FINISH_SSE: &str = "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n";
+const GAP: Duration = Duration::from_secs(18);
+
+fn joined(chunks: &[(Duration, String)]) -> String {
+    chunks.iter().map(|(_, c)| c.as_str()).collect()
+}
+
+fn named(body: &str) -> Vec<(String, Value)> {
+    events(body)
+        .into_iter()
+        .filter(|(name, data)| !name.is_empty() || !data.is_null())
+        .collect()
+}
+
+#[tokio::test]
+async fn responses_stream_stays_alive_through_long_reasoning() -> Res {
+    let base = upstream_paced(vec![
+        (Duration::ZERO, REASONING_SSE),
+        (GAP, TEXT_SSE),
+        (Duration::ZERO, FINISH_SSE),
+    ])
+    .await?;
+    let gw = gateway(Api::OpenaiResponses, &base, None).await?;
+    let (status, chunks) = post_timed(
+        &format!("{gw}/v1/responses"),
+        json!({ "model": "mock/m", "stream": true, "input": "hi" }),
+    )
+    .await?;
+    assert_eq!(status, 200);
+    let (at, first) = &chunks[0];
+    assert!(*at < Duration::from_secs(5), "first bytes after {at:?}");
+    assert!(first.contains("response.created"), "{first}");
+    assert!(first.contains("response.in_progress"), "{first}");
+    let alive = chunks
+        .iter()
+        .find(|(_, c)| c.starts_with(": keepalive"))
+        .map(|(at, _)| *at);
+    assert!(
+        alive.is_some_and(|at| at < GAP),
+        "no keepalive in gap: {chunks:?}"
+    );
+    let body = joined(&chunks);
+    let evs = named(&body);
+    let (name, last) = evs.last().ok_or("no events")?;
+    assert_eq!(name, "response.completed", "{body}");
+    assert_eq!(last["response"]["status"], "completed");
+    assert_eq!(
+        last["response"]["output"][0]["content"][0]["text"], "done",
+        "{body}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn silent_upstream_gets_keepalives_in_every_dialect() -> Res {
+    let base = upstream_paced(vec![(GAP, TEXT_SSE), (Duration::ZERO, FINISH_SSE)]).await?;
+    let gw_chat = format!(
+        "{}/v1/chat/completions",
+        gateway(Api::OpenaiChat, &base, None).await?
+    );
+    let gw_anth = format!(
+        "{}/v1/messages",
+        gateway(Api::Anthropic, &base, None).await?
+    );
+    let gw_resp = format!(
+        "{}/v1/responses",
+        gateway(Api::OpenaiResponses, &base, None).await?
+    );
+    let (chat, anth, resp) = tokio::join!(
+        post_timed(
+            &gw_chat,
+            json!({ "model": "mock/m", "stream": true, "messages": [{ "role": "user", "content": "hi" }] }),
+        ),
+        post_timed(
+            &gw_anth,
+            json!({ "model": "mock/m", "max_tokens": 16, "stream": true, "messages": [{ "role": "user", "content": "hi" }] }),
+        ),
+        post_timed(
+            &gw_resp,
+            json!({ "model": "mock/m", "stream": true, "input": "hi" }),
+        ),
+    );
+    for (dialect, res) in [("chat", chat?), ("anthropic", anth?), ("responses", resp?)] {
+        let (status, chunks) = res;
+        assert_eq!(status, 200, "{dialect}");
+        let (at, _) = &chunks[0];
+        assert!(*at < GAP, "{dialect}: first bytes after {at:?}");
+        let body = joined(&chunks);
+        assert!(body.contains("done"), "{dialect}: {body}");
+        let evs = named(&body);
+        match dialect {
+            "chat" => {
+                assert!(body.starts_with(": keepalive\n\n"), "{body}");
+                assert!(body.ends_with("data: [DONE]\n\n"), "{body}");
+            }
+            "anthropic" => {
+                let names: Vec<&str> = evs.iter().map(|(n, _)| n.as_str()).collect();
+                assert_eq!(names[..2], ["message_start", "ping"], "{body}");
+                assert_eq!(names.last(), Some(&"message_stop"), "{body}");
+            }
+            _ => {
+                assert_eq!(evs[0].0, "response.created", "{body}");
+                assert_eq!(evs[1].0, "response.in_progress", "{body}");
+                assert_eq!(
+                    evs.last().map(|(n, _)| n.as_str()),
+                    Some("response.completed"),
+                    "{body}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn upstream_auth_failures_map_to_bad_gateway_in_every_dialect() -> Res {
+    for status in [401u16, 403] {
+        let base =
+            upstream_status(status, "{\"error\":{\"message\":\"bad upstream key\"}}").await?;
+        for api in [Api::OpenaiChat, Api::Anthropic, Api::OpenaiResponses] {
+            let gw = gateway(api, &base, None).await?;
+            for stream in [false, true] {
+                let (url, payload) = match api {
+                    Api::OpenaiChat => (
+                        format!("{gw}/v1/chat/completions"),
+                        json!({ "model": "mock/m", "stream": stream, "messages": [{ "role": "user", "content": "hi" }] }),
+                    ),
+                    Api::Anthropic => (
+                        format!("{gw}/v1/messages"),
+                        json!({ "model": "mock/m", "max_tokens": 16, "stream": stream, "messages": [{ "role": "user", "content": "hi" }] }),
+                    ),
+                    Api::OpenaiResponses => (
+                        format!("{gw}/v1/responses"),
+                        json!({ "model": "mock/m", "stream": stream, "input": "hi" }),
+                    ),
+                };
+                let ctx = format!("{} stream={stream} upstream={status}", api.as_str());
+                let (got, body) = post(&url, payload).await?;
+                assert_eq!(got, 502, "{ctx}: {body}");
+                let v: Value = serde_json::from_str(&body)?;
+                assert_eq!(v["error"]["type"], "api_error", "{ctx}: {body}");
+                let msg = v["error"]["message"].as_str().unwrap_or("");
+                assert!(
+                    msg.starts_with(&format!(
+                        "upstream provider rejected credentials (HTTP {status})"
+                    )),
+                    "{ctx}: {msg}"
+                );
+                assert!(msg.contains("bad upstream key"), "{ctx}: {msg}");
+            }
+        }
+    }
     Ok(())
 }

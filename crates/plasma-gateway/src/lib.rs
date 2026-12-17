@@ -36,6 +36,7 @@ const IDLE: Duration = Duration::from_secs(120);
 const HEADER_TIMEOUT: Duration = Duration::from_secs(30);
 const BODY_TIMEOUT: Duration = Duration::from_secs(30);
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
+const KEEPALIVE: Duration = Duration::from_secs(15);
 
 type Body = UnsyncBoxBody<Bytes, Infallible>;
 
@@ -338,6 +339,9 @@ fn is_json_content_type(h: &HeaderMap) -> bool {
 
 fn status_of(e: &Error, api: Api) -> u16 {
     match e {
+        Error::Http {
+            status: 401 | 403, ..
+        } => 502,
         Error::Http { status, .. } if (400..600).contains(status) => *status,
         Error::Timeout(_) => 504,
         Error::Overloaded(msg) => {
@@ -365,6 +369,11 @@ fn error_message(e: &Error) -> String {
             "upstream authentication failed".into()
         }
         Error::Config { msg, .. } => format!("invalid provider configuration: {msg}"),
+        Error::Http {
+            status: status @ (401 | 403),
+            body,
+            ..
+        } => format!("upstream provider rejected credentials (HTTP {status}): {body}"),
         other => other.to_string(),
     }
 }
@@ -650,9 +659,11 @@ impl Gateway {
             return json_response(200, &self.api.reply(&shown, &reply));
         }
         let mut enc = self.api.encoder(&shown, inbound.include_usage);
+        let mut idle = pin!(tokio::time::sleep(KEEPALIVE));
         let first = loop {
             let item = tokio::select! {
                 () = cancel.cancelled() => return self.failure(503, "server shutting down"),
+                () = &mut idle => break enc.keepalive(),
                 next = upstream.next() => next,
             };
             match item {
@@ -678,17 +689,20 @@ impl Gateway {
             if !sent {
                 return;
             }
+            let mut idle = pin!(tokio::time::sleep(KEEPALIVE));
             loop {
                 let next = tokio::select! {
                     biased;
                     () = cancel.cancelled() => return,
                     () = tx.closed() => return,
-                    next = upstream.next() => next,
+                    () = &mut idle => None,
+                    next = upstream.next() => Some(next),
                 };
                 let (chunk, last) = match next {
-                    Some(Ok(d)) => (enc.delta(d), false),
-                    Some(Err(e)) => (enc.fail(status_of(&e, api), &error_message(&e)), true),
-                    None => (enc.end(), true),
+                    None => (enc.keepalive(), false),
+                    Some(Some(Ok(d))) => (enc.delta(d), false),
+                    Some(Some(Err(e))) => (enc.fail(status_of(&e, api), &error_message(&e)), true),
+                    Some(None) => (enc.end(), true),
                 };
                 if !chunk.is_empty() {
                     let sent = tokio::select! {
@@ -699,6 +713,7 @@ impl Gateway {
                     if !sent {
                         return;
                     }
+                    idle.as_mut().reset(tokio::time::Instant::now() + KEEPALIVE);
                 }
                 if last {
                     return;

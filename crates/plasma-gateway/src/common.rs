@@ -83,6 +83,8 @@ impl Reply {
     }
 }
 
+pub(crate) const KEEPALIVE_COMMENT: &str = ": keepalive\n\n";
+
 pub(crate) enum Encoder {
     Chat(crate::chat::Enc),
     Anthropic(crate::anthropic::Enc),
@@ -103,6 +105,14 @@ impl Encoder {
             Self::Chat(e) => e.end(),
             Self::Anthropic(e) => e.end(),
             Self::Responses(e) => e.end(),
+        }
+    }
+
+    pub fn keepalive(&mut self) -> String {
+        match self {
+            Self::Chat(_) => KEEPALIVE_COMMENT.to_owned(),
+            Self::Anthropic(e) => e.keepalive(),
+            Self::Responses(e) => e.keepalive(),
         }
     }
 
