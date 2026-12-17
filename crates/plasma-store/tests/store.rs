@@ -1,3 +1,5 @@
+use std::io::Write;
+
 use plasma_store::{
     Error, Message, NewEvent, Reader, Session, SessionRecovery, Store, Tail, input, kind,
 };
@@ -79,6 +81,85 @@ fn failed_batch_writes_nothing() -> R {
     let next = store.append(vec![ev("e5", "s1", kind::SESSION_UPDATED, json!({}))])?;
     assert_eq!(next[0].aggregate_seq, 1);
     assert_eq!(next[0].stream_seq, head + 1);
+    Ok(())
+}
+
+#[test]
+fn append_after_a_crashed_write_keeps_stream_seqs_unique() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut s1 = Store::open(dir.path())?;
+    s1.append(vec![created("e1", "a")])?;
+    let s2 = Store::open(dir.path())?;
+
+    let path = plasma_store::aggregate_path(dir.path(), "a");
+    let text = std::fs::read_to_string(&path)?;
+    let mut orphan: Value = serde_json::from_str(text.lines().next().ok_or("no line")?)?;
+    orphan["stream_seq"] = json!(2);
+    orphan["id"] = json!("orphan");
+    orphan["aggregate_seq"] = json!(1);
+    orphan["kind"] = json!(kind::SESSION_UPDATED);
+    orphan["data"] = json!({ "title": "crashed" });
+    let mut file = std::fs::OpenOptions::new().append(true).open(&path)?;
+    writeln!(file, "{orphan}")?;
+    drop(file);
+
+    let next = s1.append(vec![created("e2", "b")])?;
+    assert_eq!(next[0].stream_seq, 3);
+
+    let check = |r: &Reader| -> R {
+        let Tail::Events(tail) = r.events_after(0, 100)? else {
+            panic!("expected events");
+        };
+        let got: Vec<(i64, &str)> = tail.iter().map(|e| (e.stream_seq, e.id.as_str())).collect();
+        assert_eq!(got, vec![(1, "e1"), (2, "orphan"), (3, "e2")]);
+        assert_eq!(r.aggregate("a")?.len(), 2);
+        assert_eq!(r.aggregate("b")?.len(), 1);
+        Ok(())
+    };
+    check(&s1.reader()?)?;
+    drop(s1);
+    drop(s2);
+    let mut store = Store::open(dir.path())?;
+    check(&store.reader()?)?;
+    let next = store.append(vec![created("e3", "c")])?;
+    assert_eq!(next[0].stream_seq, 4);
+    Ok(())
+}
+
+#[test]
+fn a_batch_that_fails_partway_leaves_nothing_and_can_be_retried() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    store.append(vec![created("e1", "a")])?;
+    let reader = store.reader()?;
+    let before = state(&reader)?;
+    let a_path = plasma_store::aggregate_path(dir.path(), "a");
+    let a_len = std::fs::metadata(&a_path)?.len();
+    let blocker = plasma_store::aggregate_path(dir.path(), "b");
+    std::fs::create_dir(&blocker)?;
+
+    let batch = || {
+        vec![
+            ev("e2", "a", kind::SESSION_UPDATED, json!({ "title": "x" })),
+            created("e3", "b"),
+        ]
+    };
+    assert!(matches!(store.append(batch()), Err(Error::Io(_))));
+    assert_eq!(std::fs::metadata(&a_path)?.len(), a_len);
+    assert_eq!(reader.head()?, 1);
+    assert_eq!(state(&reader)?, before);
+
+    std::fs::remove_dir(&blocker)?;
+    let done = store.append(batch())?;
+    let seqs: Vec<i64> = done.iter().map(|e| e.stream_seq).collect();
+    assert_eq!(seqs, vec![2, 3]);
+    assert_eq!(reader.aggregate("a")?.len(), 2);
+    drop(reader);
+    drop(store);
+    let r = Reader::open_read_only(dir.path())?;
+    assert_eq!(r.head()?, 3);
+    assert_eq!(r.aggregate("a")?.len(), 2);
+    assert_eq!(r.aggregate("b")?.len(), 1);
     Ok(())
 }
 
