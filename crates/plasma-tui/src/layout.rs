@@ -690,8 +690,8 @@ fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool, theme: Theme
     if let Some(resources) = input.resources {
         append_governor_stats(&mut segments, resources, narrow);
     }
-    if let Some(goal) = input.goal {
-        segments.push(goal_segment(goal));
+    if let Some(goal) = input.goal.and_then(goal_segment) {
+        segments.push(goal);
     }
     segments
 }
@@ -1017,20 +1017,19 @@ fn fit_segment_parts(parts: &[SegmentPart], room: usize, overflow: &str) -> Vec<
     out
 }
 
-fn goal_segment(goal: &GoalFooter) -> Segment {
-    let (label, role) = match goal.state {
-        GoalState::Active => ("goal active", TextRole::Running),
-        GoalState::Paused => ("goal active", TextRole::Waiting),
-        GoalState::Done => ("goal achieved", TextRole::Done),
+fn goal_segment(goal: &GoalFooter) -> Option<Segment> {
+    let role = match goal.state {
+        GoalState::Active => TextRole::Running,
+        GoalState::Paused => TextRole::Waiting,
+        GoalState::Done => return None,
     };
-    Segment::plain(SegmentKind::Goal, label, role)
+    Some(Segment::plain(SegmentKind::Goal, "goal active", role))
 }
 
 pub fn goal_area(status: Rect, goal: Option<&GoalFooter>) -> Rect {
     let width = goal
-        .map_or(0, |goal| {
-            u16::try_from(measure(&goal_segment(goal).text())).unwrap_or(0)
-        })
+        .and_then(goal_segment)
+        .map_or(0, |seg| u16::try_from(measure(&seg.text())).unwrap_or(0))
         .min(status.width);
     Rect::new(status.right() - width, status.y, width, status.height)
 }

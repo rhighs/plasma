@@ -125,7 +125,7 @@ Status rendering uses one breakpoint (`NARROW_WIDTH = 60`, `layout::fitted_segme
 
 1. Below 60 columns, effort, cost, directory/branch, and `calls expanded` are omitted. Primary fields remain (`Model` without its `<provider>/` prefix, `N subagent(s)`, `N bg`, `N waiting`, `N question(s)`, connection/`new output`, `M queued` when the resource governor has queued commands, and active goal), along with compact `ctx N%`, host `cpu`/`ram`/bare disk (`39G free`), and `gov on` / `gov N run` when space permits. At 60 columns and above, all fields participate.
 2. When a line overflows, non-primary segments drop in order: disk, RAM, CPU, idle governor (`gov on`), directory/branch, active governor (`gov N run`), context, cost, effort, then `calls expanded`.
-3. Active goals stay primary (`goal active` while active or paused, `goal achieved` when complete).
+3. Active goals stay primary (`goal active` while active or paused). Completed goals leave the footer and stay in `/goal` details and history.
 4. If primary fields still exceed width, the model segment trims or drops before other primary fields (keeping goal, subagents, and queued governor counts last), and any remaining overflow clips cleanly with the overflow marker (`→` or `>`).
 
 Status lines and code lines never wrap (code clips with the overflow marker). Prose wraps cleanly at grapheme boundaries so multi-byte CJK characters and emoji clusters never split.
