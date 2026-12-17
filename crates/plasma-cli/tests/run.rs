@@ -322,6 +322,74 @@ fn continue_finds_the_project_after_199_and_200_newer_sessions_elsewhere() -> R 
     Ok(())
 }
 
+fn resume_line(o: &Output) -> R<String> {
+    Ok(err(o)
+        .lines()
+        .find(|l| l.starts_with("plasma -s "))
+        .ok_or_else(|| format!("missing resume line: {}", err(o)))?
+        .to_owned())
+}
+
+#[test]
+fn continue_with_archived_resumes_an_archived_session() -> R {
+    let fake = provider(vec![Step::Text("one"), Step::Text("two")])?;
+    let env = Env::new(&fake)?;
+    let first = env.run(&["--archived", "x"])?;
+    assert_eq!(first.status.code(), Some(0), "{}", err(&first));
+    let plain = env.run(&["-c", "y"])?;
+    assert!(!plain.status.success());
+    assert!(
+        err(&plain).contains("no session to continue"),
+        "{}",
+        err(&plain)
+    );
+    let next = env.run(&["--archived", "-c", "y"])?;
+    assert_eq!(next.status.code(), Some(0), "{}", err(&next));
+    assert_eq!(resume_line(&next)?, resume_line(&first)?);
+    assert_eq!(
+        plasma_store::Reader::open(&env.data_dir())?
+            .sessions()?
+            .val
+            .len(),
+        1
+    );
+    Ok(())
+}
+
+#[test]
+fn a_worktree_missing_the_dir_subdirectory_is_removed() -> R {
+    let fake = provider(vec![Step::Text("unused")])?;
+    let env = Env::new(&fake)?;
+    let w = env.test.home().join("w");
+    let git = |args: &[&str]| -> R<String> {
+        let o = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(&w)
+            .env("HOME", env.test.home())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()?;
+        if !o.status.success() {
+            return Err(String::from_utf8_lossy(&o.stderr).into_owned().into());
+        }
+        Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+    };
+    git(&["init", "-q"])?;
+    git(&["commit", "-q", "--allow-empty", "-m", "init"])?;
+    std::fs::create_dir(w.join("sub"))?;
+    let o = env.run(&["-w=t", "--dir", "sub", "go"])?;
+    assert!(!o.status.success());
+    assert!(
+        err(&o).contains("`--dir` subdirectory sub does not exist in the worktree"),
+        "{}",
+        err(&o)
+    );
+    assert_eq!(git(&["worktree", "list"])?.lines().count(), 1);
+    assert!(!env.test.home().join("w-t").exists());
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
 #[test]
 fn a_provider_failure_exits_nonzero() -> R {
     let fake = provider(vec![Step::Fail])?;
