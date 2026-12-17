@@ -464,6 +464,15 @@ impl Kernel {
                 json!({ "path": f.path, "text": f.text }),
             )
         }));
+        evs.extend(job.images.iter().enumerate().map(|(i, img)| {
+            part(
+                sid,
+                &mid,
+                &format!("image:{i}"),
+                "image",
+                json!({ "media_type": img.media_type, "data": img.data }),
+            )
+        }));
         if job.synthetic.is_none() && self.session(sid)?.title.is_empty() {
             let title: String = text
                 .lines()

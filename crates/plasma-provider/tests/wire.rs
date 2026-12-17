@@ -220,6 +220,28 @@ async fn tool_result_images_reach_every_wire() -> Test {
 }
 
 #[tokio::test]
+async fn prompt_images_reach_the_responses_wire() -> Test {
+    let mut req = request();
+    req.messages[0].parts.push(Part::Image {
+        media_type: "image/png".into(),
+        data: "iVBORw0K".into(),
+    });
+    let body = sent(Wire::OpenaiResponses, &req).await?;
+    assert_eq!(
+        body["input"][0],
+        json!({
+            "role": "user",
+            "content": [
+                { "type": "input_text", "text": "hi" },
+                { "type": "input_image", "image_url": "data:image/png;base64,iVBORw0K" },
+            ],
+        }),
+        "{body}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn chat_output_cap_field_follows_the_provider_style() -> Test {
     let path = std::env::temp_dir().join(format!("plasma-chat-cap-{}.toml", std::process::id()));
     for (name, base, style, cap, absent) in [

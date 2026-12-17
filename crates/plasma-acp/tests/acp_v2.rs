@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use agent_client_protocol_schema::v2::{
@@ -82,10 +83,14 @@ fn script_hang(partial: &str) -> Script {
     }
 }
 
-async fn start_replay(scripts: Vec<Script>) -> std::io::Result<String> {
+type Bodies = Arc<Mutex<Vec<String>>>;
+
+async fn start_replay(scripts: Vec<Script>) -> std::io::Result<(String, Bodies)> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}/v1", listener.local_addr()?);
     let mut queue = VecDeque::from(scripts);
+    let bodies = Bodies::default();
+    let seen = Arc::clone(&bodies);
     tokio::spawn(async move {
         while let Some(script) = queue.pop_front() {
             let Ok((mut sock, _)) = listener.accept().await else {
@@ -112,6 +117,9 @@ async fn start_replay(scripts: Vec<Script>) -> std::io::Result<String> {
                         })
                         .unwrap_or(0);
                     if buf.len() >= end + 4 + len {
+                        seen.lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .push(String::from_utf8_lossy(&buf[end + 4..]).into_owned());
                         break;
                     }
                 }
@@ -131,7 +139,7 @@ async fn start_replay(scripts: Vec<Script>) -> std::io::Result<String> {
             }
         }
     });
-    Ok(url)
+    Ok((url, bodies))
 }
 
 fn test_provider(base_url: String) -> Provider {
@@ -164,6 +172,7 @@ fn test_provider(base_url: String) -> Provider {
 
 struct AcpHarness {
     _data: tempfile::TempDir,
+    bodies: Bodies,
     work: tempfile::TempDir,
     kernel: Kernel,
     cancel: CancellationToken,
@@ -178,7 +187,7 @@ impl AcpHarness {
         work: tempfile::TempDir,
         scripts: Vec<Script>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let url = start_replay(scripts).await?;
+        let (url, bodies) = start_replay(scripts).await?;
         let mut cfg = Config::new(vec![test_provider(url)], data_path.join("creds"));
         cfg.model = Some("replay/test-1".into());
         cfg.effort = Effort::MEDIUM;
@@ -202,6 +211,7 @@ impl AcpHarness {
 
         Ok(Self {
             _data: tempfile::tempdir()?,
+            bodies,
             work,
             kernel,
             cancel,
@@ -244,7 +254,7 @@ impl AcpHarness {
     async fn start(scripts: Vec<Script>) -> Result<Self, Box<dyn std::error::Error>> {
         let data = tempfile::tempdir()?;
         let work = tempfile::tempdir()?;
-        let url = start_replay(scripts).await?;
+        let (url, bodies) = start_replay(scripts).await?;
         let mut cfg = Config::new(vec![test_provider(url)], data.path().join("creds"));
         cfg.model = Some("replay/test-1".into());
         cfg.effort = Effort::MEDIUM;
@@ -266,6 +276,7 @@ impl AcpHarness {
 
         Ok(Self {
             _data: data,
+            bodies,
             work,
             kernel,
             cancel,
@@ -502,6 +513,13 @@ async fn initialize_negotiates_v2_and_rejects_v1_and_batches() -> TestResult {
             .prompt
             .as_ref()
             .and_then(|p| p.embedded_context.as_ref())
+            .is_some()
+    );
+    assert!(
+        sess_cap
+            .prompt
+            .as_ref()
+            .and_then(|p| p.image.as_ref())
             .is_some()
     );
     assert!(sess_cap.mcp.is_none());
@@ -1296,7 +1314,7 @@ async fn explicit_default_model_overrides_persisted_model_selection() -> TestRes
 
     let data = tempfile::tempdir()?;
     let work = tempfile::tempdir()?;
-    let url = start_replay(vec![]).await?;
+    let (url, bodies) = start_replay(vec![]).await?;
     let mut provider = test_provider(url);
     let mut second = provider.models[0].clone();
     second.id = "test-2".into();
@@ -1325,6 +1343,7 @@ async fn explicit_default_model_overrides_persisted_model_selection() -> TestRes
 
     let mut h = AcpHarness {
         _data: data,
+        bodies,
         work,
         kernel,
         cancel,
@@ -1602,6 +1621,61 @@ async fn a_failed_delete_keeps_the_session_attached() -> TestResult {
         .await?;
     assert_ne!(prompt_resp["error"]["code"], -32002, "{prompt_resp}");
 
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_image_prompt_block_reaches_the_provider_as_an_image() -> TestResult {
+    let mut h = AcpHarness::start(vec![script_text("a red pixel")]).await?;
+    let sid = new_session(&mut h).await?;
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
+    let (resp, _) = h
+        .call(
+            3,
+            "session/prompt",
+            json!({
+                "sessionId": sid,
+                "prompt": [
+                    { "type": "text", "text": "what is this?" },
+                    { "type": "image", "mimeType": "image/png", "data": png }
+                ]
+            }),
+        )
+        .await?;
+    assert!(resp.get("error").is_none(), "prompt failed: {resp}");
+    let (_, stop) = h.drain_all_until_idle(&sid).await?;
+    assert_eq!(stop, StopReason::EndTurn);
+
+    let msgs = h.kernel.reader().await?.messages(&sid)?.val;
+    let user = msgs
+        .iter()
+        .find(|m| m.role == "user")
+        .ok_or("missing user message")?;
+    let image = user
+        .parts
+        .iter()
+        .find(|p| p.kind == "image")
+        .ok_or("image part not persisted")?;
+    assert_eq!(image.data["media_type"], "image/png");
+    assert_eq!(image.data["data"], png);
+
+    let bodies = h
+        .bodies
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let req: Value = serde_json::from_str(bodies.first().ok_or("no provider request")?)?;
+    let want = format!("data:image/png;base64,{png}");
+    let sent = req["messages"]
+        .as_array()
+        .ok_or("no messages")?
+        .iter()
+        .filter(|m| m["role"] == "user")
+        .filter_map(|m| m["content"].as_array())
+        .flatten()
+        .any(|c| c["type"] == "image_url" && c["image_url"]["url"] == want.as_str());
+    assert!(sent, "provider request lacks the image: {req}");
     h.shutdown().await;
     Ok(())
 }
