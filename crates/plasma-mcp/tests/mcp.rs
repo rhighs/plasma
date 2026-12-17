@@ -947,3 +947,42 @@ async fn an_empty_next_cursor_ends_tools_list_pagination() -> R {
     s.shutdown().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn only_opted_in_servers_keep_their_capped_instructions_in_both_eras() -> R {
+    let long = "rule ".repeat(500);
+    for modern in [false, true] {
+        let env = json!({ "modern": modern, "instructions": long });
+        let on = plasma_mcp::ServerCfg {
+            instructions: true,
+            ..stdio("on", &env)
+        };
+        let s = start(vec![on, stdio("off", &env)]).await?;
+        let got = s.instructions();
+        assert_eq!(got.len(), 1, "modern={modern}");
+        assert_eq!(got[0].0, "on");
+        assert_eq!(got[0].1.chars().count(), 2000);
+        assert!(got[0].1.starts_with("rule rule") && got[0].1.ends_with('…'));
+        assert!(s.disconnect("on").await);
+        assert!(s.instructions().is_empty());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn resource_links_are_read_and_a_failed_read_keeps_the_placeholder() -> R {
+    for modern in [false, true] {
+        let s = start(vec![stdio(
+            "fake",
+            &json!({ "modern": modern, "links": true }),
+        )])
+        .await?;
+        let out = call(&s, "mcp__fake__linked", json!({})).await?;
+        assert_eq!(
+            out,
+            "see\nresource body\n[resource link: file:///gone.txt (gone); read failed: resource not found: file:///gone.txt (code -32002)]",
+            "modern={modern}"
+        );
+    }
+    Ok(())
+}

@@ -149,6 +149,7 @@ env = { LOG = "off" }
 cwd = "."                                      # default: plasma launch directory
 tools = ["read_text_file", "list_directory"]   # optional allowlist
 timeout_s = 60                                 # per-call timeout in seconds (default 60)
+instructions = true                            # add the server's instructions to the system prompt (default false)
 enabled = true                                 # false disables an outer layer's server
 ```
 
@@ -156,7 +157,7 @@ Every server defines either `command` or `url`. Server names cannot include `__`
 
 In `env` and `headers`, `${NAME}` reads an environment variable (unset variables error naming the server) and `${file:PATH}` reads a trimmed secret from a regular mode-`0600` file (`~/` expands to home). `plasma mcp add` and `/mcp` automatically save entered secrets under `<data>/credentials` and write `${file:PATH}` into TOML.
 
-Servers connect lazily: nothing starts at launch, so a session that never needs tools spawns no MCP processes and exits at once. They connect in the background when a turn first runs, when `/mcp` opens, or on an explicit connect (shared across sessions in the process; first turns wait up to 10 s, subsequent turns up to 2 s). `plasma ask` skips MCP unless you pass `--mcp`. When tools join or leave between turns, the next request includes a brief synthetic notice naming the changes. Plasma negotiates MCP `2026-07-28` first and falls back to `initialize` revisions (`2025-11-25`, `2025-06-18`, `2025-03-26`); `plasma doctor` shows negotiated versions, tool counts, and prompt token costs. Resources, prompts, sampling, roots, elicitation, and tasks are unsupported.
+Servers connect lazily: nothing starts at launch, so a session that never needs tools spawns no MCP processes and exits at once. They connect in the background when a turn first runs, when `/mcp` opens, or on an explicit connect (shared across sessions in the process; first turns wait up to 10 s, subsequent turns up to 2 s). `plasma ask` skips MCP unless you pass `--mcp`. When tools join or leave between turns, the next request includes a brief synthetic notice naming the changes. Plasma negotiates MCP `2026-07-28` first and falls back to `initialize` revisions (`2025-11-25`, `2025-06-18`, `2025-03-26`); `plasma doctor` shows negotiated versions, tool counts, and prompt token costs. With `instructions = true`, the server's `instructions` (capped at 2,000 characters) join the system prompt while the server is connected and the agent can use at least one of its tools. Tool results that return `resource_link` blocks are read with `resources/read` (up to 8 per result); a failed read keeps the link and its error. Prompts, sampling, roots, elicitation, tasks, and resource listing are unsupported.
 
 Remote servers returning HTTP `401` with `WWW-Authenticate` appear as `needs auth`. Run `plasma mcp login <name>` (or press `l` in `/mcp`) for OAuth PKCE discovery, dynamic client registration, and loopback browser callback. Tokens bind to the exact endpoint URL and resource, store under `<data>/credentials/mcp-oauth-<name>.toml` (`0600`), and refresh automatically. Run `plasma mcp logout <name>` (or `x` in `/mcp`) to clear tokens. Servers with an explicit `Authorization` header skip OAuth.
 

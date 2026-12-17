@@ -201,6 +201,7 @@ struct Entry {
     state: Mutex<State>,
     link: Mutex<Option<Arc<Link>>>,
     protocol: Mutex<String>,
+    instructions: Mutex<Option<String>>,
     reported: AtomicBool,
     task: Mutex<Option<JoinHandle<()>>>,
     auth: Option<Arc<oauth::Auth>>,
@@ -494,6 +495,21 @@ impl Servers {
             .collect()
     }
 
+    pub fn instructions(&self) -> Vec<(String, String)> {
+        self.all()
+            .iter()
+            .filter(|e| matches!(*e.state(), State::Ready(_)))
+            .filter_map(|e| {
+                let text = e
+                    .instructions
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone()?;
+                Some((e.cfg.name.clone(), text))
+            })
+            .collect()
+    }
+
     pub fn status(&self) -> Vec<Status> {
         self.all()
             .iter()
@@ -664,6 +680,10 @@ impl Servers {
             }
             Err(other) => return Err(CallError::Failed(other.to_string())),
         };
+        let res = read_links(&link, res, e.cfg.timeout, cancel).await;
+        if cancel.is_cancelled() {
+            return Err(CallError::Cancelled);
+        }
         let text = tools::render(&res, link.modern())?;
         Ok((text, tools::images(&res)))
     }
@@ -797,6 +817,7 @@ fn entry_of(cfg: ServerCfg, creds: Option<&std::path::Path>, initial: State) -> 
         state: Mutex::new(initial),
         link: Mutex::new(None),
         protocol: Mutex::new(String::new()),
+        instructions: Mutex::new(None),
         reported: AtomicBool::new(false),
         task: Mutex::new(None),
         auth,
@@ -932,7 +953,12 @@ async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Ar
     *e.link.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&link));
     let connect_limit = e.cfg.timeout.min(CONNECT_TIMEOUT);
     let era = match negotiate(&link, connect_limit).await {
-        Ok(era) => era,
+        Ok((era, text)) => {
+            *e.instructions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = text.filter(|_| e.cfg.instructions);
+            era
+        }
         Err(f) => {
             let current = clear_link(&e, &link);
             link.close_dead().await;
@@ -1046,7 +1072,7 @@ fn pick_legacy(supported: &[String]) -> Result<(), Fail> {
     )))
 }
 
-async fn negotiate(link: &Link, limit: Duration) -> Result<Era, Fail> {
+async fn negotiate(link: &Link, limit: Duration) -> Result<(Era, Option<String>), Fail> {
     let deadline = tokio::time::Instant::now() + limit;
     let probe = (limit / 2).min(PROBE_MAX).max(Duration::from_millis(1));
     link.set_modern(true);
@@ -1066,7 +1092,7 @@ async fn negotiate(link: &Link, limit: Duration) -> Result<Era, Fail> {
                     .pointer("/capabilities/tools/listChanged")
                     .and_then(Value::as_bool)
                     == Some(true);
-                return Ok(Era::Modern { listen });
+                return Ok((Era::Modern { listen }, tools::instructions(&r)));
             }
             pick_legacy(&versions)?;
         }
@@ -1094,14 +1120,16 @@ async fn negotiate(link: &Link, limit: Duration) -> Result<Era, Fail> {
     if remaining.is_zero() {
         return Err(Fail::Timeout(limit));
     }
-    handshake(link, remaining, limit).await.map(Era::Legacy)
+    handshake(link, remaining, limit)
+        .await
+        .map(|(v, text)| (Era::Legacy(v), text))
 }
 
 async fn handshake(
     link: &Link,
     remaining: Duration,
     total_limit: Duration,
-) -> Result<String, Fail> {
+) -> Result<(String, Option<String>), Fail> {
     let deadline = tokio::time::Instant::now() + remaining;
     let init = link
         .call(
@@ -1149,7 +1177,38 @@ async fn handshake(
     if let Wire::Http(h) = &link.wire {
         h.listen();
     }
-    Ok(v.to_owned())
+    Ok((v.to_owned(), tools::instructions(&init)))
+}
+
+const LINKS_MAX: usize = 8;
+
+async fn read_links(
+    link: &Link,
+    mut res: Value,
+    limit: Duration,
+    cancel: &CancellationToken,
+) -> Value {
+    let Some(blocks) = res.get_mut("content").and_then(Value::as_array_mut) else {
+        return res;
+    };
+    let links = blocks
+        .iter_mut()
+        .filter(|b| b.get("type").and_then(Value::as_str) == Some("resource_link"))
+        .take(LINKS_MAX);
+    for b in links {
+        let Some(uri) = b.get("uri").and_then(Value::as_str).map(str::to_owned) else {
+            continue;
+        };
+        let read = link
+            .call("resources/read", json!({ "uri": uri }), cancel, limit)
+            .await;
+        match read.map(|r| r.pointer("/contents/0").cloned()) {
+            Ok(Some(c)) => *b = json!({ "type": "resource", "resource": c }),
+            Ok(None) => b["readError"] = json!("no contents"),
+            Err(f) => b["readError"] = json!(f.to_string()),
+        }
+    }
+    res
 }
 
 async fn subscribe(link: &Link, changed: &mpsc::UnboundedSender<()>) {
@@ -1227,6 +1286,7 @@ mod lazy_tests {
             },
             tools: None,
             timeout: Duration::from_secs(5),
+            instructions: false,
         }
     }
 

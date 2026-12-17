@@ -22,6 +22,7 @@ pub struct File {
     pub enabled: Option<bool>,
     pub tools: Option<Vec<String>>,
     pub timeout_s: Option<u64>,
+    pub instructions: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +67,7 @@ pub struct Server {
     pub transport: Transport,
     pub tools: Option<Vec<String>>,
     pub timeout: Duration,
+    pub instructions: bool,
 }
 
 pub fn read_secret(path: &str) -> Result<String, String> {
@@ -215,6 +217,7 @@ pub fn parse_with(
         transport,
         tools: f.tools,
         timeout: Duration::from_secs(f.timeout_s.unwrap_or(DEFAULT_TIMEOUT_S).max(1)),
+        instructions: f.instructions.unwrap_or(false),
     }))
 }
 
@@ -249,6 +252,12 @@ mod tests {
             }
         );
         assert_eq!(s.timeout, Duration::from_secs(60));
+        assert!(!s.instructions);
+        let opted = File {
+            instructions: Some(true),
+            ..http(&[])
+        };
+        assert!(parse("gh", opted, &env)?.ok_or("disabled")?.instructions);
         let err = parse("gh", http(&[("Authorization", "${NOPE}")]), &env)
             .err()
             .unwrap_or_default();

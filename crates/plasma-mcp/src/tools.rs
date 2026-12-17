@@ -7,6 +7,7 @@ use crate::CallError;
 pub const PREFIX: &str = "mcp__";
 const NAME_MAX: usize = 64;
 const DESC_MAX: usize = 400;
+const INSTR_MAX: usize = 2000;
 pub const RESULT_MAX: usize = 25_000;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -90,6 +91,11 @@ fn cap(s: &str, max: usize) -> String {
     let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
     out.push('…');
     out
+}
+
+pub(crate) fn instructions(res: &Value) -> Option<String> {
+    let text = res.get("instructions").and_then(Value::as_str)?.trim();
+    (!text.is_empty()).then(|| cap(text, INSTR_MAX))
 }
 
 fn tchar(c: char) -> bool {
@@ -305,7 +311,14 @@ pub(crate) fn render(res: &Value, modern: bool) -> Result<String, CallError> {
                     s("data").len() / 4 * 3
                 )
             }
-            "resource_link" => format!("[resource link: {} ({})]", s("uri"), s("name")),
+            "resource_link" => match b.get("readError").and_then(Value::as_str) {
+                Some(err) => format!(
+                    "[resource link: {} ({}); read failed: {err}]",
+                    s("uri"),
+                    s("name")
+                ),
+                None => format!("[resource link: {} ({})]", s("uri"), s("name")),
+            },
             "resource" => {
                 let r = b.get("resource").unwrap_or(&Value::Null);
                 match r.get("text").and_then(Value::as_str) {

@@ -782,7 +782,7 @@ impl Kernel {
                 });
             }
         }
-        let system = match &self.inner.cfg.system {
+        let mut system = match &self.inner.cfg.system {
             Some(s) => s.clone(),
             None => {
                 let env = prompt::Env::detect(Path::new(&s0.directory)).map_err(Error::Config)?;
@@ -794,6 +794,12 @@ impl Kernel {
                 p
             }
         };
+        for (server, text) in self.inner.mcp.instructions() {
+            let owned = format!("{}{server}__", plasma_mcp::PREFIX);
+            if tools.iter().any(|t| t.name.starts_with(&owned)) {
+                system.push_str(&format!("\n\nMCP server {server} instructions:\n{text}"));
+            }
+        }
         Ok((system, tools))
     }
 

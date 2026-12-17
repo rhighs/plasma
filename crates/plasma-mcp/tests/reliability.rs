@@ -47,6 +47,7 @@ fn sh_cfg(name: &str, script: &str, timeout: Duration) -> ServerCfg {
         },
         tools: None,
         timeout,
+        instructions: false,
     }
 }
 
@@ -59,6 +60,7 @@ fn http_server_cfg(name: &str, url: &str, timeout: Duration) -> ServerCfg {
         },
         tools: None,
         timeout,
+        instructions: false,
     }
 }
 

@@ -259,6 +259,7 @@ mod tests {
             },
             tools: None,
             timeout: Duration::from_secs(1),
+            instructions: false,
         });
         cfg
     }
