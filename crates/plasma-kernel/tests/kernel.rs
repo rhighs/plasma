@@ -2402,16 +2402,30 @@ async fn an_interrupted_partial_tool_call_is_sent_with_an_object_input() -> Test
     Ok(())
 }
 
-async fn notified(
+async fn until_stored<T>(
     rx: &mut broadcast::Receiver<Signal>,
-    sid: &str,
-) -> Result<Event, Box<dyn std::error::Error>> {
-    loop {
-        let e = until_in(rx, sid, kind::PROMPT_QUEUED).await?;
-        if e.data["request_id"].as_str().is_some() && e.data["metadata"]["source"] == "task" {
-            return Ok(e);
+    mut f: impl AsyncFnMut() -> Result<Option<T>, Error>,
+) -> Result<T, Box<dyn std::error::Error>> {
+    let wait = async {
+        loop {
+            if let Some(v) = f().await? {
+                return Ok::<_, Box<dyn std::error::Error>>(v);
+            }
+            match rx.recv().await {
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(e) => return Err(e.into()),
+            }
         }
-    }
+    };
+    tokio::time::timeout(Duration::from_secs(30), wait).await?
+}
+
+async fn stored(k: &Kernel, sid: &str, want: &str) -> Result<Vec<Event>, Error> {
+    Ok(events(k, sid)
+        .await?
+        .into_iter()
+        .filter(|e| e.kind == want)
+        .collect())
 }
 
 #[tokio::test]
@@ -2456,40 +2470,45 @@ async fn queued_prompts_and_notifications_survive_a_full_queue_and_a_restart() -
     c.queue = 1;
     let (k, sid, mut rx) = open(&e, c).await?;
     k.prompt(&sid, "r1", "delegate").await?;
-    until_in(&mut rx, &sid, kind::STEP_STARTED).await?;
-    until_in(&mut rx, &sid, kind::STEP_STARTED).await?;
+    until_stored(&mut rx, async || {
+        Ok((stored(&k, &sid, kind::STEP_STARTED).await?.len() >= 2).then_some(()))
+    })
+    .await?;
     assert_eq!(k.prompt(&sid, "r2", "later").await?, Admission::Queued(1));
     release.send(()).map_err(|()| "gate closed")?;
-    let mut child = None;
-    for _ in 0..2 {
-        let Signal::Durable(req) = until(&mut rx, kind::REQUEST_OPENED).await? else {
-            return Err("live request".into());
+    let child = until_stored(&mut rx, async || {
+        let Some(t) = k.tasks(&sid).await?.into_iter().next() else {
+            return Ok(None);
         };
-        if req.aggregate_id != sid {
-            child = Some(request_id(&req.data)?);
+        if stored(&k, &sid, kind::REQUEST_OPENED).await?.is_empty() {
+            return Ok(None);
         }
-    }
-    assert!(k.reply(
-        &child.ok_or("no child request")?,
-        Reply::Answer(json!({"child?": "ok"}))
-    ));
-    notified(&mut rx, &sid).await?;
+        let req = stored(&k, &t.session_id, kind::REQUEST_OPENED).await?;
+        Ok(req
+            .first()
+            .and_then(|r| r.data["request_id"].as_str())
+            .map(str::to_owned))
+    })
+    .await?;
+    assert!(k.reply(&child, Reply::Answer(json!({"child?": "ok"}))));
+    until_stored(&mut rx, async || {
+        let q = stored(&k, &sid, kind::PROMPT_QUEUED).await?;
+        Ok(q.iter()
+            .any(|e| e.data["request_id"].is_string() && e.data["metadata"]["source"] == "task")
+            .then_some(()))
+    })
+    .await?;
     k.shutdown().await;
     drop(k);
 
     let (url, _) = serve(vec![text("first"), text("noted")]).await?;
     let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let wait = async {
-        loop {
-            let msgs = k.reader().await?.messages(&sid)?.val;
-            let t = texts(&msgs);
-            if t.last() == Some(&("assistant".into(), "noted".into())) {
-                return Ok::<_, Error>(t);
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    };
-    let t = tokio::time::timeout(Duration::from_secs(10), wait).await??;
+    let mut rx = k.subscribe();
+    let t = until_stored(&mut rx, async || {
+        let t = texts(&k.reader().await?.messages(&sid)?.val);
+        Ok((t.last() == Some(&("assistant".into(), "noted".into()))).then_some(t))
+    })
+    .await?;
     let user: Vec<&String> = t
         .iter()
         .filter(|(r, _)| r == "user")
