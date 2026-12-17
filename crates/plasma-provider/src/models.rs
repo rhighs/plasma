@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::effort::{self, Levels, Source, Think};
 use crate::error::Error;
-use crate::provider::{Auth, Key, Provider, Wire};
+use crate::provider::{Auth, Key, Price, Provider, Wire};
 use crate::stream::{
     AnthropicEndpoint, anthropic_headers, authorize, endpoint_url, endpoint_url_with_query,
     read_capped_text, root_url,
@@ -16,12 +16,13 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_PAGES: usize = 50;
 const OLLAMA_CONCURRENCY: usize = 8;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Listed {
     pub id: String,
     pub context: Option<u32>,
     pub output: Option<u32>,
     pub levels: Option<Levels>,
+    pub price: Option<Price>,
 }
 
 pub async fn discover(
@@ -149,6 +150,7 @@ async fn fetch(
                                 &m["top_provider"]["max_completion_tokens"],
                             )?;
                             l.levels = effort::openrouter(m);
+                            l.price = openrouter_price(&m["pricing"]);
                             Some(l)
                         }),
                 );
@@ -415,6 +417,23 @@ fn listed(id: &Value, context: &Value, output: &Value) -> Option<Listed> {
         context: n(context),
         output: n(output),
         levels: None,
+        price: None,
+    })
+}
+
+fn openrouter_price(v: &Value) -> Option<Price> {
+    let per_million = |k: &str| {
+        v[k].as_str()
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .or_else(|| v[k].as_f64())
+            .filter(|n| n.is_finite() && *n >= 0.0)
+            .map(|n| n * 1e6)
+    };
+    Some(Price {
+        input: per_million("prompt")?,
+        output: per_million("completion")?,
+        cache_read: per_million("input_cache_read").unwrap_or_default(),
+        cache_write: per_million("input_cache_write").unwrap_or_default(),
     })
 }
 
@@ -451,6 +470,7 @@ fn google_oauth_models() -> Vec<Listed> {
                 think: Some(Think::Adaptive),
                 source: Source::Api,
             }),
+            price: None,
         })
         .collect()
 }
@@ -499,7 +519,8 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::fetch;
-    use crate::provider::{Auth, Provider, Wire};
+    use crate::effort;
+    use crate::provider::{Auth, Discovery, Model, Price, Provider, Wire};
 
     async fn serve(routes: Vec<(&'static str, Value)>) -> std::io::Result<String> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -610,6 +631,93 @@ mod tests {
         let got = fetch(&http, &ant, None, "api.anthropic.com").await?;
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].id, "claude-sonnet-4-6");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn openrouter_pricing_fills_in_cost_unless_configured_and_survives_a_restart()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let tools = json!(["tools"]);
+        let url = serve(vec![(
+            "GET /api/v1/models",
+            json!({ "total_count": 4, "data": [
+                { "id": "a/cached", "supported_parameters": tools, "pricing": {
+                    "prompt": "0.000003", "completion": "0.000015",
+                    "input_cache_read": "0.0000003", "input_cache_write": "0.00000375" } },
+                { "id": "b/plain", "supported_parameters": tools, "pricing": {
+                    "prompt": "0.0000005", "completion": "0.0000015" } },
+                { "id": "openrouter/auto", "supported_parameters": tools, "pricing": {
+                    "prompt": "-1", "completion": "-1" } },
+                { "id": "c/unpriced", "supported_parameters": tools },
+            ] }),
+        )])
+        .await?;
+        let mut c = Provider {
+            name: "or-price".into(),
+            wire: Wire::OpenaiChat,
+            base_url: format!("{url}/api/v1"),
+            auth: Auth::None,
+            headers: Vec::new(),
+            models: Vec::new(),
+            reasoning: crate::Reasoning {
+                discovery: Discovery::None,
+                ..crate::Reasoning::default()
+            },
+        };
+        let http = crate::http_client()?;
+        let got = fetch(&http, &c, None, "openrouter.ai").await?;
+        let close = |p: Option<Price>, want: [f64; 4]| {
+            p.is_some_and(|p| {
+                [p.input, p.output, p.cache_read, p.cache_write]
+                    .iter()
+                    .zip(want)
+                    .all(|(x, y)| (x - y).abs() < 1e-9)
+            })
+        };
+        let by_id = |id: &str| got.iter().find(|m| m.id == id).and_then(|m| m.price);
+        assert!(close(by_id("a/cached"), [3.0, 15.0, 0.3, 3.75]));
+        assert!(close(by_id("b/plain"), [0.5, 1.5, 0.0, 0.0]));
+        assert_eq!(by_id("openrouter/auto"), None);
+        assert_eq!(by_id("c/unpriced"), None);
+
+        effort::learn(&http, &c, None, &got).await;
+        assert!(close(c.price("a/cached"), [3.0, 15.0, 0.3, 3.75]));
+        assert_eq!(c.price("openrouter/auto"), None);
+        let declared = Price {
+            input: 1.0,
+            output: 2.0,
+            ..Price::default()
+        };
+        c.models.push(Model {
+            id: "a/cached".into(),
+            price: Some(declared),
+            ..Model::default()
+        });
+        assert_eq!(c.price("a/cached"), Some(declared));
+        c.models.clear();
+
+        let dir = std::env::temp_dir().join(format!("plasma-or-price-{}", std::process::id()));
+        effort::save(&dir, &c);
+        effort::forget(&c);
+        assert_eq!(c.price("b/plain"), None);
+        assert!(effort::load(&dir, &c));
+        assert!(close(c.price("b/plain"), [0.5, 1.5, 0.0, 0.0]));
+
+        let file = dir.join("or-price.json");
+        let mut saved: Value = serde_json::from_str(&std::fs::read_to_string(&file)?)?;
+        saved
+            .as_object_mut()
+            .ok_or("invalid cache")?
+            .remove("prices");
+        std::fs::write(&file, saved.to_string())?;
+        effort::forget(&c);
+        assert!(
+            effort::load(&dir, &c),
+            "old caches without prices still load"
+        );
+        assert_eq!(c.price("b/plain"), None);
+        effort::drop_saved(&dir, &c);
+        let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }
 

@@ -454,6 +454,7 @@ impl Provider {
             .iter()
             .find(|m| m.id == model)
             .and_then(|m| m.price)
+            .or_else(|| crate::effort::price(self, model))
     }
 }
 
