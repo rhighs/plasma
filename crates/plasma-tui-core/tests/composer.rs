@@ -3,7 +3,7 @@ mod common;
 use common::{Test, ready};
 use plasma_protocol::CommandInfo;
 use plasma_tui_core::{
-    AppState, BlockKind, Composer, Editor, Effect, Mode, Msg, prepare_paste, update,
+    AppState, BlockKind, Composer, Editor, Effect, Mode, Msg, PASTE_LIMIT, prepare_paste, update,
 };
 use serde_json::json;
 
@@ -119,10 +119,10 @@ fn arrows_recall_history_on_one_line_and_move_on_many() {
 #[test]
 fn paste_strips_the_terminator_controls_and_normalises_cr() {
     let pasted = "\u{1b}[201~\u{1b}[Aone\r\ntwo\rthree\u{1b}[31m!\u{1b}[0m\u{1}";
-    assert_eq!(prepare_paste(pasted), "one\ntwo\nthree!");
-    assert_eq!(prepare_paste("\u{1b}[200~safe\u{1b}[201~"), "safe");
+    assert_eq!(prepare_paste(pasted).0, "one\ntwo\nthree!");
+    assert_eq!(prepare_paste("\u{1b}[200~safe\u{1b}[201~").0, "safe");
     assert_eq!(
-        prepare_paste("rm \u{202e}fdp.exe\u{2066}\u{2069}\u{200e}"),
+        prepare_paste("rm \u{202e}fdp.exe\u{2066}\u{2069}\u{200e}").0,
         "rm fdp.exe"
     );
 }
@@ -643,7 +643,17 @@ fn first_prompt_keeps_its_start_time_while_the_session_is_created() -> Test {
 #[test]
 fn prepare_paste_rejects_unicode_tag_characters() {
     let tagged = "hello\u{e0000}\u{e0001}\u{e0041}\u{e007f}world";
-    assert_eq!(prepare_paste(tagged), "helloworld");
+    assert_eq!(prepare_paste(tagged).0, "helloworld");
+}
+
+#[test]
+fn prepare_paste_reports_truncation_only_past_the_limit() {
+    let (text, truncated) = prepare_paste(&"a".repeat(PASTE_LIMIT + 10));
+    assert_eq!(text.chars().count(), PASTE_LIMIT);
+    assert!(truncated);
+    let exact = "b".repeat(PASTE_LIMIT);
+    assert_eq!(prepare_paste(&exact), (exact.clone(), false));
+    assert_eq!(prepare_paste("short"), ("short".to_string(), false));
 }
 
 #[test]

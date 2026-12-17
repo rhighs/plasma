@@ -45,13 +45,13 @@ pub struct AttachedFile {
     pub end: usize,
 }
 
-pub fn prepare_paste(input: &str) -> String {
+pub fn prepare_paste(input: &str) -> (String, bool) {
     let mut out = String::with_capacity(input.len().min(PASTE_LIMIT));
     let mut chars = input.chars().peekable();
     let mut written = 0usize;
     while let Some(ch) = chars.next() {
         if written >= PASTE_LIMIT {
-            break;
+            return (out, true);
         }
         match ch {
             '\u{1b}' => skip_escape(&mut chars),
@@ -73,7 +73,7 @@ pub fn prepare_paste(input: &str) -> String {
             }
         }
     }
-    out
+    (out, false)
 }
 
 pub fn sanitize_token(input: &str) -> String {

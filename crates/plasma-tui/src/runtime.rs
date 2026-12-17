@@ -20,8 +20,8 @@ use crate::transcript::{self, Renderer};
 use crate::wiring::{self, LaunchArgs};
 use plasma_protocol::{Client, EventClient, LocationQuery};
 use plasma_tui_core::{
-    AppState, BlockId, BlockKind, Effect, Msg, Overlay, ScreenMode, prepare_paste, surface_rows,
-    update,
+    AppState, BlockId, BlockKind, Effect, Msg, Overlay, PASTE_LIMIT, ScreenMode, prepare_paste,
+    surface_rows, update,
 };
 use ratatui::crossterm::event::{
     self, KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEventKind,
@@ -1041,7 +1041,10 @@ impl Runtime {
         if self.history_view || self.shell_view.is_some() {
             return;
         }
-        let text = prepare_paste(text);
+        let (text, notice) = paste_text(text);
+        if let Some(msg) = notice {
+            self.send(msg);
+        }
         if text.is_empty() {
             return;
         }
@@ -3184,6 +3187,15 @@ fn initial_agent_focus(panel: &agents::AgentPanel) -> Option<usize> {
     }
 }
 
+fn paste_text(text: &str) -> (String, Option<Msg>) {
+    let (text, truncated) = prepare_paste(text);
+    let notice = truncated.then(|| Msg::Notice {
+        text: format!("paste cut to {PASTE_LIMIT} characters"),
+        error: true,
+    });
+    (text, notice)
+}
+
 fn paste_into_overlay(state: &mut AppState, text: &str) -> Option<Msg> {
     let single: String = text.chars().filter(|&c| c != '\n' && c != '\r').collect();
     if single.is_empty() {
@@ -3575,6 +3587,16 @@ fn themed(theme: Theme, settings: &plasma_tui_core::Settings) -> Theme {
 mod runtime_tests {
     use super::*;
     use plasma_protocol::TaskStatus;
+
+    #[test]
+    fn an_oversized_paste_is_cut_with_an_error_notice() {
+        let (text, notice) = paste_text(&"a".repeat(PASTE_LIMIT + 1));
+        assert_eq!(text.chars().count(), PASTE_LIMIT);
+        assert!(matches!(notice, Some(Msg::Notice { error: true, .. })));
+        let (text, notice) = paste_text("hi");
+        assert_eq!(text, "hi");
+        assert!(notice.is_none());
+    }
 
     #[test]
     fn history_prepend_keeps_rows_anchored_without_reemitting_inline_history()

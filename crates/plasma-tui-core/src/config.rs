@@ -226,6 +226,14 @@ fn binding_item(value: &toml::Value) -> Option<String> {
                     parts.push(part);
                 }
             }
+            let known = [
+                "key", "name", "ctrl", "shift", "alt", "meta", "super", "hyper",
+            ];
+            for (k, v) in stroke {
+                if v.as_bool() == Some(true) && !known.contains(&k.as_str()) {
+                    parts.push(k);
+                }
+            }
             parts.push(name);
             Some(parts.join("+"))
         }
