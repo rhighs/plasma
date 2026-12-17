@@ -162,7 +162,7 @@ pub(crate) fn build(
     raw: &[Value],
     allow: Option<&[String]>,
     mirror: bool,
-) -> Result<Vec<Tool>, String> {
+) -> Vec<Tool> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for t in raw {
@@ -180,10 +180,15 @@ pub(crate) fn build(
         } else {
             Vec::new()
         };
-        let full = full_name(server, name);
-        if !seen.insert(full.clone()) {
-            return Err(format!("two tools are named {full} after sanitising"));
-        }
+        let base = full_name(server, name);
+        let full = unique(&base, &seen);
+        seen.insert(full.clone());
+        let desc = t.get("description").and_then(Value::as_str).unwrap_or("");
+        let desc = if full == base {
+            desc.to_owned()
+        } else {
+            format!("[name: {name}] {desc}")
+        };
         let mut schema = t
             .get("inputSchema")
             .filter(|s| s.is_object())
@@ -200,10 +205,7 @@ pub(crate) fn build(
         }
         out.push(Tool {
             name: full,
-            description: cap(
-                t.get("description").and_then(Value::as_str).unwrap_or(""),
-                DESC_MAX,
-            ),
+            description: cap(&desc, DESC_MAX),
             schema,
             read_only: t
                 .pointer("/annotations/readOnlyHint")
@@ -213,7 +215,22 @@ pub(crate) fn build(
             mirrors: tool_mirrors,
         });
     }
-    Ok(out)
+    out
+}
+
+fn unique(base: &str, seen: &HashSet<String>) -> String {
+    let mut name = base.to_owned();
+    let mut n = 2;
+    while seen.contains(&name) {
+        let suffix = format!("_{n}");
+        let mut cut = base.len().min(NAME_MAX - suffix.len());
+        while !base.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        name = format!("{}{suffix}", &base[..cut]);
+        n += 1;
+    }
+    name
 }
 
 fn input_required(res: &Value, modern: bool) -> CallError {
@@ -416,6 +433,38 @@ mod tests {
         assert_eq!(a, full_name("github", &long));
         assert_ne!(a, full_name("github", &format!("{long}x")));
         assert!(a.starts_with("mcp__github__ttt"));
+    }
+
+    #[test]
+    fn tools_whose_names_sanitise_alike_get_distinct_names() {
+        let raw = [
+            json!({ "name": "get-file", "description": "dash" }),
+            json!({ "name": "get_file", "description": "under" }),
+            json!({ "name": "get file", "description": "space" }),
+        ];
+        let tools = build("fs", &raw, None, false);
+        let got: Vec<(&str, &str, &str)> = tools
+            .iter()
+            .map(|t| (t.name.as_str(), t.tool.as_str(), t.description.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("mcp__fs__get-file", "get-file", "dash"),
+                ("mcp__fs__get_file", "get_file", "under"),
+                ("mcp__fs__get_file_2", "get file", "[name: get file] space"),
+            ]
+        );
+
+        let long = "t".repeat(54);
+        let raw = [
+            json!({ "name": format!("{long}!") }),
+            json!({ "name": format!("{long}?") }),
+        ];
+        let tools = build("gh", &raw, None, false);
+        assert_eq!(tools[0].name.len(), NAME_MAX);
+        assert_eq!(tools[1].name, format!("mcp__gh__{}_2", &long[..53]));
+        assert_eq!(tools[1].tool, format!("{long}?"));
     }
 
     #[test]

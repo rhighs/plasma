@@ -157,7 +157,7 @@ async fn an_allowlist_keeps_only_the_named_tools() -> R {
 }
 
 #[tokio::test]
-async fn colliding_names_and_unsupported_versions_fail_the_server_only() -> R {
+async fn colliding_names_load_apart_and_unsupported_versions_fail_the_server_only() -> R {
     let s = start(vec![
         stdio("dup", &json!({ "dup": true })),
         stdio("old", &json!({ "version": "1999-01-01" })),
@@ -166,12 +166,40 @@ async fn colliding_names_and_unsupported_versions_fail_the_server_only() -> R {
     .await?;
     let st = s.status();
     let err = |i: usize| st[i].error.clone().unwrap_or_default();
-    assert_eq!(st[0].state, "failed");
-    assert!(err(0).contains("two tools are named"));
+    assert_eq!((st[0].state, st[0].tools), ("ready", 9));
     assert_eq!(st[1].state, "failed");
     assert!(err(1).contains("plasma speaks"));
     assert_eq!((st[2].state, st[2].tools), ("ready", 8));
-    assert_eq!(s.tools().len(), 8);
+    assert_eq!(s.tools().len(), 17);
+    let renamed = s
+        .tools()
+        .into_iter()
+        .find(|t| t.name == "mcp__dup__odd_name__2")
+        .ok_or("no renamed tool")?;
+    assert!(renamed.description.starts_with("[name: odd_name_] "));
+    assert_eq!(call(&s, "mcp__dup__odd_name_", json!({})).await?, "odd");
+    assert_eq!(call(&s, "mcp__dup__odd_name__2", json!({})).await?, "odd_");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_oversized_response_line_fails_only_that_call() -> R {
+    let s = start(vec![stdio("fake", &json!({}))]).await?;
+    let res = call(
+        &s,
+        "mcp__fake__big",
+        json!({ "size": 32 * 1024 * 1024 + 1 }),
+    )
+    .await;
+    let Err(CallError::Failed(why)) = res else {
+        return Err(format!("expected a failure, got {res:?}").into());
+    };
+    assert!(why.contains("32 MiB"), "{why}");
+    assert_eq!(
+        call(&s, "mcp__fake__echo", json!({ "text": "still" })).await?,
+        "echo:still"
+    );
+    assert_eq!(s.status()[0].state, "ready");
     Ok(())
 }
 
