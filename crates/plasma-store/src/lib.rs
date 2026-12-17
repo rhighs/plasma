@@ -585,6 +585,13 @@ impl State {
         Ok(())
     }
 
+    fn disk_changed(&self) -> bool {
+        let len = |name: &str| fs::metadata(self.store_dir.join(name)).map_or(0, |m| m.len());
+        file_stamp(&self.store_dir.join(INDEX_FILE)) != self.index_stamp
+            || len(JOURNAL_FILE) != self.journal_offset
+            || len(META_FILE) > self.meta_offset
+    }
+
     fn sync_journal(&mut self, truncate_partial: bool) -> Result<()> {
         let path = self.store_dir.join(JOURNAL_FILE);
         if !path.is_file() {
@@ -1377,11 +1384,14 @@ impl Reader {
                 if let Some(state) = state.upgrade() {
                     {
                         let guard = state.read().unwrap_or_else(PoisonError::into_inner);
-                        if !needs_load(&guard) {
+                        if !guard.disk_changed() && !needs_load(&guard) {
                             return f(&guard);
                         }
                     }
                     let mut guard = state.write().unwrap_or_else(PoisonError::into_inner);
+                    if guard.disk_changed() {
+                        guard.sync_index(false)?;
+                    }
                     if needs_load(&guard) {
                         prepare(&mut guard)?;
                     }
