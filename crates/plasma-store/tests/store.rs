@@ -300,7 +300,7 @@ fn concurrent_stores_and_read_only_readers_share_one_directory() -> R {
     let mut s2 = Store::open(dir.path())?;
     s2.append(vec![created("e2", "s2")])?;
     assert_eq!(r.sessions()?.val.len(), 2);
-    assert_eq!(s1.reader()?.sessions()?.val.len(), 1);
+    assert_eq!(s1.reader()?.sessions()?.val.len(), 2);
     s1.append(vec![created("e3", "s3")])?;
     assert_eq!(r.sessions()?.val.len(), 3);
     assert_eq!(s1.reader()?.sessions()?.val.len(), 3);
@@ -311,6 +311,27 @@ fn concurrent_stores_and_read_only_readers_share_one_directory() -> R {
     assert_eq!(r.aggregate("s1")?.len(), 1);
     assert_eq!(r.aggregate("s2")?.len(), 1);
     assert_eq!(r.aggregate("s3")?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn store_reader_sees_sessions_and_events_written_by_another_store() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut a = Store::open(dir.path())?;
+    a.append(vec![created("e1", "s1")])?;
+    let r = a.reader()?;
+    assert_eq!(r.aggregate("s1")?.len(), 1);
+    let mut b = Store::open(dir.path())?;
+    b.append(vec![created("e2", "s2")])?;
+    b.append(vec![ev("e3", "s1", "prompt.queued", json!({}))])?;
+    b.append(vec![ev("e4", "s2", "prompt.queued", json!({}))])?;
+    let ids: Vec<String> = r.sessions()?.val.into_iter().map(|s| s.id).collect();
+    assert_eq!(ids, ["s1", "s2"]);
+    assert_eq!(r.aggregate("s1")?.len(), 2);
+    assert_eq!(r.aggregate("s2")?.len(), 2);
+    assert_eq!(r.head()?, 4);
+    a.append(vec![ev("e5", "s2", "prompt.queued", json!({}))])?;
+    assert_eq!(r.aggregate("s2")?.len(), 3);
     Ok(())
 }
 
