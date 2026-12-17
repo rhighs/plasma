@@ -392,3 +392,61 @@ fn same_millisecond_user_prompt_and_turn_failure_sort_by_stream_seq() -> Test {
     }
     Ok(())
 }
+
+#[test]
+fn a_clock_step_backwards_keeps_stream_seq_order() -> Test {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    store.append(vec![
+        event(
+            "session",
+            kind::SESSION_CREATED,
+            json!({"title":"skew", "directory":"/tmp"}),
+        ),
+        event(
+            "u0",
+            kind::MESSAGE_CREATED,
+            json!({"id":"m0","role":"user","request_id":"r0"}),
+        ),
+        event(
+            "a0",
+            kind::MESSAGE_CREATED,
+            json!({"id":"m1","role":"assistant"}),
+        ),
+        event(
+            "f0",
+            "step.failed",
+            json!({"turn_id":"t","step":1,"message_id":null,"error":"f0"}),
+        ),
+        event(
+            "u1",
+            kind::MESSAGE_CREATED,
+            json!({"id":"m2","role":"user","request_id":"r2"}),
+        ),
+    ])?;
+    drop(store);
+    rewrite_created(dir.path(), |ev| 1_000_000 - ev.stream_seq * 1_000)?;
+    let store = Store::open(dir.path())?;
+    let reader = store.reader()?;
+
+    let newest_first = ["m2", "f0", "m1", "m0"];
+    for asc in [false, true] {
+        let mut order = newest_first.to_vec();
+        if asc {
+            order.reverse();
+        }
+        for limit in 1..=newest_first.len() {
+            let got = walk(&reader, asc, limit)?;
+            let expected: Vec<Vec<String>> = order
+                .chunks(limit)
+                .map(|c| {
+                    let mut ids: Vec<String> = c.iter().map(|s| (*s).to_owned()).collect();
+                    ids.sort();
+                    ids
+                })
+                .collect();
+            assert_eq!(got, expected, "asc={asc} limit={limit}");
+        }
+    }
+    Ok(())
+}

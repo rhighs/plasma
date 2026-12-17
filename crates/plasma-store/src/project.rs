@@ -351,8 +351,6 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
                     .push(TranscriptRow {
                         kind: "message",
                         id: d.id,
-                        rev: -ev.created,
-                        tie: -ev.stream_seq,
                         public_id,
                     });
             }
@@ -435,8 +433,6 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
                     .push(TranscriptRow {
                         kind: "message",
                         id: d.id.clone(),
-                        rev: -ev.created,
-                        tie: -ev.stream_seq,
                         public_id: d.id,
                     });
             }
@@ -448,8 +444,6 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
                     rows.push(TranscriptRow {
                         kind: "failure",
                         id: ev.id.clone(),
-                        rev: -ev.created,
-                        tie: -ev.stream_seq,
                         public_id: format!("msg_err_{}", ev.id),
                     });
                 }
