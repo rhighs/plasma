@@ -467,7 +467,7 @@ impl Backend for Local {
                     "host file attachments disabled in Docker sandbox",
                 ));
             }
-            let files = attachments(&request.files).await?;
+            let (files, notices) = attachments(&request.files).await?;
             let adm = self
                 .0
                 .k
@@ -484,7 +484,7 @@ impl Backend for Local {
                 "sessionID": session_id,
                 "time": { "created": created },
                 "type": "user",
-                "payload": { "text": text },
+                "payload": { "text": text, "notices": notices },
                 "delivery": if adm == Admission::Started || steer { "steer" } else { "queue" },
             }))
         })
@@ -1267,9 +1267,12 @@ fn is_archived(s: &plasma_store::Session) -> bool {
         == Some(true)
 }
 
-async fn attachments(files: &[PromptFile]) -> plasma_protocol::Result<Vec<Attachment>> {
+async fn attachments(
+    files: &[PromptFile],
+) -> plasma_protocol::Result<(Vec<Attachment>, Vec<String>)> {
     use tokio::io::AsyncReadExt;
     let mut out = Vec::new();
+    let mut notices = Vec::new();
     for f in files {
         let path = url::Url::parse(&f.uri)
             .ok()
@@ -1285,20 +1288,25 @@ async fn attachments(files: &[PromptFile]) -> plasma_protocol::Result<Vec<Attach
             .read_to_end(&mut buf)
             .await
             .map_err(|e| bad_request(&format!("cannot read {}: {e}", path.display())))?;
+        let shown = path.to_string_lossy().into_owned();
         let mut text = if buf.contains(&0) {
+            notices.push(format!("@{shown} is binary; its contents were not sent"));
             "(binary file not shown)".to_owned()
         } else {
+            if len > ATTACHMENT_CAP {
+                notices.push(format!(
+                    "@{shown} truncated to {} KiB of {len} bytes",
+                    ATTACHMENT_CAP / 1024
+                ));
+            }
             String::from_utf8_lossy(&buf).into_owned()
         };
         if len > ATTACHMENT_CAP {
             text.push_str(&format!("\n(truncated at {ATTACHMENT_CAP} of {len} bytes)"));
         }
-        out.push(Attachment {
-            path: path.to_string_lossy().into_owned(),
-            text,
-        });
+        out.push(Attachment { path: shown, text });
     }
-    Ok(out)
+    Ok((out, notices))
 }
 
 async fn models(app: &App) -> Vec<Value> {

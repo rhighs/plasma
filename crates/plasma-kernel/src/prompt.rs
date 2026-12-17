@@ -40,6 +40,7 @@ pub struct Env {
     pub git: bool,
     pub base: Option<(PathBuf, String)>,
     pub instructions: Vec<(PathBuf, String)>,
+    pub skipped: Vec<PathBuf>,
 }
 
 impl Env {
@@ -49,7 +50,7 @@ impl Env {
         let global = global();
         let resolved = cwd.canonicalize().ok();
         let checkout = resolved.as_deref().and_then(checkout);
-        let agents = agents(cwd, &root, resolved.as_deref(), checkout);
+        let (agents, skipped) = agents(cwd, &root, resolved.as_deref(), checkout);
         let read_layer = |l: &Path, name: &str| {
             let is_global = global.as_deref() == Some(l);
             let text = read_layer_file(l, Path::new(name), is_global)?;
@@ -65,6 +66,7 @@ impl Env {
                 .into_iter()
                 .chain(layers.iter().filter_map(|l| read_layer(l, "APPEND.md")))
                 .collect(),
+            skipped,
         })
     }
 }
@@ -142,22 +144,29 @@ fn agents(
     project: &Path,
     resolved: Option<&Path>,
     repo: Option<&Path>,
-) -> Vec<(PathBuf, String)> {
+) -> (Vec<(PathBuf, String)>, Vec<PathBuf>) {
     let mut rules = Vec::new();
+    let mut skipped = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut remaining = AGENTS_BYTES;
     let mut load = |display_dir: &Path, dir: &Path, scope: &Path| -> Option<()> {
-        if remaining == 0 {
-            return None;
-        }
         let path = display_dir.join("AGENTS.md");
         let real = dir.join("AGENTS.md").canonicalize().ok()?;
         let relative = real.strip_prefix(scope).ok()?;
         if seen.contains(&real) {
             return None;
         }
-        let text = read_confined(scope, relative, AGENTS_BYTES)?;
-        if text.len() as u64 > remaining || text.trim().is_empty() {
+        let Some(text) = read_confined(scope, relative, AGENTS_BYTES) else {
+            if std::fs::metadata(&real).is_ok_and(|m| m.is_file() && m.len() > AGENTS_BYTES) {
+                skipped.push(path);
+            }
+            return None;
+        };
+        if text.trim().is_empty() {
+            return None;
+        }
+        if text.len() as u64 > remaining {
+            skipped.push(path);
             return None;
         }
         remaining -= text.len() as u64;
@@ -188,12 +197,17 @@ fn agents(
             load(cwd, scope, scope);
         }
     }
-    rules
+    (rules, skipped)
 }
 
 #[cfg(not(any(unix, windows)))]
-fn agents(_: &Path, _: &Path, _: Option<&Path>, _: Option<&Path>) -> Vec<(PathBuf, String)> {
-    Vec::new()
+fn agents(
+    _: &Path,
+    _: &Path,
+    _: Option<&Path>,
+    _: Option<&Path>,
+) -> (Vec<(PathBuf, String)>, Vec<PathBuf>) {
+    (Vec::new(), Vec::new())
 }
 
 #[cfg(all(test, unix))]

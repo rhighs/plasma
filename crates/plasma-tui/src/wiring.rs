@@ -160,13 +160,19 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             text,
             files,
         } => {
+            let local: Result<Vec<PromptFile>, String> = files
+                .iter()
+                .map(|file| {
+                    PromptFile::local(&file.absolute, &file.path, file.start, file.end)
+                        .ok_or_else(|| format!("cannot attach {}", file.path))
+                })
+                .collect();
+            let files = match local {
+                Ok(files) => files,
+                Err(reason) => return Msg::PromptRejected { client_id, reason },
+            };
             let request = PromptRequest {
-                files: files
-                    .iter()
-                    .filter_map(|file| {
-                        PromptFile::local(&file.absolute, &file.path, file.start, file.end)
-                    })
-                    .collect(),
+                files,
                 text,
                 id: Some(prompt_id),
                 delivery: Some(intent),
