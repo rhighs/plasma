@@ -17,6 +17,9 @@ type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, Fail>>>>>;
 
 const STDERR_KEEP: usize = 2048;
 const STDERR_DRAIN_TIMEOUT: Duration = Duration::from_millis(100);
+const STDIN_GRACE: Duration = Duration::from_millis(200);
+#[cfg(unix)]
+const TERM_GRACE: Duration = Duration::from_millis(300);
 const LINE_MAX: usize = 32 * 1024 * 1024;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -76,17 +79,22 @@ pub(crate) struct Link {
     gone: Arc<Notify>,
     why: Arc<Mutex<String>>,
     child: Mutex<Option<Child>>,
+    stdin_stop: CancellationToken,
 }
 
-fn kill_tree(pid: Option<u32>) {
-    #[cfg(unix)]
+#[cfg(unix)]
+fn signal_tree(pid: Option<u32>, sig: rustix::process::Signal) {
     if let Some(pid) = pid
         .and_then(|p| i32::try_from(p).ok())
         .and_then(rustix::process::Pid::from_raw)
     {
-        use rustix::process::{Signal, kill_process_group};
-        let _ = kill_process_group(pid, Signal::KILL);
+        let _ = rustix::process::kill_process_group(pid, sig);
     }
+}
+
+fn kill_tree(pid: Option<u32>) {
+    #[cfg(unix)]
+    signal_tree(pid, rustix::process::Signal::KILL);
     #[cfg(windows)]
     if let Some(pid) = pid {
         use std::os::windows::process::CommandExt;
@@ -145,8 +153,14 @@ impl Link {
         let dead = Arc::new(AtomicBool::new(false));
         let gone = Arc::new(Notify::new());
         let why = Arc::new(Mutex::new(String::new()));
+        let stdin_stop = CancellationToken::new();
+        let stop = stdin_stop.clone();
         tokio::spawn(async move {
-            while let Some(line) = lines.recv().await {
+            while let Some(line) = tokio::select! {
+                biased;
+                () = stop.cancelled() => None,
+                line = lines.recv() => line,
+            } {
                 if stdin.write_all(line.as_bytes()).await.is_err()
                     || stdin.write_all(b"\n").await.is_err()
                     || stdin.flush().await.is_err()
@@ -247,6 +261,7 @@ impl Link {
             gone,
             why,
             child: Mutex::new(Some(child)),
+            stdin_stop,
         })
     }
 
@@ -349,15 +364,27 @@ impl Link {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        if let Some(mut child) = child {
-            let pid = child.id();
-            #[cfg(windows)]
-            let _ = tokio::task::spawn_blocking(move || kill_tree(pid)).await;
-            #[cfg(unix)]
-            kill_tree(pid);
-            let _ = child.start_kill();
-            let _ = child.wait().await;
+        let Some(mut child) = child else {
+            return;
+        };
+        let pid = child.id();
+        self.stdin_stop.cancel();
+        #[cfg(unix)]
+        if tokio::time::timeout(STDIN_GRACE, child.wait())
+            .await
+            .is_err()
+        {
+            signal_tree(pid, rustix::process::Signal::TERM);
+            let _ = tokio::time::timeout(TERM_GRACE, child.wait()).await;
         }
+        #[cfg(windows)]
+        let _ = tokio::time::timeout(STDIN_GRACE, child.wait()).await;
+        #[cfg(windows)]
+        let _ = tokio::task::spawn_blocking(move || kill_tree(pid)).await;
+        #[cfg(unix)]
+        kill_tree(pid);
+        let _ = child.start_kill();
+        let _ = child.wait().await;
     }
 }
 
@@ -439,6 +466,7 @@ mod tests {
             gone: Arc::new(Notify::new()),
             why: Arc::new(Mutex::new(String::new())),
             child: Mutex::new(Some(child)),
+            stdin_stop: CancellationToken::new(),
         };
         let err = link
             .call(

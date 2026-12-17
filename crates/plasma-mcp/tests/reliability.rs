@@ -824,6 +824,102 @@ done"#,
     Ok(())
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn stdio_server_ignoring_discover_falls_back_to_initialize_within_probe_cap() -> R {
+    let dir = tempfile::tempdir()?;
+    let script = r#"while IFS= read -r req; do
+    id=${req#*'"id":'}
+    id=${id%%,*}
+    case "$req" in
+        *'"method":"initialize"'*)
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-11-25","capabilities":{}}}\n' "$id" ;;
+        *'"method":"tools/list"'*)
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[]}}\n' "$id" ;;
+    esac
+done"#;
+    let client = test_http_client()?;
+    let started = Instant::now();
+    let s = Servers::start(
+        vec![sh_cfg("legacy", script, Duration::from_secs(60))],
+        &client,
+        dir.path().to_path_buf(),
+    );
+    s.settled(Duration::from_secs(20)).await;
+    let elapsed = started.elapsed();
+    assert_eq!(s.status()[0].state, "ready", "{:?}", s.status()[0]);
+    assert!(
+        elapsed < Duration::from_secs(7),
+        "server/discover probe was not capped: took {elapsed:?}"
+    );
+    s.shutdown().await;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn graceful_script(pidfile: &Path, log: &Path, after_eof: &str) -> String {
+    format!(
+        r#"echo $$ > '{pid}'
+trap 'echo term >> "{log}"' TERM
+while IFS= read -r req; do
+    id=${{req#*'"id":'}}
+    id=${{id%%,*}}
+    case "$req" in
+        *'"method":"server/discover"'*)
+            printf '{{"jsonrpc":"2.0","id":%s,"result":{{"supportedVersions":["2026-07-28"]}}}}\n' "$id" ;;
+        *'"method":"tools/list"'*)
+            printf '{{"jsonrpc":"2.0","id":%s,"result":{{"tools":[]}}}}\n' "$id" ;;
+    esac
+done
+echo eof >> "{log}"
+{after_eof}"#,
+        pid = pidfile.display(),
+        log = log.display(),
+    )
+}
+
+#[cfg(unix)]
+async fn shutdown_log(name: &str, after_eof: &str) -> R<String> {
+    let dir = tempfile::tempdir()?;
+    let pidfile = dir.path().join("stdio.pid");
+    let log = dir.path().join("signals.log");
+    let script = graceful_script(&pidfile, &log, after_eof);
+    let client = test_http_client()?;
+    let s = Servers::start(
+        vec![sh_cfg(name, &script, Duration::from_secs(5))],
+        &client,
+        dir.path().to_path_buf(),
+    );
+    s.settled(Duration::from_secs(5)).await;
+    assert_eq!(s.status()[0].state, "ready");
+    let pid = wait_for_pid(&pidfile).await?;
+    assert!(pid_alive(&pid), "stdio server {pid} should be running");
+
+    s.shutdown().await;
+    assert!(
+        !pid_alive(&pid),
+        "stdio server {pid} must be dead and reaped when shutdown() returns"
+    );
+    drop(s);
+    Ok(std::fs::read_to_string(&log).unwrap_or_default())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn shutdown_closes_stdin_then_terms_then_kills_a_stubborn_stdio_server() -> R {
+    let log = shutdown_log("stubborn", "while :; do sleep 0.05; done").await?;
+    assert_eq!(log, "eof\nterm\n");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn shutdown_does_not_term_a_stdio_server_that_exits_on_eof() -> R {
+    let log = shutdown_log("polite", "exit 0").await?;
+    assert_eq!(log, "eof\n");
+    Ok(())
+}
+
 #[tokio::test]
 async fn shutdown_does_not_stall_on_hanging_http_delete() -> R {
     let ln = TcpListener::bind("127.0.0.1:0").await?;

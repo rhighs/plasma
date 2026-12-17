@@ -33,7 +33,7 @@ pub use tools::{Catalog, PREFIX, RESULT_MAX, Tool, changes};
 const MODERN: &str = "2026-07-28";
 const LEGACY: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(60);
-const PROBE_MAX: Duration = Duration::from_secs(30);
+const PROBE_MAX: Duration = Duration::from_secs(5);
 const FOREVER: Duration = Duration::from_secs(365 * 24 * 3600);
 const PAGES: usize = 100;
 const HEADER_MISMATCH: i64 = -32020;
@@ -765,7 +765,7 @@ impl Servers {
     }
 }
 
-const CLOSE_WAIT: Duration = Duration::from_millis(350);
+const CLOSE_WAIT: Duration = Duration::from_millis(750);
 
 impl Drop for Servers {
     fn drop(&mut self) {
