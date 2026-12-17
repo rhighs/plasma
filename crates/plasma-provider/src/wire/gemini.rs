@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
@@ -456,6 +457,25 @@ fn stream_error(e: &Value) -> Error {
             "ABORTED",
         ],
     )
+}
+
+pub(crate) fn http_error(status: u16, retry_after: Option<Duration>, body: String) -> Error {
+    let parsed = super::google_interactions::parse_error_body(&body);
+    if status == 429 && (parsed.quota_allowance || parsed.quota_limit == Some(0)) {
+        let id = parsed
+            .quota_id
+            .map(|id| format!(" ({id})"))
+            .unwrap_or_default();
+        return Error::PlanLimit(format!(
+            "Gemini API key quota exhausted{id}. Wait for it to reset or upgrade the key's plan. {}",
+            parsed.message
+        ));
+    }
+    Error::Http {
+        status,
+        body,
+        retry_after: retry_after.or(parsed.retry_delay),
+    }
 }
 
 fn is_error_finish_reason(reason: &str) -> bool {

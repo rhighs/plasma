@@ -425,14 +425,21 @@ fn stream_error(e: &Value) -> Error {
     )
 }
 
-struct ParsedError {
-    message: String,
+pub(crate) struct ParsedError {
+    pub(crate) message: String,
     reason: Option<String>,
-    quota_allowance: bool,
-    quota_limit: Option<i64>,
+    pub(crate) quota_id: Option<String>,
+    pub(crate) quota_allowance: bool,
+    pub(crate) quota_limit: Option<i64>,
+    pub(crate) retry_delay: Option<Duration>,
 }
 
-fn parse_error_body(body: &str) -> ParsedError {
+fn parse_retry_delay(s: &str) -> Option<Duration> {
+    let secs = s.trim().strip_suffix('s')?.parse::<f64>().ok()?;
+    Duration::try_from_secs_f64(secs).ok()
+}
+
+pub(crate) fn parse_error_body(body: &str) -> ParsedError {
     let trimmed = body.trim();
     let candidate = if trimmed.starts_with('{') || trimmed.starts_with('[') {
         Some(trimmed)
@@ -446,8 +453,10 @@ fn parse_error_body(body: &str) -> ParsedError {
         return ParsedError {
             message: trimmed.to_owned(),
             reason: None,
+            quota_id: None,
             quota_allowance: false,
             quota_limit: None,
+            retry_delay: None,
         };
     };
     let first = match &parsed {
@@ -459,16 +468,20 @@ fn parse_error_body(body: &str) -> ParsedError {
         return ParsedError {
             message: msg.to_owned(),
             reason: None,
+            quota_id: None,
             quota_allowance: false,
             quota_limit: None,
+            retry_delay: None,
         };
     }
     let Some(msg) = err_obj.get("message").and_then(Value::as_str) else {
         return ParsedError {
             message: trimmed.to_owned(),
             reason: None,
+            quota_id: None,
             quota_allowance: false,
             quota_limit: None,
+            retry_delay: None,
         };
     };
     let details = err_obj
@@ -506,19 +519,29 @@ fn parse_error_body(body: &str) -> ParsedError {
                 .is_some_and(is_allowance_id)
         })
         .or_else(|| violations.first());
-    let quota_allowance = chosen
+    let quota_id = chosen
         .and_then(|v| v.get("quotaId").and_then(Value::as_str))
-        .is_some_and(is_allowance_id);
+        .map(str::to_owned);
+    let quota_allowance = quota_id.as_deref().is_some_and(is_allowance_id);
     let quota_limit = chosen.and_then(|v| match v.get("quotaValue") {
         Some(Value::Number(n)) => n.as_i64(),
         Some(Value::String(s)) => s.trim().parse::<i64>().ok(),
         _ => None,
     });
+    let retry_delay = details.iter().find_map(|d| {
+        d.get("@type")
+            .and_then(Value::as_str)
+            .filter(|t| t.ends_with("google.rpc.RetryInfo"))
+            .and_then(|_| d.get("retryDelay").and_then(Value::as_str))
+            .and_then(parse_retry_delay)
+    });
     ParsedError {
         message: msg.to_owned(),
         reason,
+        quota_id,
         quota_allowance,
         quota_limit,
+        retry_delay,
     }
 }
 
