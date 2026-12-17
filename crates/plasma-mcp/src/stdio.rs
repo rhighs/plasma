@@ -24,9 +24,11 @@ const LINE_MAX: usize = 32 * 1024 * 1024;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+const EDGE_KEEP: usize = 64;
+
 enum LineRead {
     Line(String),
-    TooLong,
+    TooLong { head: Vec<u8>, tail: Vec<u8> },
     Eof,
 }
 
@@ -36,9 +38,17 @@ async fn read_bounded_line<R: AsyncBufRead + Unpin>(
     max: usize,
 ) -> std::io::Result<LineRead> {
     buf.clear();
+    let mut tail = Vec::new();
+    let mut over = false;
     loop {
         let avail = rd.fill_buf().await?;
         if avail.is_empty() {
+            if over {
+                return Ok(LineRead::TooLong {
+                    head: std::mem::take(buf),
+                    tail,
+                });
+            }
             if buf.is_empty() {
                 return Ok(LineRead::Eof);
             }
@@ -47,28 +57,49 @@ async fn read_bounded_line<R: AsyncBufRead + Unpin>(
             }
             return Ok(LineRead::Line(String::from_utf8_lossy(buf).into_owned()));
         }
-        if let Some(i) = avail.iter().position(|&b| b == b'\n') {
-            if buf.len().saturating_add(i) > max {
-                rd.consume(i + 1);
-                buf.clear();
-                return Ok(LineRead::TooLong);
-            }
-            buf.extend_from_slice(&avail[..i]);
-            rd.consume(i + 1);
-            if buf.ends_with(b"\r") {
-                buf.pop();
-            }
-            return Ok(LineRead::Line(String::from_utf8_lossy(buf).into_owned()));
+        let nl = avail.iter().position(|&b| b == b'\n');
+        let n = nl.unwrap_or(avail.len());
+        if !over && buf.len().saturating_add(n) > max {
+            over = true;
+            tail.extend_from_slice(&buf[buf.len().saturating_sub(EDGE_KEEP)..]);
+            buf.truncate(EDGE_KEEP);
         }
-        let n = avail.len();
-        if buf.len().saturating_add(n) > max {
+        if over {
+            let room = EDGE_KEEP.saturating_sub(buf.len());
+            buf.extend_from_slice(&avail[..n.min(room)]);
+            tail.extend_from_slice(&avail[n.saturating_sub(EDGE_KEEP)..n]);
+            tail.drain(..tail.len().saturating_sub(EDGE_KEEP));
+        } else {
+            buf.extend_from_slice(&avail[..n]);
+        }
+        let Some(i) = nl else {
             rd.consume(n);
-            buf.clear();
-            return Ok(LineRead::TooLong);
+            continue;
+        };
+        rd.consume(i + 1);
+        if over {
+            return Ok(LineRead::TooLong {
+                head: std::mem::take(buf),
+                tail,
+            });
         }
-        buf.extend_from_slice(avail);
-        rd.consume(n);
+        if buf.ends_with(b"\r") {
+            buf.pop();
+        }
+        return Ok(LineRead::Line(String::from_utf8_lossy(buf).into_owned()));
     }
+}
+
+fn scan_id(b: &[u8]) -> Option<u64> {
+    b.windows(4).enumerate().find_map(|(i, w)| {
+        if w != b"\"id\"" {
+            return None;
+        }
+        let rest = b[i + 4..].trim_ascii_start().strip_prefix(b":")?;
+        let rest = rest.trim_ascii_start();
+        let len = rest.iter().take_while(|c| c.is_ascii_digit()).count();
+        std::str::from_utf8(&rest[..len]).ok()?.parse().ok()
+    })
 }
 
 pub(crate) struct Link {
@@ -198,7 +229,6 @@ impl Link {
             tokio::spawn(async move {
                 let mut rd = BufReader::new(stdout);
                 let mut line_buf = Vec::new();
-                let mut overflow = false;
                 loop {
                     match read_bounded_line(&mut rd, &mut line_buf, LINE_MAX).await {
                         Ok(LineRead::Line(line)) => {
@@ -224,17 +254,25 @@ impl Link {
                                 Kind::Notification(_) | Kind::Other => {}
                             }
                         }
-                        Ok(LineRead::TooLong) => {
-                            overflow = true;
-                            break;
+                        Ok(LineRead::TooLong { head, tail: end }) => {
+                            let tx = scan_id(&head).or_else(|| scan_id(&end)).and_then(|id| {
+                                pending
+                                    .lock()
+                                    .unwrap_or_else(PoisonError::into_inner)
+                                    .remove(&id)
+                            });
+                            if let Some(tx) = tx {
+                                let _ = tx.send(Err(Fail::Proto(format!(
+                                    "the response exceeded the {} MiB line limit",
+                                    LINE_MAX / 1024 / 1024
+                                ))));
+                            }
                         }
                         Ok(LineRead::Eof) | Err(_) => break,
                     }
                 }
-                let msg = if overflow {
-                    "stdout line exceeded size limit".to_owned()
-                } else {
-                    let _ = tokio::time::timeout(STDERR_DRAIN_TIMEOUT, stderr_reader).await;
+                let _ = tokio::time::timeout(STDERR_DRAIN_TIMEOUT, stderr_reader).await;
+                let msg = {
                     let tail = tail.lock().unwrap_or_else(PoisonError::into_inner);
                     match tail.trim() {
                         "" => "the process exited".to_owned(),
@@ -429,20 +467,50 @@ mod tests {
             LineRead::Eof
         ));
 
-        let long = b"0123456789abcdefX\n";
+        let long = b"{\"id\":7,0123456789abcdefX\nnext\n";
         let mut rd = BufReader::new(&long[..]);
+        let LineRead::TooLong { head, .. } = read_bounded_line(&mut rd, &mut buf, 16).await? else {
+            return Err("expected an oversized line".into());
+        };
+        assert!(head.starts_with(b"{\"id\":7,0123456789"));
         assert!(matches!(
             read_bounded_line(&mut rd, &mut buf, 16).await?,
-            LineRead::TooLong
+            LineRead::Line(ref s) if s == "next"
+        ));
+
+        let mut split = vec![b'a'; 200];
+        split.extend_from_slice(b"\"id\": 9}\nnext\n");
+        let mut rd = BufReader::with_capacity(8, &split[..]);
+        let LineRead::TooLong { head, tail } = read_bounded_line(&mut rd, &mut buf, 16).await?
+        else {
+            return Err("expected an oversized line".into());
+        };
+        assert_eq!(head.len(), EDGE_KEEP);
+        assert!(tail.len() <= EDGE_KEEP && tail.ends_with(b"\"id\": 9}"));
+        assert!(matches!(
+            read_bounded_line(&mut rd, &mut buf, 16).await?,
+            LineRead::Line(ref s) if s == "next"
         ));
 
         let long_no_nl = [b'a'; 64];
         let mut rd = BufReader::with_capacity(8, &long_no_nl[..]);
         assert!(matches!(
             read_bounded_line(&mut rd, &mut buf, 16).await?,
-            LineRead::TooLong
+            LineRead::TooLong { .. }
+        ));
+        assert!(matches!(
+            read_bounded_line(&mut rd, &mut buf, 16).await?,
+            LineRead::Eof
         ));
         Ok(())
+    }
+
+    #[test]
+    fn scan_id_finds_a_numeric_json_rpc_id() {
+        assert_eq!(scan_id(br#"{"id":12,"jsonrpc":"2.0","result":{"#), Some(12));
+        assert_eq!(scan_id(br#"aaaa"},"jsonrpc":"2.0","id" : 3}"#), Some(3));
+        assert_eq!(scan_id(br#"{"jsonrpc":"2.0","result":{"content":[{"#), None);
+        assert_eq!(scan_id(br#"{"id":"abc","#), None);
     }
 
     #[cfg(unix)]

@@ -954,17 +954,7 @@ async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Ar
             return;
         }
     };
-    let tools = match tools::build(&e.cfg.name, &raw, e.cfg.tools.as_deref(), link.mirrors()) {
-        Ok(t) => t,
-        Err(why) => {
-            let current = clear_link(&e, &link);
-            link.close_dead().await;
-            if current {
-                fail(&e, &changed, why);
-            }
-            return;
-        }
-    };
+    let tools = tools::build(&e.cfg.name, &raw, e.cfg.tools.as_deref(), link.mirrors());
     {
         let link_slot = e.link.lock().unwrap_or_else(PoisonError::into_inner);
         if !link_slot
@@ -1015,8 +1005,7 @@ async fn relist(
     cancel: &CancellationToken,
 ) -> Result<(), Fail> {
     let raw = list(link, e.cfg.timeout, cancel).await?;
-    let t = tools::build(&e.cfg.name, &raw, e.cfg.tools.as_deref(), link.mirrors())
-        .map_err(Fail::Proto)?;
+    let t = tools::build(&e.cfg.name, &raw, e.cfg.tools.as_deref(), link.mirrors());
     let updated = {
         let link_slot = e.link.lock().unwrap_or_else(PoisonError::into_inner);
         if link_slot.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, link)) {

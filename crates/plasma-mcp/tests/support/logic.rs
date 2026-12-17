@@ -210,9 +210,11 @@ pub fn handle(sc: &mut Scenario, msg: &Value) -> Out {
                     out.send
                         .push(reply(finish(modern_req, text(&format!("echo:{said}")))));
                 }
-                "big" => out
-                    .send
-                    .push(reply(finish(modern_req, text(&"y".repeat(30_000))))),
+                "big" => {
+                    let size = args["size"].as_u64().map_or(30_000, |n| n as usize);
+                    out.send
+                        .push(reply(finish(modern_req, text(&"y".repeat(size)))));
+                }
                 "image" => out.send.push(reply(finish(
                     modern_req,
                     json!({ "content": [
@@ -234,6 +236,7 @@ pub fn handle(sc: &mut Scenario, msg: &Value) -> Out {
                 }
                 "crash" => out.exit = true,
                 "odd name!" => out.send.push(reply(finish(modern_req, text("odd")))),
+                "odd_name_" => out.send.push(reply(finish(modern_req, text("odd_")))),
                 _ => out.send.push(json!({
                     "jsonrpc": "2.0", "id": id,
                     "error": { "code": -32602, "message": format!("unknown tool {name}") }
