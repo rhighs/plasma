@@ -18,7 +18,7 @@ flowchart LR
 
 | Crate | Responsibility |
 | --- | --- |
-| `plasma-store` | Per-session append-only JSONL event logs (`store/sessions/<id>.jsonl`), lazy in-memory projections, compact catalog (`store/index.json`), and short per-write/per-session file locks. |
+| `plasma-store` | Per-session append-only JSONL event logs (`store/sessions/<id>.jsonl`), lazy in-memory projections, compact catalog (`store/index.json`) plus an append-only catalog journal (`store/index.log`) that each append extends with only the touched sessions and that is folded back into `index.json` on open, rebuild, or past 1 MiB, and short per-write/per-session file locks. Stores without `index.log` open unchanged; older binaries ignore the journal and recover newer sessions from session file sizes on open. |
 | `plasma-provider` | Wire adapters for Anthropic Messages, Google Gemini (`generateContent`), OpenAI Chat Completions, and OpenAI Responses, built-in presets, `[providers.<name>]` loading, API keys, and ChatGPT / Anthropic OAuth. |
 | `plasma-mcp` | Native MCP client for stdio and streamable HTTP servers (MCP `2026-07-28`, falling back to `initialize` revisions `2025-11-25` through `2025-03-26`), exposing tools as `mcp__<server>__<tool>`. |
 | `plasma-tools` | Built-in `read`, `write`, `edit`, `glob`, `grep`, `shell` (with optional `cwd`), `question`, `web_fetch`, and `web_search` (keyless Exa unless `[web.search]` sets another provider or `none`). |
