@@ -1,5 +1,5 @@
 mod anthropic;
-mod gemini;
+pub(crate) mod gemini;
 pub(crate) mod google_interactions;
 mod openai_chat;
 mod openai_responses;

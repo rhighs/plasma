@@ -234,6 +234,9 @@ async fn open(
                 retry_after,
             });
         }
+        if kind == Wire::Gemini {
+            return Err(wire::gemini::http_error(status, retry_after, raw_body));
+        }
         return Err(Error::Http {
             status,
             body: raw_body,

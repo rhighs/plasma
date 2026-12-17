@@ -476,6 +476,61 @@ async fn google_interactions_explains_plan_errors() -> Test {
     Ok(())
 }
 
+async fn gemini_refused(extra: &str, body: &str) -> Result<Error, Box<dyn std::error::Error>> {
+    let head = format!(
+        "HTTP/1.1 429 Too Many Requests\r\ncontent-type: application/json\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let (url, _server) = serve(&head, Vec::new(), Duration::ZERO).await?;
+    let provider = provider(Wire::Gemini, &format!("{url}/v1beta"));
+    match stream(&http_client()?, &provider, None, &request(), IDLE).await {
+        Err(e) => Ok(e),
+        Ok(_) => Err("expected an HTTP error".into()),
+    }
+}
+
+fn gemini_quota(quota_id: &str, delay: &str) -> String {
+    format!(
+        r#"{{"error":{{"code":429,"message":"You exceeded your current quota.","status":"RESOURCE_EXHAUSTED","details":[{{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{{"quotaMetric":"generativelanguage.googleapis.com/generate_content_free_tier_requests","quotaId":"{quota_id}","quotaValue":"50"}}]}},{{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"{delay}"}}]}}}}"#
+    )
+}
+
+#[tokio::test]
+async fn gemini_quota_429s_are_plan_limits_and_rate_429s_wait_for_retry_delay() -> Test {
+    let daily = gemini_quota("GenerateRequestsPerDayPerProjectPerModel-FreeTier", "33s");
+    let err = gemini_refused("", &daily).await?;
+    assert!(matches!(err, Error::PlanLimit(_)), "{err}");
+    assert!(!err.retryable(), "{err}");
+    assert!(
+        err.to_string().contains(
+            "Gemini API key quota exhausted (GenerateRequestsPerDayPerProjectPerModel-FreeTier)"
+        ),
+        "{err}"
+    );
+    let minute = gemini_quota("GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "7s");
+    let err = gemini_refused("", &minute).await?;
+    assert!(err.retryable(), "{err}");
+    assert!(
+        matches!(err, Error::Http { status: 429, retry_after: Some(d), .. } if d == Duration::from_secs(7)),
+        "{err}"
+    );
+    let fractional = gemini_quota(
+        "GenerateRequestsPerMinutePerProjectPerModel-FreeTier",
+        "1.5s",
+    );
+    let err = gemini_refused("", &fractional).await?;
+    assert!(
+        matches!(err, Error::Http { retry_after: Some(d), .. } if d == Duration::from_millis(1500)),
+        "{err}"
+    );
+    let err = gemini_refused("retry-after: 2\r\n", &minute).await?;
+    assert!(
+        matches!(err, Error::Http { status: 429, retry_after: Some(d), .. } if d == Duration::from_secs(2)),
+        "{err}"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn subscription_plan_limits_are_not_retried_and_say_when_they_reset() -> Test {
     let chatgpt = r#"{"error":{"type":"usage_limit_reached","message":"The usage limit has been reached","plan_type":"plus","resets_in_seconds":5400}}"#;

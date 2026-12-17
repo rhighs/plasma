@@ -171,6 +171,47 @@ async fn http_failures_keep_the_same_safe_cause_and_retryability_through_turn_co
 }
 
 #[tokio::test]
+async fn gemini_api_key_daily_quota_fails_once_as_a_plan_limit() -> Test {
+    let tmp = tempfile::tempdir()?;
+    let (listener, _, url) = common::Server::bind().await?;
+    let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = std::sync::Arc::clone(&hits);
+    let server = tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _ = common::read_http(&mut socket).await.unwrap();
+            let body = json!({"error":{"code":429,"message":"You exceeded your current quota.","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier","quotaValue":"50"}]},{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"0s"}]}}).to_string();
+            let head = format!(
+                "HTTP/1.1 429 Too Many Requests\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.shutdown().await.unwrap();
+        }
+    });
+    let (k, sid) = open_wire(&tmp, &url, Wire::Gemini).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "request", "go").await?;
+    let done = until(&mut rx, kind::TURN_FINISHED).await?;
+    assert_eq!(done["reason"], "failed");
+    assert_eq!(done["retryable"], false);
+    let msg = done["error"].as_str().unwrap_or_default();
+    assert!(
+        msg.starts_with(
+            "Gemini API key quota exhausted (GenerateRequestsPerDayPerProjectPerModel-FreeTier)"
+        ),
+        "{done}"
+    );
+    let events = k.reader().await?.aggregate(&sid)?;
+    assert!(!events.iter().any(|e| e.kind == kind::STEP_RETRYING));
+    assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+    server.abort();
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn responses_transient_failures_retry_before_output_but_permanent_failures_do_not() -> Test {
     for code in [
         "rate_limit_exceeded",
