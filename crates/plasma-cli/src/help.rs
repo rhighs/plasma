@@ -1,5 +1,5 @@
 use crate::paint::Paint;
-use crate::{acp, keys, mcp, run, serve, update};
+use crate::{acp, keys, mcp, run, serve};
 
 const WIDTH: usize = 80;
 const COL: usize = 26;
@@ -53,7 +53,6 @@ const TOP: &[(&str, Rows)] = &[
             ("login", "Log in to a provider"),
             ("logout", "Remove a provider login"),
             ("mcp", "Manage MCP servers"),
-            ("update", "Update plasma on stable or dev channel"),
         ],
     ),
     (
@@ -204,7 +203,7 @@ fn page(name: &str) -> Option<Page> {
         },
         "config" => Page {
             usage: vec!["plasma config [--prompt]", keys::USAGE],
-            about: "Show the effective settings, or read and change a key in ~/.plasma/config.toml in place. Keys: model, image_model, effort, web.allow_private, web.search.provider, web.search.key_env, web.search.url, update.channel, sandbox.image, resources.enabled, resources.{host,sandbox}.{memory,cpu,max_processes}, resources.command.{memory,cpu}.",
+            about: "Show the effective settings, or read and change a key in ~/.plasma/config.toml in place. Keys: model, image_model, effort, web.allow_private, web.search.provider, web.search.key_env, web.search.url, sandbox.image, resources.enabled, resources.{host,sandbox}.{memory,cpu,max_processes}, resources.command.{memory,cpu}.",
             sections: &[
                 (
                     "Commands",
@@ -263,20 +262,6 @@ fn page(name: &str) -> Option<Page> {
                 ),
             ],
             example: Some("plasma mcp add docs --url https://example.com/mcp"),
-        },
-        "update" => Page {
-            usage: vec![update::USAGE],
-            about: "Update plasma from prebuilt releases or a local git checkout. The stable channel tracks tagged vX.Y.Z releases; dev tracks rolling builds from main. Defaults to [update].channel in ~/.plasma/config.toml, or matches the running build.",
-            sections: &[(
-                "Options",
-                &[
-                    ("-c, --channel <ch>", "Release channel (stable or dev)"),
-                    ("--check", "Check for updates without installing"),
-                    ("--source <dir>", "Build and install from a git checkout"),
-                    HELP,
-                ],
-            )],
-            example: Some("plasma update --channel dev"),
         },
         _ => return None,
     })
@@ -361,7 +346,6 @@ fn takes_value(cmd: Option<&str>, flag: &str) -> bool {
             flag,
             "--api" | "--host" | "--port" | "--key" | "--dir" | "--model"
         ),
-        Some("update") => matches!(flag, "-c" | "--channel" | "--source"),
         Some("mcp") => matches!(
             flag,
             "--url"
@@ -404,9 +388,8 @@ fn has_help_flag(cmd: Option<&str>, args: &[String]) -> bool {
     false
 }
 
-const COMMANDS: [&str; 12] = [
+const COMMANDS: [&str; 11] = [
     "run", "sandbox", "ask", "acp", "serve", "doctor", "init", "config", "login", "logout", "mcp",
-    "update",
 ];
 
 fn distance(a: &str, b: &str) -> usize {
@@ -482,11 +465,10 @@ mod tests {
         assert!(request(&a(&["ask", "what", "does", "--help", "do"]), "0.2.0").is_none());
         assert!(request(&a(&["run", "--dir", "-h", "prompt"]), "0.2.0").is_none());
         assert!(request(&a(&["-s", "-h"]), "0.2.0").is_none());
-        assert!(request(&a(&["update", "-c", "-h"]), "0.2.0").is_none());
         assert!(request(&a(&["mcp", "--cwd", "-h"]), "0.2.0").is_some());
         for cmd in [
             "run", "sandbox", "ask", "acp", "serve", "doctor", "init", "config", "login", "logout",
-            "mcp", "update",
+            "mcp",
         ] {
             let long = request(&a(&[cmd, "--help"]), "0.2.0");
             assert_eq!(request(&a(&[cmd, "-h"]), "0.2.0"), long, "{cmd} -h");
@@ -501,10 +483,14 @@ mod tests {
         };
         assert!(e.contains("unknown command `confug`"), "{e}");
         assert!(e.contains("did you mean `config`?"), "{e}");
-        let Some(Err(e)) = request(&a(&["help", "updaet"]), "0.2.0") else {
-            panic!("help updaet did not fail");
+        let Some(Err(e)) = request(&a(&["help", "doctr"]), "0.2.0") else {
+            panic!("help doctr did not fail");
         };
-        assert!(e.contains("did you mean `update`?"), "{e}");
+        assert!(e.contains("did you mean `doctor`?"), "{e}");
+        let Some(Err(e)) = request(&a(&["update", "--help"]), "0.2.0") else {
+            panic!("update --help did not fail");
+        };
+        assert!(e.contains("unknown command `update`"), "{e}");
         let Some(Err(e)) = request(&a(&["zzzzzz", "-h"]), "0.2.0") else {
             panic!("zzzzzz -h did not fail");
         };

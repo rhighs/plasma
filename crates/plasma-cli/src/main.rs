@@ -21,7 +21,6 @@ mod run;
 mod sandbox;
 mod secret;
 mod serve;
-mod update;
 
 const VERSION: &str = env!("PLASMA_VERSION");
 
@@ -86,7 +85,6 @@ fn main() -> ExitCode {
             }
             Some("config") => config(&args[1..]),
             Some("mcp") => mcp::run(&args[1..]).await,
-            Some("update") => update::run(&args[1..], VERSION, configured_update_channel).await,
             _ => run(&args).await,
         }
     });
@@ -114,7 +112,6 @@ struct FileCfg {
     agents: Option<AgentsCfg>,
     web: Option<WebCfg>,
     skills: Option<SkillsCfg>,
-    update: Option<UpdateCfg>,
     sandbox: Option<SandboxCfg>,
     resources: Option<ResourcesCfg>,
     providers: Option<plasma_provider::Patches>,
@@ -122,6 +119,8 @@ struct FileCfg {
     _mcp: serde::de::IgnoredAny,
     #[serde(default, rename = "tui")]
     _tui: serde::de::IgnoredAny,
+    #[serde(default, rename = "update")]
+    _update: serde::de::IgnoredAny,
 }
 
 #[derive(Debug, Deserialize)]
@@ -256,12 +255,6 @@ fn parse_resources_cfg(
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct UpdateCfg {
-    channel: Option<update::Channel>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct CompactionCfg {
     buffer: Option<BufferCfg>,
     at: Option<String>,
@@ -363,17 +356,6 @@ impl Paths {
     fn creds(&self) -> PathBuf {
         self.data.join("credentials")
     }
-}
-
-fn configured_update_channel() -> Result<Option<update::Channel>, String> {
-    let paths = Paths::get()?;
-    let file = paths.file();
-    if !file.is_file() {
-        return Ok(None);
-    }
-    let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let cfg: FileCfg = toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
-    Ok(cfg.update.and_then(|u| u.channel))
 }
 
 struct Loaded {
@@ -594,12 +576,6 @@ fn load_from_with_override(
             } else if cfg.resources.is_some() {
                 return Err(format!(
                     "{}: [resources] is only allowed in {}",
-                    file.display(),
-                    global_file.display()
-                ));
-            } else if cfg.update.is_some() {
-                return Err(format!(
-                    "{}: [update] is only allowed in {}",
                     file.display(),
                     global_file.display()
                 ));
