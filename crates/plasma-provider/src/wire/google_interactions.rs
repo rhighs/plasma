@@ -30,6 +30,7 @@ pub(super) fn body(req: &ModelRequest) -> Value {
         match m.role {
             Role::User => {
                 let mut pending_texts: Vec<Value> = Vec::new();
+                let mut images: Vec<Value> = Vec::new();
                 for p in &m.parts {
                     match p {
                         Part::Text(t) if !t.is_empty() => {
@@ -62,13 +63,19 @@ pub(super) fn body(req: &ModelRequest) -> Value {
                             }
                             steps.push(Value::Object(fr));
                         }
+                        Part::Image { media_type, data } => {
+                            images.push(
+                                json!({ "type": "image", "data": data, "mime_type": media_type }),
+                            );
+                        }
                         _ => {}
                     }
                 }
-                if !pending_texts.is_empty() {
+                images.append(&mut pending_texts);
+                if !images.is_empty() {
                     steps.push(json!({
                         "type": "user_input",
-                        "content": pending_texts,
+                        "content": images,
                     }));
                 }
             }

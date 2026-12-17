@@ -93,6 +93,11 @@ pub(super) fn body(req: &ModelRequest) -> Value {
                         Part::Text(t) if !t.is_empty() => {
                             texts.push(json!({ "text": t }));
                         }
+                        Part::Image { media_type, data } => {
+                            responses.push(
+                                json!({ "inlineData": { "mimeType": media_type, "data": data } }),
+                            );
+                        }
                         _ => {}
                     }
                 }
