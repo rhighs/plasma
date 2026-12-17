@@ -61,7 +61,7 @@ pub(crate) struct Server<W> {
     prompt_seq: AtomicU64,
 }
 
-impl<W: AsyncWrite + Unpin + Send> Server<W> {
+impl<W: AsyncWrite + Unpin + Send + 'static> Server<W> {
     pub(crate) fn new(
         kernel: Kernel,
         version: String,
@@ -172,10 +172,7 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
                 let res = self.session_delete(params).await.map_err(CallErr::from);
                 self.reply(id, res).await
             }
-            m if m == AGENT_METHOD_NAMES.session_close => {
-                let res = self.session_close(params).await;
-                self.reply(id, res).await
-            }
+            m if m == AGENT_METHOD_NAMES.session_close => self.session_close(id, params).await,
             m if m == AGENT_METHOD_NAMES.session_prompt => {
                 let res = self.session_prompt(params).await;
                 self.reply(id, res).await
@@ -541,27 +538,26 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
         let req: DeleteSessionRequest = parse_params(params)?;
         let sid = req.session_id.0.to_string();
 
-        self.detach_session(&sid).await;
-
-        self.kernel
-            .delete(&sid)
-            .await
-            .map_err(|e| map_session_error(e, &req.session_id))?;
+        let res = self.kernel.delete(&sid).await;
+        if matches!(res, Ok(()) | Err(KernelError::UnknownSession(_))) {
+            detach_session(&self.registry, &sid).await;
+        }
+        res.map_err(|e| map_session_error(e, &req.session_id))?;
 
         Ok(DeleteSessionResponse::new())
     }
 
-    async fn session_close(
-        &mut self,
-        params: Option<Value>,
-    ) -> Result<CloseSessionResponse, CallErr> {
-        let req: CloseSessionRequest = parse_params(params)?;
+    async fn session_close(&mut self, id: RequestId, params: Option<Value>) -> std::io::Result<()> {
+        let req: CloseSessionRequest = match parse_params(params) {
+            Ok(req) => req,
+            Err(err) => return self.wire.send_error(Some(id), err).await,
+        };
         let sid = req.session_id.0.to_string();
 
         let (waiter, bridge_running) = {
             let mut reg = self.registry.lock().await;
             let Some(sess) = reg.sessions.get_mut(&sid) else {
-                return Ok(CloseSessionResponse::new());
+                return self.wire.send_result(id, CloseSessionResponse::new()).await;
             };
             let bridge_running = sess.running;
             if self.kernel.running(&sid) || bridge_running {
@@ -573,40 +569,24 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
             }
         };
 
-        let cancelled_active = self
-            .kernel
-            .cancel_all_for_close(&sid)
-            .await
-            .map_err(map_kernel_error)?;
+        let cancelled_active = match self.kernel.cancel_all_for_close(&sid).await {
+            Ok(v) => v,
+            Err(err) => return self.wire.send_error(Some(id), map_kernel_error(err)).await,
+        };
 
-        if !bridge_running
-            && !cancelled_active
-            && let Some(sess) = self.registry.lock().await.sessions.get_mut(&sid)
-        {
-            sess.idle_waiter = None;
-        }
+        let Some(rx) = waiter.filter(|_| bridge_running || cancelled_active) else {
+            detach_session(&self.registry, &sid).await;
+            return self.wire.send_result(id, CloseSessionResponse::new()).await;
+        };
 
-        if (bridge_running || cancelled_active)
-            && let Some(rx) = waiter
-        {
-            match tokio::time::timeout(CLOSE_DRAIN_TIMEOUT, rx).await {
-                Ok(Ok(())) => {}
-                Ok(Err(_)) => {
-                    return Err(Error::internal_error()
-                        .data("session close drain waiter was dropped")
-                        .into());
-                }
-                Err(_) => {
-                    return Err(Error::internal_error()
-                        .data("session did not become idle before close timed out")
-                        .into());
-                }
-            }
-        }
-
-        self.detach_session(&sid).await;
-
-        Ok(CloseSessionResponse::new())
+        let registry = Arc::clone(&self.registry);
+        let wire = self.wire.clone();
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(CLOSE_DRAIN_TIMEOUT, rx).await;
+            detach_session(&registry, &sid).await;
+            let _ = wire.send_result(id, CloseSessionResponse::new()).await;
+        });
+        Ok(())
     }
 
     async fn session_prompt(&mut self, params: Option<Value>) -> Result<PromptResponse, CallErr> {
@@ -847,24 +827,24 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
         }
         Ok(())
     }
+}
 
-    async fn detach_session(&self, sid: &str) {
-        let mut reg = self.registry.lock().await;
-        let mut drop_ids = vec![sid.to_owned()];
-        let mut idx = 0;
-        while idx < drop_ids.len() {
-            let parent = drop_ids[idx].clone();
-            idx += 1;
-            for (child, p) in &reg.child_parents {
-                if p == &parent && !drop_ids.contains(child) {
-                    drop_ids.push(child.clone());
-                }
+async fn detach_session(registry: &Mutex<SessionRegistry>, sid: &str) {
+    let mut reg = registry.lock().await;
+    let mut drop_ids = vec![sid.to_owned()];
+    let mut idx = 0;
+    while idx < drop_ids.len() {
+        let parent = drop_ids[idx].clone();
+        idx += 1;
+        for (child, p) in &reg.child_parents {
+            if p == &parent && !drop_ids.contains(child) {
+                drop_ids.push(child.clone());
             }
         }
-        for id in &drop_ids {
-            reg.sessions.remove(id);
-            reg.child_parents.remove(id);
-        }
+    }
+    for id in &drop_ids {
+        reg.sessions.remove(id);
+        reg.child_parents.remove(id);
     }
 }
 
@@ -971,8 +951,10 @@ fn map_session_error(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use plasma_kernel::Config;
     use plasma_store::{NewEvent, Store};
     use serde_json::json;
+    use tokio::io::{AsyncBufReadExt, BufReader};
 
     #[test]
     fn resume_cost_stops_at_message_snapshot() -> Result<(), Box<dyn std::error::Error>> {
@@ -994,6 +976,73 @@ mod tests {
         store.append(vec![step("later", kind::STEP_FINISHED, 2.0)])?;
         assert_eq!(replay_cost(&reader, "s", snapshot.at)?, 1.5);
         assert_eq!(replay_cost(&reader, "s", reader.head()?)?, 3.5);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_draining_close_does_not_block_requests_and_still_detaches()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let mut cfg = Config::new(Vec::new(), dir.path().join("creds"));
+        cfg.activity = false;
+        cfg.discover = false;
+        let kernel = Kernel::open(dir.path(), cfg)?;
+        let sid = kernel
+            .create(NewSession {
+                title: String::new(),
+                directory: dir.path().to_string_lossy().into_owned(),
+                model: None,
+                agent: None,
+                parent_id: None,
+            })
+            .await?;
+        let registry = Arc::new(Mutex::new(SessionRegistry::default()));
+        registry.lock().await.sessions.insert(
+            sid.clone(),
+            AttachedSession::new(dir.path().to_path_buf(), 0, None, true, 0.0),
+        );
+        let (client, server_io) = tokio::io::duplex(64 * 1024);
+        let mut srv = Server::new(
+            kernel.clone(),
+            "test".into(),
+            None,
+            Arc::clone(&registry),
+            Wire::new(server_io),
+        );
+        srv.initialized = true;
+        let req = |id: i64, method: &str, params: Value| Inbound::Request {
+            id: RequestId::Number(id),
+            method: method.into(),
+            params: Some(params),
+        };
+        let mut lines = BufReader::new(client).lines();
+
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            srv.handle(req(1, "session/close", json!({ "sessionId": sid }))),
+        )
+        .await??;
+        srv.handle(req(2, "session/list", json!({}))).await?;
+        let listed: Value = serde_json::from_str(&lines.next_line().await?.ok_or("eof")?)?;
+        assert_eq!(listed["id"], 2);
+        assert!(listed.get("error").is_none(), "{listed}");
+        assert!(registry.lock().await.sessions.contains_key(&sid));
+
+        let closed = tokio::time::timeout(CLOSE_DRAIN_TIMEOUT * 2, lines.next_line())
+            .await??
+            .ok_or("eof")?;
+        let closed: Value = serde_json::from_str(&closed)?;
+        assert_eq!(closed["id"], 1);
+        assert!(closed.get("error").is_none(), "{closed}");
+        assert!(!registry.lock().await.sessions.contains_key(&sid));
+
+        srv.handle(req(3, "session/close", json!({ "sessionId": sid })))
+            .await?;
+        let again: Value = serde_json::from_str(&lines.next_line().await?.ok_or("eof")?)?;
+        assert_eq!(again["id"], 3);
+        assert!(again.get("error").is_none(), "{again}");
+
+        kernel.shutdown().await;
         Ok(())
     }
 }
