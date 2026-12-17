@@ -362,6 +362,7 @@ impl State {
                 .open
                 .iter()
                 .rposition(|c| c.provider_idx == provider_idx)
+                .filter(|&p| name.is_empty() || self.open[p].idx.is_none())
             {
                 pos
             } else if !name.is_empty() || !frag.is_empty() {

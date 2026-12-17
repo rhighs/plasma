@@ -1441,6 +1441,52 @@ async fn chat_interleaved_tool_calls_keep_their_arguments() -> Test {
 }
 
 #[tokio::test]
+async fn chat_id_less_calls_at_one_index_stay_separate() -> Test {
+    let data = concat!(
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"a\\\"}\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"b\\\"}\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let (out, _) = replay(Wire::OpenaiChat, vec![data.as_bytes().to_vec()], &request()).await?;
+    let out = ok(out)?;
+    let starts: Vec<_> = out
+        .iter()
+        .filter_map(|d| match d {
+            Delta::ToolStart { idx, id, name } => Some((*idx, id.clone(), name.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(starts.len(), 2, "{out:?}");
+    assert_eq!((starts[0].0, starts[0].2.as_str()), (0, "read"));
+    assert_eq!((starts[1].0, starts[1].2.as_str()), (1, "read"));
+    assert_ne!(starts[0].1, starts[1].1);
+    let args = |want: u32| -> Result<Value, serde_json::Error> {
+        let s: String = out
+            .iter()
+            .filter_map(|d| match d {
+                Delta::ToolArgs { idx, fragment } if *idx == want => Some(fragment.as_str()),
+                _ => None,
+            })
+            .collect();
+        serde_json::from_str(&s)
+    };
+    assert_eq!(args(0)?, json!({"path": "a"}));
+    assert_eq!(args(1)?, json!({"path": "b"}));
+    let ends: Vec<_> = out
+        .iter()
+        .filter_map(|d| match d {
+            Delta::ToolEnd { idx } => Some(*idx),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ends, vec![0, 1]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn chat_done_without_a_finish_reason_is_a_truncated_stream() -> Test {
     let data = concat!(
         "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\",\"function\":{\"name\":\"write\",\"arguments\":\"{\\\"path\\\":\\\"x\"}}]}}]}\n\n",
