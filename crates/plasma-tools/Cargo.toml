@@ -26,6 +26,7 @@ tokio-util = { version = "0.7", default-features = false }
 rustix = { version = "1", default-features = false, features = ["std", "process", "fs"] }
 
 [target.'cfg(windows)'.dependencies]
+win32job = "2"
 windows-permissions = "0.2"
 winapi-util = "0.1"
 

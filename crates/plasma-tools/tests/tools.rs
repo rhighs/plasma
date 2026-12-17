@@ -636,6 +636,56 @@ async fn a_daemon_in_its_own_session_does_not_hold_the_shell_open() -> R {
     Ok(())
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_chatty_detached_child_does_not_turn_a_finished_shell_into_a_timeout() -> R {
+    let dir = tempfile::tempdir()?;
+    let c = ctx(dir.path(), answer(Reply::Deny(None)).0);
+    let command = r#"perl -MPOSIX -e '$|=1; POSIX::setsid(); open F, ">ready"; close F; for (1..160) { print "tick\n"; select(undef,undef,undef,0.05) }' & while [ ! -e ready ]; do sleep 0.05; done; exit 3"#;
+    let input = json!({ "command": command, "timeout": 3000 });
+
+    let started = Instant::now();
+    let out = run("shell", input.clone(), &c).await?;
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_eq!(out.exit, Some(3));
+    assert!(out.text.ends_with("Exit code: 3"), "{}", out.text);
+
+    std::fs::remove_file(dir.path().join("ready"))?;
+    let started = Instant::now();
+    let log = dir.path().join("task.log");
+    let end =
+        plasma_tools::shell_prepare_bg(input, &c, &log, CancellationToken::new()).await?()?.await;
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_eq!(end.exit, Some(3));
+    assert!(!end.timed_out && !end.cancelled);
+    Ok(())
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_background_child_is_killed_when_the_shell_exits() -> R {
+    let dir = tempfile::tempdir()?;
+    let c = ctx(dir.path(), answer(Reply::Deny(None)).0);
+    let command =
+        "(Start-Process ping -ArgumentList '-n','30','127.0.0.1' -WindowStyle Hidden -PassThru).Id";
+    let out = run("shell", json!({ "command": command }), &c).await?;
+    assert_eq!(out.exit, Some(0), "{}", out.text);
+    let pid: u32 = out.text.lines().next().unwrap_or_default().trim().parse()?;
+    let probe = json!({ "command": format!("if (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{ exit 1 }}") });
+    let started = Instant::now();
+    loop {
+        let out = run("shell", probe.clone(), &c).await?;
+        if out.exit == Some(0) {
+            return Ok(());
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "ping {pid} outlived the shell"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 #[tokio::test]
 async fn shell_cwd_supports_subdirs_outside_paths_and_rejects_files() -> R {
     let base = tempfile::tempdir()?;

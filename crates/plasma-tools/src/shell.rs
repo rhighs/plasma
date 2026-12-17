@@ -9,7 +9,7 @@ use serde_json::json;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::sync::mpsc;
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
 
 use crate::flavor;
@@ -93,7 +93,11 @@ fn launch(
     if let (Some(pid), Some(on_spawn)) = (pid, &control.on_spawn) {
         on_spawn(pid);
     }
-    let group = Group(pid);
+    let group = Group {
+        pid,
+        #[cfg(windows)]
+        job: kill_on_close_job(&child),
+    };
     let (tx, rx) = mpsc::channel(64);
     if let Some(out) = child.stdout.take() {
         tokio::spawn(pump(out, Stream::Stdout, tx.clone()));
@@ -219,6 +223,7 @@ async fn collect(
     let mut total = 0;
     let mut log = file.map(|f| LogWriter::new(f, LOG_CAP));
     let mut status = None;
+    let mut drain_at = started;
     let mut closed = false;
     let mut probe = tokio::time::interval(Duration::from_secs(1));
     probe.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -242,7 +247,7 @@ async fn collect(
             },
             _ = probe.tick(), if cfg!(any(target_os = "macos", target_os = "linux")) && status.is_none() => {
                 #[cfg(any(target_os = "macos", target_os = "linux"))]
-                if let Some(reason) = stopped_shell(group.0) {
+                if let Some(reason) = stopped_shell(group.pid) {
                     break Some(Error::Failed(reason));
                 }
             }
@@ -251,9 +256,10 @@ async fn collect(
                     Ok(exit) => status = Some(exit),
                     Err(err) => break Some(Error::Failed(err.to_string())),
                 }
-                reap_group(group.0.take());
+                drain_at = Instant::now() + DRAIN;
+                reap_group(&mut group);
             }
-            () = sleep(DRAIN), if status.is_some() => break None,
+            () = sleep_until(drain_at), if status.is_some() => break None,
             () = cancel.cancelled() => break Some(Error::Cancelled),
             () = async {
                 if let Some(b) = &control.breach {
@@ -281,11 +287,11 @@ async fn collect(
         }
     };
     if failure.is_some() {
-        let pid = group.0.take();
+        let doomed = std::mem::take(&mut group);
         #[cfg(windows)]
-        let _ = tokio::task::spawn_blocking(move || kill_group(pid)).await;
+        let _ = tokio::task::spawn_blocking(move || drop(doomed)).await;
         #[cfg(unix)]
-        kill_group(pid);
+        drop(doomed);
         let _ = child.kill().await;
     }
     trim_kept(&mut kept);
@@ -538,12 +544,32 @@ fn stopped_shell(pid: Option<u32>) -> Option<String> {
     ))
 }
 
-struct Group(Option<u32>);
+#[derive(Default)]
+struct Group {
+    pid: Option<u32>,
+    #[cfg(windows)]
+    job: Option<win32job::Job>,
+}
 
 impl Drop for Group {
     fn drop(&mut self) {
-        kill_group(self.0.take());
+        #[cfg(windows)]
+        if let Some(job) = self.job.take() {
+            drop(job);
+            return;
+        }
+        kill_group(self.pid.take());
     }
+}
+
+#[cfg(windows)]
+fn kill_on_close_job(child: &tokio::process::Child) -> Option<win32job::Job> {
+    let handle = child.raw_handle()?;
+    let mut info = win32job::ExtendedLimitInfo::new();
+    info.limit_kill_on_job_close();
+    let job = win32job::Job::create_with_limit_info(&info).ok()?;
+    job.assign_process(handle as isize).ok()?;
+    Some(job)
 }
 
 #[cfg(unix)]
@@ -557,9 +583,13 @@ fn kill_group(pid: Option<u32>) {
     }
 }
 
-fn reap_group(pid: Option<u32>) {
-    if cfg!(unix) {
-        kill_group(pid);
+fn reap_group(group: &mut Group) {
+    #[cfg(unix)]
+    kill_group(group.pid.take());
+    #[cfg(windows)]
+    if let Some(job) = group.job.take() {
+        drop(job);
+        group.pid = None;
     }
 }
 
