@@ -69,6 +69,20 @@ fn agent_kind() -> String {
     "agent".into()
 }
 
+fn free_name(base: String, taken: &HashSet<String>) -> String {
+    if !taken.contains(&base.to_lowercase()) {
+        return base;
+    }
+    let mut n = 2;
+    loop {
+        let name = format!("{base}-{n}");
+        if !taken.contains(&name.to_lowercase()) {
+            return name;
+        }
+        n += 1;
+    }
+}
+
 impl Task {
     pub fn done(&self) -> bool {
         matches!(self.status.as_str(), "completed" | "failed" | "cancelled")
@@ -1339,6 +1353,7 @@ impl Kernel {
             self.require_host("host worktrees")?;
         }
         let p = self.session(parent)?;
+        let team = self.team(&self.tree_root(parent)?).await?;
         let defs = self.agent_defs(Path::new(&p.directory));
         let def = spec
             .agent
@@ -1471,7 +1486,7 @@ impl Kernel {
             branch: w.branch.clone(),
             base: w.base.clone(),
         });
-        let t = Task {
+        let mut t = Task {
             id: id("task"),
             parent_id: parent.to_owned(),
             slug,
@@ -1496,7 +1511,7 @@ impl Kernel {
             stats: None,
         };
         let token = CancellationToken::new();
-        self.track(&t, &token);
+        self.track_named(&mut t, &team, &token);
         let parent_cancelled = cancel.is_some_and(CancellationToken::is_cancelled)
             || token.is_cancelled()
             || self.runs().get(parent).is_some_and(|r| {
@@ -1913,6 +1928,39 @@ impl Kernel {
         self.live_tasks()
             .values()
             .any(|l| l.task.parent_id == sid && l.task.background && !l.task.done())
+    }
+
+    fn track_named(&self, t: &mut Task, team: &[Task], token: &CancellationToken) {
+        {
+            let mut live = self.live_tasks();
+            let tree: HashSet<&str> = team
+                .iter()
+                .map(|m| m.session_id.as_str())
+                .chain([t.parent_id.as_str()])
+                .collect();
+            let taken: HashSet<String> = team
+                .iter()
+                .chain(
+                    live.values()
+                        .map(|l| &l.task)
+                        .filter(|o| o.kind != "shell" && tree.contains(o.parent_id.as_str())),
+                )
+                .map(|o| crate::board::task_name(o).to_lowercase())
+                .collect();
+            if let Some(base) = t.slug.take() {
+                t.slug = Some(free_name(base, &taken));
+            }
+            live.insert(
+                t.id.clone(),
+                Live {
+                    task: t.clone(),
+                    cancel: token.clone(),
+                    bg: None,
+                },
+            );
+        }
+        self.sync_task_lock(&t.parent_id);
+        self.sync_task_lock(&t.session_id);
     }
 
     pub(crate) fn track(&self, t: &Task, token: &CancellationToken) {
