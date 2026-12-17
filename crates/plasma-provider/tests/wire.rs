@@ -2767,3 +2767,37 @@ async fn gemini_wire_handles_errors_truncation_missing_usage_and_query_params() 
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn anthropic_context_window_exceeded_is_an_overflow_not_a_length_finish() -> Test {
+    let body = |reason: &str| {
+        format!(
+            "event: message_delta\ndata: {{\"type\":\"message_delta\",\"delta\":{{\"stop_reason\":\"{reason}\"}}}}\n\nevent: message_stop\ndata: {{\"type\":\"message_stop\"}}\n\n"
+        )
+    };
+    let (out, _) = replay(
+        Wire::Anthropic,
+        vec![body("model_context_window_exceeded").into_bytes()],
+        &request(),
+    )
+    .await?;
+    let last = ok(out)?.pop();
+    assert_eq!(
+        last,
+        Some(Delta::Finish(Finish::Other(
+            "model_context_window_exceeded".into()
+        )))
+    );
+    assert!(matches!(last, Some(Delta::Finish(f)) if f.overflowed() && !f.refused()));
+
+    let (out, _) = replay(
+        Wire::Anthropic,
+        vec![body("max_tokens").into_bytes()],
+        &request(),
+    )
+    .await?;
+    let last = ok(out)?.pop();
+    assert_eq!(last, Some(Delta::Finish(Finish::Length)));
+    assert!(matches!(last, Some(Delta::Finish(f)) if !f.overflowed()));
+    Ok(())
+}

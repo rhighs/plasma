@@ -215,7 +215,7 @@ impl State {
                 if let Some(r) = v.pointer("/delta/stop_reason").and_then(Value::as_str) {
                     self.finish = Some(match r {
                         "end_turn" | "stop_sequence" => Finish::Stop,
-                        "max_tokens" | "model_context_window_exceeded" => Finish::Length,
+                        "max_tokens" => Finish::Length,
                         "tool_use" => Finish::ToolUse,
                         r => Finish::Other(r.to_owned()),
                     });
