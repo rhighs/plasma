@@ -541,6 +541,12 @@ impl Enc {
         out
     }
 
+    pub fn keepalive(&mut self) -> String {
+        let mut out = self.begin();
+        out.push_str(&sse(Some("ping"), &json!({ "type": "ping" })));
+        out
+    }
+
     pub fn fail(&mut self, status: u16, msg: &str) -> String {
         sse(Some("error"), &error(status, msg))
     }

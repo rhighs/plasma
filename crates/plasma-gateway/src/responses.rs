@@ -2,9 +2,9 @@ use plasma_provider::{Delta, Finish, Part, Role, Tool, Usage};
 use serde_json::{Value, json};
 
 use crate::common::{
-    Inbound, Reply, has_tool_history, join_system, model_of, new_id, normalized_args, now,
-    nullable_text_of, opt_str, parse_args, push, req_str, schema_or_empty, sse, str_of, stream_of,
-    system_parts, text_of, tokens, total_input,
+    Inbound, KEEPALIVE_COMMENT, Reply, has_tool_history, join_system, model_of, new_id,
+    normalized_args, now, nullable_text_of, opt_str, parse_args, push, req_str, schema_or_empty,
+    sse, str_of, stream_of, system_parts, text_of, tokens, total_input,
 };
 
 pub(crate) const ROUTE: &str = "/v1/responses";
@@ -370,10 +370,8 @@ impl Enc {
                 self.finish = f;
                 return String::new();
             }
-            Delta::Reasoning(_)
-            | Delta::Signature(_)
-            | Delta::Redacted(_)
-            | Delta::ToolExtra { .. } => return String::new(),
+            Delta::Reasoning(_) | Delta::Signature(_) | Delta::Redacted(_) => return self.begin(),
+            Delta::ToolExtra { .. } => return String::new(),
             _ => {}
         }
         let mut out = self.begin();
@@ -464,6 +462,14 @@ impl Enc {
             | Delta::Signature(_)
             | Delta::Redacted(_)
             | Delta::ToolExtra { .. } => {}
+        }
+        out
+    }
+
+    pub fn keepalive(&mut self) -> String {
+        let out = self.begin();
+        if out.is_empty() {
+            return KEEPALIVE_COMMENT.to_owned();
         }
         out
     }

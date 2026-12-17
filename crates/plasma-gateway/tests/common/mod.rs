@@ -7,6 +7,7 @@
 use std::error::Error;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use plasma_gateway::{Api, Config, serve_on};
 use plasma_provider::{Auth, Provider, Reasoning, Wire};
@@ -79,6 +80,77 @@ pub async fn upstream(sse: impl Into<String>) -> Res<Upstream> {
         }
     });
     Ok(Upstream { base, bodies })
+}
+
+pub async fn upstream_status(status: u16, body: &'static str) -> Res<String> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}", listener.local_addr()?);
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut s, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let _ = read_request(&mut s).await;
+                let head = format!(
+                    "HTTP/1.1 {status} Upstream\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = s.write_all(head.as_bytes()).await;
+                let _ = s.write_all(body.as_bytes()).await;
+                let _ = s.shutdown().await;
+            });
+        }
+    });
+    Ok(base)
+}
+
+pub async fn upstream_paced(pieces: Vec<(Duration, &'static str)>) -> Res<String> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}", listener.local_addr()?);
+    let pieces = Arc::new(pieces);
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut s, _)) = listener.accept().await else {
+                return;
+            };
+            let pieces = Arc::clone(&pieces);
+            tokio::spawn(async move {
+                let _ = read_request(&mut s).await;
+                let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n";
+                if s.write_all(head.as_bytes()).await.is_err() {
+                    return;
+                }
+                for (wait, piece) in pieces.iter() {
+                    tokio::time::sleep(*wait).await;
+                    let chunk = format!("{:x}\r\n{piece}\r\n", piece.len());
+                    if s.write_all(chunk.as_bytes()).await.is_err() {
+                        return;
+                    }
+                }
+                let _ = s.write_all(b"0\r\n\r\n").await;
+                let _ = s.shutdown().await;
+            });
+        }
+    });
+    Ok(base)
+}
+
+pub async fn post_timed(url: &str, body: Value) -> Res<(u16, Vec<(Duration, String)>)> {
+    let http = plasma_provider::http_client()?;
+    let start = tokio::time::Instant::now();
+    let mut res = http
+        .post(url)
+        .header("content-type", "application/json")
+        .body(body.to_string())
+        .send()
+        .await?;
+    let status = res.status().as_u16();
+    let mut chunks = Vec::new();
+    while let Some(b) = res.chunk().await? {
+        chunks.push((start.elapsed(), String::from_utf8_lossy(&b).into_owned()));
+    }
+    Ok((status, chunks))
 }
 
 pub fn config(api: Api, base: &str, key: Option<&str>) -> Config {
