@@ -206,6 +206,8 @@ struct Entry {
     task: Mutex<Option<JoinHandle<()>>>,
     auth: Option<Arc<oauth::Auth>>,
     login: Mutex<Option<JoinHandle<()>>>,
+    up: Mutex<Option<tokio::time::Instant>>,
+    wait: Mutex<Duration>,
 }
 
 impl Entry {
@@ -588,6 +590,7 @@ impl Servers {
             .find(name)
             .ok_or_else(|| CallError::Unknown(name.to_owned()))?;
         let mut retried = false;
+        let mut renewed = false;
         let (link, res) = loop {
             let link = e
                 .link
@@ -612,6 +615,19 @@ impl Servers {
                 {
                     (e, tool) = found;
                     continue;
+                }
+            }
+            if matches!(res, Err(Fail::Expired)) && !renewed {
+                renewed = true;
+                self.renew(&e, &link).await;
+                if self.ready(&e, cancel).await
+                    && let Some(found) = self.find(name)
+                {
+                    (e, tool) = found;
+                    continue;
+                }
+                if cancel.is_cancelled() {
+                    return Err(CallError::Cancelled);
                 }
             }
             break (link, res);
@@ -651,8 +667,19 @@ impl Servers {
                         let _ = t.await;
                     }
                     link.close_dead().await;
+                    reconnect(
+                        &e,
+                        self.http.clone(),
+                        self.cwd.clone(),
+                        Arc::clone(&self.changed),
+                        backoff(&e),
+                    );
                 }
                 return Err(CallError::Failed(msg));
+            }
+            Err(Fail::Expired) => {
+                self.renew(&e, &link).await;
+                return Err(CallError::Failed(Fail::Expired.to_string()));
             }
             Err(
                 Fail::Rpc {
@@ -686,6 +713,49 @@ impl Servers {
         }
         let text = tools::render(&res, link.modern())?;
         Ok((text, tools::images(&res)))
+    }
+
+    async fn renew(&self, e: &Arc<Entry>, link: &Arc<Link>) {
+        let Some(task) = transition_if_current(e, link, &self.changed, State::Connecting) else {
+            return;
+        };
+        if let Some(t) = task {
+            t.abort();
+            let _ = t.await;
+        }
+        link.close_dead().await;
+        e.reported.store(false, Ordering::Release);
+        reconnect(
+            e,
+            self.http.clone(),
+            self.cwd.clone(),
+            Arc::clone(&self.changed),
+            Duration::ZERO,
+        );
+    }
+
+    async fn ready(&self, e: &Entry, cancel: &CancellationToken) -> bool {
+        let deadline = tokio::time::Instant::now() + e.cfg.timeout;
+        loop {
+            let n = self.changed.notified();
+            tokio::pin!(n);
+            n.as_mut().enable();
+            let (connecting, ready) = {
+                let st = e.state();
+                (
+                    matches!(*st, State::Connecting),
+                    matches!(*st, State::Ready(_)),
+                )
+            };
+            if !connecting {
+                return ready;
+            }
+            tokio::select! {
+                () = n => {}
+                () = cancel.cancelled() => return false,
+                () = tokio::time::sleep_until(deadline) => return false,
+            }
+        }
     }
 
     pub async fn login(&self, name: &str) -> Result<String, String> {
@@ -822,6 +892,8 @@ fn entry_of(cfg: ServerCfg, creds: Option<&std::path::Path>, initial: State) -> 
         task: Mutex::new(None),
         auth,
         login: Mutex::new(None),
+        up: Mutex::new(None),
+        wait: Mutex::new(Duration::ZERO),
     })
 }
 
@@ -876,6 +948,41 @@ fn transition_if_current(
     drop(task_slot);
     changed.notify_waiters();
     Some(task)
+}
+
+fn backoff(e: &Entry) -> Duration {
+    let stable =
+        e.up.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .is_some_and(|t| t.elapsed() >= http::RETRY_STABLE);
+    let mut wait = e.wait.lock().unwrap_or_else(PoisonError::into_inner);
+    *wait = if stable || wait.is_zero() {
+        http::RETRY_MIN
+    } else {
+        (*wait * 2).min(http::RETRY_MAX)
+    };
+    *wait
+}
+
+fn reconnect(
+    e: &Arc<Entry>,
+    http: reqwest::Client,
+    cwd: PathBuf,
+    changed: Arc<Notify>,
+    wait: Duration,
+) {
+    let task = tokio::spawn({
+        let e = Arc::clone(e);
+        async move {
+            tokio::time::sleep(wait).await;
+            *e.state() = State::Connecting;
+            e.reported.store(false, Ordering::Release);
+            changed.notify_waiters();
+            connect(e, http, cwd, changed).await;
+        }
+    });
+    replace_task(e, task);
 }
 
 fn stop_login(e: &Entry) {
@@ -939,7 +1046,7 @@ async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Ar
                 .map(|l| Wire::Stdio(Box::new(l)))
         }
         Transport::Http { url, headers } => Ok(Wire::Http(Arc::new(http::Link::open(
-            http,
+            http.clone(),
             url,
             headers,
             e.auth.clone(),
@@ -991,6 +1098,7 @@ async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Ar
         }
         *e.state() = State::Ready(tools);
     }
+    *e.up.lock().unwrap_or_else(PoisonError::into_inner) = Some(tokio::time::Instant::now());
     changed.notify_waiters();
     let listen = matches!(era, Era::Modern { listen: true });
     let sub = async {
@@ -1000,27 +1108,24 @@ async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Ar
         std::future::pending::<()>().await;
     };
     tokio::pin!(sub);
-    loop {
+    let msg = loop {
         tokio::select! {
             Some(()) = rx.recv() => {
                 while rx.try_recv().is_ok() {}
-                if let Err(Fail::Closed(why)) = relist(&e, &link, &changed, &CancellationToken::new()).await {
-                    let msg = format!("server closed: {why}");
-                    if transition_if_current(&e, &link, &changed, State::Failed(msg)).is_some() {
-                        link.close_dead().await;
-                    }
-                    return;
+                if let Err(f @ (Fail::Closed(_) | Fail::Expired)) =
+                    relist(&e, &link, &changed, &CancellationToken::new()).await
+                {
+                    break f.to_string();
                 }
             }
-            why = link.closed() => {
-                let msg = format!("server closed: {why}");
-                if transition_if_current(&e, &link, &changed, State::Failed(msg)).is_some() {
-                    link.close_dead().await;
-                }
-                return;
-            }
+            why = link.closed() => break format!("server closed: {why}"),
             () = &mut sub => {}
         }
+    };
+    if transition_if_current(&e, &link, &changed, State::Failed(msg)).is_some() {
+        link.close_dead().await;
+        let wait = backoff(&e);
+        reconnect(&e, http, cwd, changed, wait);
     }
 }
 
