@@ -133,10 +133,18 @@ def perform():
         if ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) != 0:
             raise ValueError('cannot supervise shell descendants')
         rc = subprocess.call(['/bin/sh', '-c', a['command']], stdin=subprocess.DEVNULL, stderr=1)
+        stopped = False
         while True:
-            try: pid, _ = os.waitpid(-1, os.WNOHANG)
+            for p in os.listdir('/proc'):
+                try:
+                    with open('/proc/%s/stat' % p) as f: ppid = int(f.read().rsplit(')', 1)[1].split()[1])
+                    if ppid == os.getpid():
+                        os.kill(int(p), 9)
+                        stopped = True
+                except (OSError, ValueError, IndexError): pass
+            try: os.waitpid(-1, 0)
             except ChildProcessError: break
-            if pid == 0: sys.exit('background processes are unsupported')
+        if stopped: print('(background processes stopped)')
         return rc if rc >= 0 else 128 - rc
     name = parts[-1]
     try:
