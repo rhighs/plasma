@@ -87,6 +87,35 @@ async fn edits_and_writes_restore_and_binary_is_refused() -> R {
     Ok(())
 }
 
+#[tokio::test]
+async fn write_over_non_utf8_records_bytes_and_read_rejects_zero_limit() -> R {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("latin1.txt");
+    let orig = b"hello \xe9\n".to_vec();
+    std::fs::write(&path, &orig)?;
+    let c = ctx(dir.path(), answer(Reply::Cancel).0);
+    let out = run(
+        "write",
+        json!({ "path": "latin1.txt", "content": "coffee\n" }),
+        &c,
+    )
+    .await?;
+    let change = out.change.ok_or("write returns a change")?;
+    assert_eq!(change.before.as_deref(), Some(orig.as_slice()));
+    let patch = change.patch();
+    assert!(patch.contains("\n-hello "), "{patch}");
+    assert!(patch.contains("\n+coffee\n"), "{patch}");
+    restore(&change).await?;
+    assert_eq!(std::fs::read(&path)?, orig);
+
+    std::fs::write(dir.path().join("a.txt"), "one\ntwo\n")?;
+    assert!(matches!(
+        run("read", json!({ "path": "a.txt", "limit": 0 }), &c).await,
+        Err(Error::Args(msg)) if msg == "limit must be at least 1"
+    ));
+    Ok(())
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn atomic_writes_preserve_modes_symlinks_and_read_first() -> R {
@@ -131,7 +160,7 @@ async fn atomic_writes_preserve_modes_symlinks_and_read_first() -> R {
         let out = run(tool, args, &c).await?;
         let change = out.change.ok_or("overwrite returns a change")?;
         assert_eq!(change.path, resolved);
-        assert_eq!(change.before.as_deref(), Some(before));
+        assert_eq!(change.before.as_deref(), Some(before.as_bytes()));
         assert_eq!(change.after, after);
         assert_eq!(out.file.ok_or("overwrite returns a file")?.0, resolved);
         assert_eq!(std::fs::read_to_string(&path)?, after);

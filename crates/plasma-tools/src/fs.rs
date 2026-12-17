@@ -18,14 +18,19 @@ const NEAR_LINES: usize = 6;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
     pub path: PathBuf,
-    pub before: Option<String>,
+    pub before: Option<Vec<u8>>,
     pub after: String,
 }
 
 impl Change {
     pub fn patch(&self) -> String {
         let name = self.path.display().to_string();
-        similar::TextDiff::from_lines(self.before.as_deref().unwrap_or(""), &self.after)
+        let before = self
+            .before
+            .as_deref()
+            .map(String::from_utf8_lossy)
+            .unwrap_or_default();
+        similar::TextDiff::from_lines(before.as_ref(), &self.after)
             .unified_diff()
             .header(&name, &name)
             .to_string()
@@ -49,6 +54,9 @@ pub(crate) struct ReadArgs {
 pub(crate) async fn read(args: ReadArgs, ctx: &Ctx) -> Result<Output, Error> {
     let t = resolve(ctx, &args.path)?;
     let seen = mtime(&t.path);
+    if args.limit == Some(0) {
+        return Err(Error::Args("limit must be at least 1".into()));
+    }
     let limit = args.limit.unwrap_or(READ_LINES);
     let start = match args.offset.unwrap_or(1) {
         o if o < 0 => {
@@ -267,13 +275,13 @@ pub(crate) struct WriteArgs {
 pub(crate) async fn write(args: WriteArgs, ctx: &Ctx) -> Result<Output, Error> {
     let t = resolve_write(ctx, &args.path)?;
     unread(ctx, &t)?;
-    let before = tokio::fs::read_to_string(&t.path).await.ok();
+    let before = tokio::fs::read(&t.path).await.ok();
     if let Some(parent) = t.path.parent() {
         tokio::fs::create_dir_all(parent)
             .await
             .map_err(|err| io(&t.subject, err))?;
     }
-    atomic_write(&t.path, &args.content)
+    atomic_write(&t.path, args.content.as_bytes())
         .await
         .map_err(|err| io(&t.subject, err))?;
     Ok(Output {
@@ -292,14 +300,12 @@ pub(crate) async fn write(args: WriteArgs, ctx: &Ctx) -> Result<Output, Error> {
     })
 }
 
-async fn atomic_write(path: &Path, content: &str) -> std::io::Result<()> {
+async fn atomic_write(path: &Path, content: &[u8]) -> std::io::Result<()> {
     let path = path.to_owned();
     let content = content.to_owned();
-    tokio::task::spawn_blocking(move || {
-        stage_write(&path, |file| file.write_all(content.as_bytes()))
-    })
-    .await
-    .map_err(std::io::Error::other)?
+    tokio::task::spawn_blocking(move || stage_write(&path, |file| file.write_all(&content)))
+        .await
+        .map_err(std::io::Error::other)?
 }
 
 fn stage_write(
@@ -442,7 +448,7 @@ pub(crate) async fn edit(args: EditArgs, ctx: &Ctx) -> Result<Output, Error> {
         replaced += 1;
     }
     after.push_str(&before[end..]);
-    atomic_write(&t.path, &after)
+    atomic_write(&t.path, after.as_bytes())
         .await
         .map_err(|err| io(&t.subject, err))?;
     Ok(Output {
@@ -450,7 +456,7 @@ pub(crate) async fn edit(args: EditArgs, ctx: &Ctx) -> Result<Output, Error> {
         file: mtime(&t.path).map(|m| (t.path.clone(), m)),
         change: Some(Change {
             path: t.path,
-            before: Some(before),
+            before: Some(before.into_bytes()),
             after,
         }),
         ..Output::default()
