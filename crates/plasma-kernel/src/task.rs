@@ -2047,7 +2047,7 @@ impl Kernel {
     async fn usage(&self, sid: &str) -> Result<(Usage, f64)> {
         let sid = sid.to_owned();
         let evs = self
-            .query(move |r| Ok(r.aggregate_of(&sid, &[kind::STEP_FINISHED])?))
+            .query(move |r| Ok(r.aggregate_of(&sid, &[kind::STEP_FINISHED, kind::STEP_FAILED])?))
             .await?;
         let mut u = Usage::default();
         let mut cost = 0.0;
