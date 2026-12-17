@@ -503,7 +503,20 @@ impl Emitter<'_> {
             }
             Event::Rule => {
                 self.flush();
-                self.raw.push(Raw::Rule);
+                if self.containers.is_empty() {
+                    self.raw.push(Raw::Rule);
+                } else {
+                    let cols = self
+                        .prose_width
+                        .saturating_sub(self.container_prefix_width())
+                        .max(1);
+                    let line = Line::from(Span::styled(
+                        self.theme.rule(cols),
+                        self.theme.style(TextRole::Faint),
+                    ));
+                    let lines = self.wrap_fixed_block(vec![line]);
+                    self.raw.push(Raw::Fixed(lines));
+                }
                 self.push_gap();
             }
             Event::TaskListMarker(checked) => {
