@@ -1048,7 +1048,7 @@ impl Kernel {
                 } else {
                     self.run_tool(mid, &root, owner, cancel, None).await
                 }
-            } else if *finish == Finish::Length {
+            } else if *finish == Finish::Length || finish.overflowed() {
                 Err(plasma_tools::Error::Failed(
                     "not run: the output limit cut off its arguments".into(),
                 ))
@@ -1364,6 +1364,30 @@ impl Kernel {
             usage.record(&mut data);
             self.append(vec![ev(sid, kind::STEP_FINISHED, data)])
                 .await?;
+            if finish.overflowed() {
+                if overflow_compacted {
+                    return Ok("length");
+                }
+                overflow_compacted = true;
+                log::info!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "step.overflow_compact", "turn_id": turn_id, "step": step}));
+                if !self
+                    .compact_overflow(sid, turn_id, &mut step, &m, &req, cancel)
+                    .await?
+                {
+                    return Ok(if cancel.is_cancelled() {
+                        "interrupted"
+                    } else {
+                        "length"
+                    });
+                }
+                last_ctx = None;
+                session_cost = self.session_stats(sid).await.1;
+                if calls.is_empty() {
+                    self.append(synthetic_msg(sid, turn_id, "text", CONTINUE))
+                        .await?;
+                }
+                continue;
+            }
             overflow_compacted = false;
             let compacted = if self.take_compact_request(sid) {
                 self.compact_now(sid, turn_id, &mut step, &m, &req, cancel)

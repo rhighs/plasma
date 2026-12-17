@@ -228,4 +228,8 @@ impl Finish {
             )
         )
     }
+
+    pub fn overflowed(&self) -> bool {
+        matches!(self, Self::Other(r) if r == "model_context_window_exceeded")
+    }
 }
