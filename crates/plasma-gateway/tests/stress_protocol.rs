@@ -306,6 +306,88 @@ async fn anthropic_blocks_are_well_nested_across_reasoning_text_and_tools() -> R
 }
 
 #[tokio::test]
+async fn anthropic_stream_keeps_queued_tool_args_across_text() -> Res {
+    let up = upstream(sse(&[
+        tool_chunk(0, Some("a"), Some("f"), "{\"x\":"),
+        tool_chunk(1, Some("b"), Some("g"), "{\"y\":"),
+        delta(json!({ "content": "A" })),
+        tool_chunk(0, None, None, "1}"),
+        tool_chunk(1, None, None, "2}"),
+        finish("tool_calls"),
+    ]))
+    .await?;
+    let gw = gateway(Api::Anthropic, &up.base).await?;
+    let (status, body) = post(
+        &format!("{gw}/v1/messages"),
+        json!({ "model": "mock/m", "max_tokens": 50, "stream": true, "messages": [{ "role": "user", "content": "go" }], "tools": [{ "name": "f", "input_schema": { "type": "object" } }, { "name": "g", "input_schema": { "type": "object" } }] }),
+    )
+    .await?;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        anthropic_tool_inputs(&body),
+        ["{\"x\":1}", "{\"y\":2}"],
+        "{body}"
+    );
+    let kinds = check_anthropic(&body)?;
+    assert_eq!(kinds, ["tool_use", "tool_use", "text"], "{body}");
+    Ok(())
+}
+
+fn late_signature() -> String {
+    sse(&[
+        delta(json!({ "reasoning_content": "think" })),
+        delta(json!({ "content": "A" })),
+        delta(json!({ "thinking_blocks": [{ "type": "thinking", "signature": "sig-1" }] })),
+        finish("stop"),
+    ])
+}
+
+#[tokio::test]
+async fn anthropic_stream_keeps_late_thinking_signature() -> Res {
+    let up = upstream(late_signature()).await?;
+    let gw = gateway(Api::Anthropic, &up.base).await?;
+    let (_, body) = post(
+        &format!("{gw}/v1/messages"),
+        json!({ "model": "mock/m", "max_tokens": 50, "stream": true, "messages": [{ "role": "user", "content": "go" }] }),
+    )
+    .await?;
+    let kinds = check_anthropic(&body)?;
+    assert_eq!(kinds, ["thinking", "text", "thinking"], "{body}");
+    assert!(
+        events(&body)
+            .iter()
+            .any(|(_, v)| v["delta"]["type"] == "signature_delta"
+                && v["delta"]["signature"] == "sig-1"),
+        "{body}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn anthropic_non_stream_keeps_signature_without_reasoning() -> Res {
+    let up = upstream(sse(&[
+        delta(json!({ "thinking_blocks": [{ "type": "thinking", "signature": "sig-1" }] })),
+        delta(json!({ "content": "A" })),
+        finish("stop"),
+    ]))
+    .await?;
+    let gw = gateway(Api::Anthropic, &up.base).await?;
+    let (_, body) = post(
+        &format!("{gw}/v1/messages"),
+        json!({ "model": "mock/m", "max_tokens": 50, "messages": [{ "role": "user", "content": "go" }] }),
+    )
+    .await?;
+    let v: Value = serde_json::from_str(&body)?;
+    assert_eq!(
+        v["content"][0],
+        json!({ "type": "thinking", "thinking": "", "signature": "sig-1" }),
+        "{body}"
+    );
+    assert_eq!(v["content"][1]["text"], "A", "{body}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn empty_reply_is_well_formed_in_every_dialect() -> Res {
     let empty = || sse(&[finish("stop")]);
 
