@@ -192,6 +192,14 @@ async fn queued_tasks(k: &Kernel, sid: &str) -> Result<Vec<(String, u64)>, Err> 
         .collect())
 }
 
+async fn notes_queued(k: &Kernel, sid: &str) -> Result<usize, Err> {
+    let evs = k.reader().await?.aggregate(sid)?;
+    Ok(evs
+        .iter()
+        .filter(|e| e.kind == kind::PROMPT_QUEUED && e.data["metadata"]["source"] == "task")
+        .count())
+}
+
 async fn exactly_once(k: &Kernel, sid: &str, seen: &Seen, n: usize) -> Test {
     let tasks = k.tasks(sid).await?;
     assert_eq!(tasks.len(), n);
@@ -359,8 +367,9 @@ async fn a_restart_mid_burst_neither_repeats_nor_drops_a_result() -> Test {
     })
     .await?;
     open_b.send(true)?;
-    until("the queued note", || async {
-        Ok(queued_tasks(&k, &sid).await?.len() >= 40)
+    until("the held notes", || async {
+        let done = k.tasks(&sid).await?.iter().filter(|t| t.done()).count();
+        Ok(done >= 40 && notes_queued(&k, &sid).await? >= 2)
     })
     .await?;
     open_c.send(true)?;
