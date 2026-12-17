@@ -14,8 +14,12 @@ pub(super) fn session_create_failed(
     state.creating = None;
     state.creating_intent = None;
     state.creating_since = None;
+    let snapshot = state.creating_draft.take();
     if state.composer.draft().trim().is_empty() {
-        state.composer.set_draft(text);
+        match snapshot {
+            Some(snapshot) => state.composer.restore_snapshot(snapshot),
+            None => state.composer.set_draft(text),
+        }
     } else {
         let editor = state.composer.editor_mut();
         editor.replace_range(0, 0, &format!("{text}\n"));
@@ -47,6 +51,7 @@ pub(super) fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
             ));
             return Vec::new();
         }
+        state.creating_draft = Some(state.composer.snapshot());
         state.composer.clear_draft();
         state.home_on = false;
         state.home_sel = None;
@@ -162,6 +167,7 @@ pub(super) fn session_created(
 ) -> Vec<Effect> {
     state.sessions.insert(info);
     state.creating = None;
+    state.creating_draft = None;
     let submitted_at = state
         .creating_since
         .take()

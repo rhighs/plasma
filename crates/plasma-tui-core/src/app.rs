@@ -1045,6 +1045,7 @@ pub struct AppState {
     pub creating: Option<String>,
     pub creating_intent: Option<plasma_protocol::InputIntent>,
     pub creating_since: Option<f64>,
+    pub creating_draft: Option<crate::composer::Snapshot>,
     pub notice: Option<Notice>,
     pub notice_until: Option<f64>,
     pub retry_notice: Option<(Option<String>, Notice, RetryClock)>,
