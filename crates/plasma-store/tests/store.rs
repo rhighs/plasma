@@ -707,3 +707,207 @@ fn resumed_completed_tasks_do_not_mark_has_unnotified_tasks() -> R {
     );
     Ok(())
 }
+
+fn catalog_bytes(dir: &std::path::Path) -> (Option<std::time::SystemTime>, u64, u64) {
+    let idx = std::fs::metadata(dir.join("store/index.json")).ok();
+    let log = std::fs::metadata(dir.join("store/index.log")).map_or(0, |m| m.len());
+    (
+        idx.as_ref().and_then(|m| m.modified().ok()),
+        idx.map_or(0, |m| m.len()),
+        log,
+    )
+}
+
+#[test]
+#[ignore = "measurement: cargo test -p plasma-store --test store measure_append -- --ignored --nocapture"]
+fn measure_append_catalog_cost_at_many_sessions() -> R {
+    let n: usize = std::env::var("PLASMA_MEASURE_SESSIONS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1500);
+    let appends = 50;
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    let seed: Vec<NewEvent> = (0..n)
+        .map(|i| created(&format!("c{i}"), &format!("s{i}")))
+        .collect();
+    store.append(seed)?;
+    let mut idx_bytes = 0u64;
+    let mut idx_rewrites = 0u32;
+    let mut log_bytes = 0u64;
+    let started = std::time::Instant::now();
+    for i in 0..appends {
+        let before = catalog_bytes(dir.path());
+        store.append(vec![ev(
+            &format!("m{i}"),
+            "s0",
+            kind::MESSAGE_CREATED,
+            json!({ "id": format!("m{i}"), "role": "user" }),
+        )])?;
+        let after = catalog_bytes(dir.path());
+        if after.0 != before.0 || after.1 != before.1 {
+            idx_rewrites += 1;
+            idx_bytes += after.1;
+        }
+        log_bytes += after.2.saturating_sub(before.2);
+    }
+    let per = started.elapsed() / appends;
+    println!(
+        "sessions={n} appends={appends} latency_per_append={per:?} index_json_rewrites={idx_rewrites} index_json_bytes_per_append={} journal_bytes_per_append={}",
+        idx_bytes / u64::from(appends),
+        log_bytes / u64::from(appends)
+    );
+    Ok(())
+}
+
+fn journal_len(dir: &std::path::Path) -> u64 {
+    std::fs::metadata(dir.join("store/index.log")).map_or(0, |m| m.len())
+}
+
+fn ids(sessions: &[Session]) -> Vec<&str> {
+    sessions.iter().map(|s| s.id.as_str()).collect()
+}
+
+fn journal_growth_per_append(sessions: usize) -> R<u64> {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    store.append(
+        (0..sessions)
+            .map(|i| created(&format!("c{i}"), &format!("s{i}")))
+            .collect(),
+    )?;
+    let index = std::fs::read(dir.path().join("store/index.json"))?;
+    let before = journal_len(dir.path());
+    let appends = 10;
+    for i in 0..appends {
+        store.append(vec![ev(
+            &format!("m{i}"),
+            "s0",
+            kind::MESSAGE_CREATED,
+            json!({ "id": format!("m{i}"), "role": "user" }),
+        )])?;
+    }
+    assert_eq!(std::fs::read(dir.path().join("store/index.json"))?, index);
+    Ok((journal_len(dir.path()) - before) / appends)
+}
+
+#[test]
+fn appends_journal_only_touched_sessions_without_rewriting_the_index() -> R {
+    let few = journal_growth_per_append(5)?;
+    let many = journal_growth_per_append(500)?;
+    assert!(few > 0);
+    assert!(many <= few + 16, "few={few} many={many}");
+    Ok(())
+}
+
+#[test]
+fn other_stores_and_readers_see_journaled_sessions_deletions_and_head() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut a = Store::open(dir.path())?;
+    a.append(vec![created("c1", "s1")])?;
+    let mut b = Store::open(dir.path())?;
+    let r = Reader::open_read_only(dir.path())?;
+    let shared = a.reader()?;
+    let index = std::fs::read(dir.path().join("store/index.json"))?;
+
+    b.append(vec![created("c2", "s2")])?;
+    assert_eq!(ids(&r.sessions()?.val), ["s1", "s2"]);
+    assert_eq!(r.head()?, 2);
+
+    b.append(vec![ev("d1", "s1", kind::SESSION_DELETED, json!({}))])?;
+    assert_eq!(ids(&r.sessions()?.val), ["s2"]);
+    assert_eq!(r.head()?, 3);
+
+    assert_eq!(a.append(vec![created("c3", "s3")])?[0].stream_seq, 4);
+    assert_eq!(ids(&shared.sessions()?.val), ["s2", "s3"]);
+    assert!(shared.aggregate("s1")?.is_empty());
+    assert_eq!(shared.head()?, 4);
+    assert_eq!(ids(&r.sessions()?.val), ["s2", "s3"]);
+    b.append(vec![created("c4", "s4")])?;
+    assert_eq!(ids(&b.reader()?.sessions()?.val), ["s2", "s3", "s4"]);
+    assert_eq!(std::fs::read(dir.path().join("store/index.json"))?, index);
+    Ok(())
+}
+
+#[test]
+fn a_torn_journal_tail_is_tolerated_and_nothing_is_lost_across_reopen() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut a = Store::open(dir.path())?;
+    let mut b = Store::open(dir.path())?;
+    a.append(vec![created("c1", "s1")])?;
+    let torn_at = journal_len(dir.path());
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(dir.path().join("store/index.log"))?
+        .write_all(br#"{"head":99,"floor":0,"aggs":["#)?;
+
+    let r = Reader::open_read_only(dir.path())?;
+    assert_eq!(ids(&r.sessions()?.val), ["s1"]);
+    assert_eq!(r.head()?, 1);
+
+    b.append(vec![created("c2", "s2")])?;
+    assert!(journal_len(dir.path()) > torn_at);
+    assert_eq!(ids(&r.sessions()?.val), ["s1", "s2"]);
+    a.append(vec![created("c3", "s3")])?;
+    assert_eq!(ids(&a.reader()?.sessions()?.val), ["s1", "s2", "s3"]);
+    let live = state(&r)?;
+    drop((a, b, r));
+
+    let mut reopened = Store::open(dir.path())?;
+    assert_eq!(journal_len(dir.path()), 0);
+    assert_eq!(state(&reopened.reader()?)?, live);
+    reopened.rebuild()?;
+    assert_eq!(state(&reopened.reader()?)?, live);
+    assert_eq!(state(&Reader::open_read_only(dir.path())?)?, live);
+    Ok(())
+}
+
+#[test]
+fn a_large_journal_compacts_into_the_index() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    store.append(vec![created("c1", "s1")])?;
+    let title = "t".repeat(200_000);
+    for i in 0..8 {
+        store.append(vec![ev(
+            &format!("u{i}"),
+            "s1",
+            kind::SESSION_UPDATED,
+            json!({ "title": format!("{i}{title}") }),
+        )])?;
+    }
+    assert!(journal_len(dir.path()) < 1 << 20);
+    let index: Value = serde_json::from_str(&std::fs::read_to_string(
+        dir.path().join("store/index.json"),
+    )?)?;
+    assert!(index["head"].as_i64() >= Some(6));
+    let r = Reader::open_read_only(dir.path())?;
+    let title7 = format!("7{title}");
+    assert_eq!(r.session("s1")?.val.map(|s| s.title), Some(title7.clone()));
+    drop(store);
+    let reopened = Store::open(dir.path())?;
+    assert_eq!(
+        reopened.reader()?.session("s1")?.val.map(|s| s.title),
+        Some(title7)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_store_whose_journal_is_ignored_recovers_from_session_files() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    store.append(vec![created("c1", "s1"), created("c2", "s2")])?;
+    store.append(vec![
+        ev("d1", "s1", kind::SESSION_DELETED, json!({})),
+        created("c3", "s3"),
+    ])?;
+    let live = state(&store.reader()?)?;
+    std::fs::remove_file(dir.path().join("store/index.log"))?;
+    drop(store);
+
+    let mut reopened = Store::open(dir.path())?;
+    assert_eq!(state(&reopened.reader()?)?, live);
+    assert_eq!(reopened.append(vec![created("c4", "s4")])?[0].stream_seq, 5);
+    Ok(())
+}

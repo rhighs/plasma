@@ -26,6 +26,8 @@ pub mod kind {
 const STORE_DIR: &str = "store";
 const SESSIONS_DIR: &str = "sessions";
 const INDEX_FILE: &str = "index.json";
+const JOURNAL_FILE: &str = "index.log";
+const JOURNAL_COMPACT_BYTES: u64 = 1 << 20;
 const META_FILE: &str = "meta.jsonl";
 const WRITE_LOCK: &str = ".write.lock";
 const LEGACY_SQLITE: &str = "kernel.db";
@@ -199,10 +201,59 @@ struct DiskIndex {
     file_sizes: HashMap<String, u64>,
 }
 
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct JournalEntry {
+    head: i64,
+    floor: i64,
+    #[serde(default)]
+    aggs: Vec<String>,
+    #[serde(default)]
+    deleted: Vec<String>,
+    #[serde(default)]
+    sessions: HashMap<String, Session>,
+    #[serde(default)]
+    recovery: HashMap<String, SessionRecovery>,
+    #[serde(default)]
+    agg_kinds: HashMap<String, BTreeSet<String>>,
+    #[serde(default)]
+    agg_max_seq: HashMap<String, i64>,
+    #[serde(default)]
+    file_sizes: HashMap<String, u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: Option<SystemTime>,
+    ino: u64,
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let m = fs::metadata(path).ok()?;
+    Some(FileStamp {
+        len: m.len(),
+        modified: m.modified().ok(),
+        ino: file_ino(&m),
+    })
+}
+
+#[cfg(unix)]
+fn file_ino(m: &fs::Metadata) -> u64 {
+    std::os::unix::fs::MetadataExt::ino(m)
+}
+
+#[cfg(not(unix))]
+fn file_ino(_: &fs::Metadata) -> u64 {
+    0
+}
+
 #[derive(Debug)]
 pub(crate) struct State {
     pub(crate) store_dir: PathBuf,
     pub(crate) index_version: u32,
+    index_stamp: Option<FileStamp>,
+    index_head: i64,
+    journal_offset: u64,
     pub(crate) head: i64,
     pub(crate) floor: i64,
     pub(crate) meta_offset: u64,
@@ -234,6 +285,9 @@ impl State {
         Self {
             store_dir,
             index_version: 0,
+            index_stamp: None,
+            index_head: 0,
+            journal_offset: 0,
             head: 0,
             floor: 0,
             meta_offset: 0,
@@ -435,30 +489,161 @@ impl State {
             self.agg_kinds.entry(agg).or_default().extend(kinds);
         }
         for (agg, seq) in idx.agg_max_seq {
-            if !is_meta_aggregate(&agg) {
-                let loaded_seq = self.loaded_agg_max_seq.get(&agg).copied().unwrap_or(0);
-                if seq > loaded_seq {
-                    self.loaded_aggs.remove(&agg);
-                }
-                if !self.loaded_aggs.contains(&agg) {
-                    self.loaded_all = false;
-                }
-            }
-            let entry = self.agg_max_seq.entry(agg).or_insert(0);
-            *entry = (*entry).max(seq);
+            self.merge_agg_max_seq(agg, seq);
         }
     }
 
-    fn sync_index(&mut self) -> Result<()> {
-        let path = self.store_dir.join(INDEX_FILE);
-        if path.is_file() {
-            let text = fs::read_to_string(&path)?;
-            if !text.trim().is_empty() {
-                let idx: DiskIndex = serde_json::from_str(&text)?;
-                self.apply_index(idx);
+    fn merge_agg_max_seq(&mut self, agg: String, seq: i64) {
+        if !is_meta_aggregate(&agg) {
+            let loaded_seq = self.loaded_agg_max_seq.get(&agg).copied().unwrap_or(0);
+            if seq > loaded_seq {
+                self.loaded_aggs.remove(&agg);
+            }
+            if !self.loaded_aggs.contains(&agg) {
+                self.loaded_all = false;
             }
         }
+        let entry = self.agg_max_seq.entry(agg).or_insert(0);
+        *entry = (*entry).max(seq);
+    }
+
+    fn apply_journal(&mut self, mut e: JournalEntry) {
+        self.head = self.head.max(e.head);
+        self.floor = self.floor.max(e.floor);
+        for sid in &e.deleted {
+            self.evict_session(sid);
+        }
+        for agg in e.aggs {
+            match e.sessions.remove(&agg) {
+                Some(s) => self.sessions.insert(agg.clone(), s),
+                None => self.sessions.remove(&agg),
+            };
+            match e.recovery.remove(&agg) {
+                Some(r) => self.recovery.insert(agg.clone(), r),
+                None => self.recovery.remove(&agg),
+            };
+            match e.file_sizes.remove(&agg) {
+                Some(len) => self.indexed_sizes.insert(agg.clone(), len),
+                None => self.indexed_sizes.remove(&agg),
+            };
+            if let Some(kinds) = e.agg_kinds.remove(&agg) {
+                self.agg_kinds.entry(agg.clone()).or_default().extend(kinds);
+            }
+            if let Some(seq) = e.agg_max_seq.remove(&agg) {
+                self.merge_agg_max_seq(agg, seq);
+            }
+        }
+    }
+
+    fn journal_entry(&self, aggs: &HashSet<String>, deleted: &[String]) -> JournalEntry {
+        let mut e = JournalEntry {
+            head: self.head,
+            floor: self.floor,
+            deleted: deleted.to_vec(),
+            ..JournalEntry::default()
+        };
+        for agg in aggs.iter().filter(|a| !deleted.contains(a)) {
+            e.aggs.push(agg.clone());
+            if let Some(s) = self.sessions.get(agg) {
+                e.sessions.insert(agg.clone(), s.clone());
+            }
+            if let Some(r) = self.recovery.get(agg) {
+                e.recovery.insert(agg.clone(), *r);
+            }
+            if let Some(kinds) = self.agg_kinds.get(agg) {
+                e.agg_kinds.insert(agg.clone(), kinds.clone());
+            }
+            if let Some(seq) = self.agg_max_seq.get(agg) {
+                e.agg_max_seq.insert(agg.clone(), *seq);
+            }
+            if let Some(len) = self.indexed_sizes.get(agg) {
+                e.file_sizes.insert(agg.clone(), *len);
+            }
+        }
+        e
+    }
+
+    fn sync_index(&mut self, truncate_partial: bool) -> Result<()> {
+        let path = self.store_dir.join(INDEX_FILE);
+        let stamp = file_stamp(&path);
+        let journal_len = fs::metadata(self.store_dir.join(JOURNAL_FILE)).map_or(0, |m| m.len());
+        if stamp != self.index_stamp || journal_len < self.journal_offset {
+            self.index_stamp = stamp;
+            self.index_head = 0;
+            self.journal_offset = 0;
+            if path.is_file() {
+                let text = fs::read_to_string(&path)?;
+                if !text.trim().is_empty() {
+                    let idx: DiskIndex = serde_json::from_str(&text)?;
+                    self.index_head = idx.head;
+                    self.apply_index(idx);
+                }
+            }
+        }
+        self.sync_journal(truncate_partial)?;
         self.sync_meta(false)?;
+        Ok(())
+    }
+
+    fn sync_journal(&mut self, truncate_partial: bool) -> Result<()> {
+        let path = self.store_dir.join(JOURNAL_FILE);
+        if !path.is_file() {
+            return Ok(());
+        }
+        let file = OpenOptions::new()
+            .read(true)
+            .write(truncate_partial)
+            .open(&path)?;
+        if file.metadata()?.len() <= self.journal_offset {
+            return Ok(());
+        }
+        let mut reader = BufReader::new(&file);
+        reader.seek(SeekFrom::Start(self.journal_offset))?;
+        let mut pos = self.journal_offset;
+        let mut raw = Vec::new();
+        loop {
+            raw.clear();
+            let n = reader.read_until(b'\n', &mut raw)?;
+            if n == 0 {
+                break;
+            }
+            if !raw.ends_with(b"\n") {
+                if truncate_partial {
+                    file.set_len(pos)?;
+                }
+                break;
+            }
+            let entry: JournalEntry = serde_json::from_slice(&raw)?;
+            if entry.head > self.index_head {
+                self.apply_journal(entry);
+            }
+            pos += n as u64;
+        }
+        self.journal_offset = pos;
+        Ok(())
+    }
+
+    fn append_journal(&mut self, entry: &JournalEntry) -> Result<()> {
+        let path = self.store_dir.join(JOURNAL_FILE);
+        let mut line = serde_json::to_vec(entry)?;
+        line.push(b'\n');
+        append_bytes(&path, &line)?;
+        self.journal_offset = fs::metadata(&path)?.len();
+        if self.journal_offset > JOURNAL_COMPACT_BYTES {
+            self.compact()?;
+        }
+        Ok(())
+    }
+
+    fn compact(&mut self) -> Result<()> {
+        write_index_atomic(&self.store_dir, &self.disk_index())?;
+        let path = self.store_dir.join(JOURNAL_FILE);
+        if path.is_file() {
+            OpenOptions::new().write(true).open(&path)?.set_len(0)?;
+        }
+        self.index_stamp = file_stamp(&self.store_dir.join(INDEX_FILE));
+        self.index_head = self.head;
+        self.journal_offset = 0;
         Ok(())
     }
 
@@ -626,7 +811,7 @@ impl State {
     }
 
     fn sync_all_from_disk(&mut self) -> Result<()> {
-        self.sync_index()?;
+        self.sync_index(false)?;
         if self.index_version < INDEX_VERSION && !self.loaded_all {
             self.ensure_all_loaded()?;
             self.index_version = INDEX_VERSION;
@@ -653,7 +838,7 @@ impl State {
     fn reset_from_disk(&mut self) -> Result<()> {
         let dir = self.store_dir.clone();
         *self = State::new(dir);
-        self.sync_index()?;
+        self.sync_index(false)?;
         self.reconcile_unindexed_sessions(false)?;
         Ok(())
     }
@@ -959,17 +1144,17 @@ impl Store {
         let mut state = State::new(store_dir.clone());
         let index_path = store_dir.join(INDEX_FILE);
         if index_path.is_file() {
-            state.sync_index()?;
+            state.sync_index(true)?;
             if state.index_version < INDEX_VERSION {
                 state.rebuild()?;
-                write_index_atomic(&store_dir, &state.disk_index())?;
-            } else if state.reconcile_unindexed_sessions(true)? {
-                write_index_atomic(&store_dir, &state.disk_index())?;
+                state.compact()?;
+            } else if state.reconcile_unindexed_sessions(true)? || state.journal_offset > 0 {
+                state.compact()?;
             }
         } else {
             state.ensure_all_loaded()?;
             state.index_version = INDEX_VERSION;
-            write_index_atomic(&store_dir, &state.disk_index())?;
+            state.compact()?;
         }
         Ok(Self {
             state: Arc::new(RwLock::new(state)),
@@ -1016,11 +1201,12 @@ impl Store {
         let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
         let _lock = acquire_write_lock(&self.store_dir)?;
 
-        state.sync_index()?;
-        if state.index_version < INDEX_VERSION {
+        state.sync_index(true)?;
+        let mut full = state.index_version < INDEX_VERSION;
+        if full {
             state.rebuild()?;
         }
-        state.reconcile_unindexed_sessions(true)?;
+        full |= state.reconcile_unindexed_sessions(true)?;
         let touched_aggs: HashSet<String> = evs.iter().map(|e| e.aggregate_id.clone()).collect();
         for agg in &touched_aggs {
             state.sync_aggregate(agg, true)?;
@@ -1119,7 +1305,12 @@ impl Store {
             state.recovery_trackers.remove(sid);
         }
 
-        write_index_atomic(&self.store_dir, &state.disk_index())?;
+        if full {
+            state.compact()?;
+        } else {
+            let entry = state.journal_entry(&touched_aggs, &deleted_sessions);
+            state.append_journal(&entry)?;
+        }
         Ok(prepared)
     }
 
@@ -1127,7 +1318,7 @@ impl Store {
         let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
         let _lock = acquire_write_lock(&self.store_dir)?;
         state.rebuild()?;
-        write_index_atomic(&self.store_dir, &state.disk_index())?;
+        state.compact()?;
         Ok(())
     }
 }
@@ -1162,7 +1353,7 @@ impl Reader {
         let store_dir = dir.join(STORE_DIR);
         let mut state = State::new(store_dir.clone());
         if store_dir.join(INDEX_FILE).is_file() {
-            state.sync_index()?;
+            state.sync_index(false)?;
             if state.index_version < INDEX_VERSION {
                 state.ensure_all_loaded()?;
                 state.index_version = INDEX_VERSION;
