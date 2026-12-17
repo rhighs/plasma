@@ -123,7 +123,7 @@ async fn sent(wire: Wire, req: &ModelRequest) -> Result<Value, Box<dyn std::erro
 }
 
 #[tokio::test]
-async fn tool_result_images_reach_anthropic_and_chat() -> Test {
+async fn tool_result_images_reach_every_wire() -> Test {
     let mut req = request();
     req.messages[2].parts.insert(
         1,
@@ -161,6 +161,61 @@ async fn tool_result_images_reach_anthropic_and_chat() -> Test {
             { "type": "image_url", "image_url": { "url": "data:image/png;base64,iVBORw0K" } },
         ])
     );
+
+    let body = sent(Wire::OpenaiResponses, &req).await?;
+    let input = body["input"].as_array().ok_or("input")?;
+    let out = input
+        .iter()
+        .position(|i| i["type"] == "function_call_output")
+        .ok_or("function_call_output")?;
+    assert_eq!(
+        input[out],
+        json!({
+            "type": "function_call_output",
+            "call_id": "c0",
+            "output": [
+                { "type": "input_text", "text": "data" },
+                { "type": "input_image", "image_url": "data:image/png;base64,iVBORw0K" },
+            ],
+        })
+    );
+    assert_eq!(input[out + 1], json!({ "role": "user", "content": "next" }));
+
+    let body = sent(Wire::Gemini, &req).await?;
+    let contents = body["contents"].as_array().ok_or("contents")?;
+    let fr = contents
+        .iter()
+        .position(|c| c["parts"][0].get("functionResponse").is_some())
+        .ok_or("functionResponse")?;
+    assert_eq!(
+        contents[fr]["parts"][1],
+        json!({ "inlineData": { "mimeType": "image/png", "data": "iVBORw0K" } }),
+        "{body}"
+    );
+    assert_eq!(contents[fr]["parts"].as_array().map(Vec::len), Some(2));
+    assert_eq!(
+        contents[fr + 1],
+        json!({ "role": "user", "parts": [{ "text": "next" }] })
+    );
+
+    let body = sent(Wire::GoogleInteractions, &req).await?;
+    let steps = body["input"].as_array().ok_or("input")?;
+    let fr = steps
+        .iter()
+        .position(|s| s["type"] == "function_result")
+        .ok_or("function_result")?;
+    assert_eq!(
+        steps[fr + 1],
+        json!({
+            "type": "user_input",
+            "content": [
+                { "type": "image", "data": "iVBORw0K", "mime_type": "image/png" },
+                { "type": "text", "text": "next" },
+            ],
+        }),
+        "{body}"
+    );
+    assert_eq!(steps.len(), fr + 2, "{body}");
     Ok(())
 }
 

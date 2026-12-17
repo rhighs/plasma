@@ -16,20 +16,44 @@ pub(super) fn body(req: &ModelRequest) -> Value {
         .unwrap_or(0);
     for (i, m) in req.messages.iter().enumerate() {
         let text = joined_text(&m.parts);
-        let items = m.parts.iter().filter_map(|p| match p {
-            Part::ToolCall {
-                id, name, input, ..
-            } => Some(json!({
-                "type": "function_call",
-                "call_id": id,
-                "name": name,
-                "arguments": input.to_string(),
-            })),
-            Part::ToolResult { id, output, .. } => {
-                Some(json!({ "type": "function_call_output", "call_id": id, "output": output }))
+        let mut items: Vec<Value> = Vec::new();
+        for p in &m.parts {
+            match p {
+                Part::ToolCall {
+                    id, name, input, ..
+                } => items.push(json!({
+                    "type": "function_call",
+                    "call_id": id,
+                    "name": name,
+                    "arguments": input.to_string(),
+                })),
+                Part::ToolResult { id, output, .. } => items.push(
+                    json!({ "type": "function_call_output", "call_id": id, "output": output }),
+                ),
+                Part::Image { media_type, data } => {
+                    let Some(last) = items
+                        .last_mut()
+                        .filter(|l| l["type"] == "function_call_output")
+                    else {
+                        continue;
+                    };
+                    if let Some(t) = last["output"].as_str() {
+                        last["output"] = if t.is_empty() {
+                            json!([])
+                        } else {
+                            json!([{ "type": "input_text", "text": t }])
+                        };
+                    }
+                    if let Some(out) = last["output"].as_array_mut() {
+                        out.push(json!({
+                            "type": "input_image",
+                            "image_url": format!("data:{media_type};base64,{data}"),
+                        }));
+                    }
+                }
+                _ => {}
             }
-            _ => None,
-        });
+        }
         let role = match m.role {
             Role::User => "user",
             Role::Assistant => "assistant",
