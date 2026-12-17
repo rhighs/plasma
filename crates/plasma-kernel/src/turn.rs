@@ -1311,7 +1311,7 @@ impl Kernel {
                         overflow_compacted = true;
                         log::info!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "step.overflow_compact", "turn_id": turn_id, "step": step}));
                         if self
-                            .compact_overflow(sid, turn_id, step, &m, &req, cancel)
+                            .compact_overflow(sid, turn_id, &mut step, &m, &req, cancel)
                             .await?
                         {
                             last_ctx = None;
@@ -1364,11 +1364,12 @@ impl Kernel {
             usage.record(&mut data);
             self.append(vec![ev(sid, kind::STEP_FINISHED, data)])
                 .await?;
+            overflow_compacted = false;
             let compacted = if self.take_compact_request(sid) {
-                self.compact_now(sid, turn_id, step, &m, &req, cancel)
+                self.compact_now(sid, turn_id, &mut step, &m, &req, cancel)
                     .await?
             } else if let Some(u) = u {
-                self.compact_after(sid, turn_id, step, &m, &req, at, &u, cancel)
+                self.compact_after(sid, turn_id, &mut step, &m, &req, at, &u, cancel)
                     .await?
             } else {
                 false
