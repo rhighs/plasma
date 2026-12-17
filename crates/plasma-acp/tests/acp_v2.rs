@@ -1452,3 +1452,131 @@ async fn cancelled_tool_call_reports_cancelled_live_and_on_replay() -> TestResul
     h.shutdown().await;
     Ok(())
 }
+
+fn script_refusal() -> Script {
+    Script {
+        chunks: vec![
+            chunk(json!({"choices":[{"index":0,"delta":{"content":"I can't help"}}]})),
+            chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"content_filter"}]})),
+            "data: [DONE]\n\n".into(),
+        ],
+        hang: false,
+    }
+}
+
+async fn new_session(h: &mut AcpHarness) -> Result<String, Box<dyn std::error::Error>> {
+    h.init_v2(1).await?;
+    let (resp, _) = h.call(2, "session/new", json!({ "cwd": h.cwd() })).await?;
+    Ok(resp["result"]["sessionId"]
+        .as_str()
+        .ok_or("missing sessionId")?
+        .to_owned())
+}
+
+#[tokio::test]
+async fn a_provider_refusal_ends_the_prompt_with_refusal() -> TestResult {
+    let mut h = AcpHarness::start(vec![script_refusal()]).await?;
+    let sid = new_session(&mut h).await?;
+    h.call(
+        3,
+        "session/prompt",
+        json!({ "sessionId": sid, "prompt": [{ "type": "text", "text": "do it" }] }),
+    )
+    .await?;
+    let (_, stop) = h.drain_all_until_idle(&sid).await?;
+    assert_eq!(stop, StopReason::Refusal);
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_skill_command_keeps_its_attachments_on_the_user_message() -> TestResult {
+    let mut h = AcpHarness::start(vec![script_text("reviewed")]).await?;
+    let dir = h.work.path().join(".plasma/skills/review");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "---\ndescription: Review\n---\nReview $ARGUMENTS.",
+    )?;
+    let sid = new_session(&mut h).await?;
+    let (resp, _) = h
+        .call(
+            3,
+            "session/prompt",
+            json!({
+                "sessionId": sid,
+                "prompt": [
+                    { "type": "text", "text": "/review this" },
+                    { "type": "resource", "resource": { "uri": "untitled:notes", "mimeType": "text/plain", "text": "hello" } }
+                ]
+            }),
+        )
+        .await?;
+    assert!(resp.get("error").is_none(), "prompt failed: {resp}");
+    let (_, stop) = h.drain_all_until_idle(&sid).await?;
+    assert_eq!(stop, StopReason::EndTurn);
+    let msgs = h.kernel.reader().await?.messages(&sid)?.val;
+    let user = msgs
+        .iter()
+        .find(|m| m.role == "user")
+        .ok_or("missing user message")?;
+    let file = user
+        .parts
+        .iter()
+        .find(|p| p.kind == "file")
+        .ok_or("command dropped its attachment")?;
+    assert_eq!(file.data["text"], "hello");
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_resumed_session_replays_the_compact_prompt_before_the_compaction() -> TestResult {
+    let mut h = AcpHarness::start(vec![script_text("First reply"), script_text("Summary")]).await?;
+    let sid = new_session(&mut h).await?;
+    h.call(
+        3,
+        "session/prompt",
+        json!({ "sessionId": sid, "prompt": [{ "type": "text", "text": "hi" }] }),
+    )
+    .await?;
+    h.drain_all_until_idle(&sid).await?;
+    let (_, live) = h
+        .call(
+            4,
+            "session/prompt",
+            json!({ "sessionId": sid, "prompt": [{ "type": "text", "text": "/compact" }] }),
+        )
+        .await?;
+    let (more, stop) = h.drain_all_until_idle(&sid).await?;
+    assert_eq!(stop, StopReason::EndTurn);
+    let live = live
+        .into_iter()
+        .chain(more)
+        .find_map(|n| match n.update {
+            SessionUpdate::UserMessage(m) => Some(m),
+            _ => None,
+        })
+        .ok_or("missing live /compact message")?;
+
+    let (resp, replay) = h
+        .call(
+            5,
+            "session/resume",
+            json!({ "sessionId": sid, "cwd": h.cwd(), "replayFrom": { "type": "start" } }),
+        )
+        .await?;
+    assert!(resp.get("error").is_none(), "resume failed: {resp}");
+    let updates: Vec<SessionUpdate> = replay.into_iter().map(|n| n.update).collect();
+    let user = updates
+        .iter()
+        .position(|u| matches!(u, SessionUpdate::UserMessage(m) if *m == live))
+        .ok_or("the /compact prompt was not replayed")?;
+    let compaction = updates
+        .iter()
+        .position(|u| matches!(u, SessionUpdate::CompactionUpdate(_)))
+        .ok_or("missing compaction update")?;
+    assert_eq!(compaction, user + 1);
+    h.shutdown().await;
+    Ok(())
+}

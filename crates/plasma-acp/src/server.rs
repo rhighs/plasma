@@ -651,7 +651,7 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
         let trimmed = text.trim();
         let slash = parse_slash_command(trimmed);
         let admitted = if slash.is_some_and(|(name, _)| name == "compact") {
-            self.kernel.compact_with_id(&sid, &request_id).await
+            self.kernel.compact_with_id(&sid, &request_id, blocks).await
         } else if let Some((cmd_name, cmd_args)) = slash
             && self
                 .kernel
@@ -660,7 +660,7 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
                 .is_some_and(|s| s.user)
         {
             self.kernel
-                .command_with_blocks(&sid, &request_id, cmd_name, cmd_args, blocks)
+                .command_with_blocks(&sid, &request_id, cmd_name, cmd_args, files, blocks)
                 .await
         } else {
             self.kernel
