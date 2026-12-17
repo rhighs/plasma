@@ -578,7 +578,6 @@ impl Renderer {
 
     pub(crate) fn reflow_anchor(
         &mut self,
-        width: u16,
         first: Option<usize>,
         total: usize,
     ) -> Option<HistoryAnchor> {
@@ -591,9 +590,6 @@ impl Renderer {
             self.reading_anchor = None;
         }
         let first = first?;
-        if self.measured_width == width {
-            return None;
-        }
         if let Some((_, anchor)) = self.reading_anchor.take() {
             return Some(anchor);
         }

@@ -166,6 +166,75 @@ fn resizing_history_keeps_the_first_visible_word_in_view() -> Test {
 }
 
 #[test]
+fn collapsing_tool_output_keeps_the_first_visible_word_in_view() -> Test {
+    let mut state = fixture::ready();
+    let words = (0..160)
+        .map(|n| format!("read{n:03}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let output = (1..=30)
+        .map(|n| format!("out {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let run = |id: &str, at: f64| {
+        fixture::assistant(
+            id,
+            at,
+            at + 1.0,
+            vec![fixture::tool_completed(
+                &format!("call_{id}"),
+                "bash",
+                json!({ "command": "make check" }),
+                &output,
+                at,
+                at + 0.5,
+            )],
+        )
+    };
+    let mut messages = conversation(4);
+    messages.push(run("msg_above", 1_100.0));
+    messages.push(fixture::user("reading", &words, 1_200.0));
+    messages.push(run("msg_below", 1_300.0));
+    messages.extend((0..4).map(|n| {
+        fixture::assistant(
+            &format!("after_{n}"),
+            1_400.0 + f64::from(n),
+            1_400.5 + f64::from(n),
+            vec![fixture::text(&format!("after {n}"))],
+        )
+    }));
+    fixture::load(&mut state, messages);
+    let mut renderer = Renderer::new(theme());
+    view(&mut renderer, &mut state);
+    toggle_expand_all(&mut renderer, &mut state, 5_000.0, WIDTH, ROWS);
+    let tall = fullscreen_tail(&mut renderer, &mut state, 5_000.0, WIDTH, 2_000);
+    let row = tall
+        .lines
+        .iter()
+        .position(|l| text(l).contains("read082"))
+        .ok_or("reading row")?;
+    view(&mut renderer, &mut state);
+    state.scroll.jump_to(row);
+    let old_line = view(&mut renderer, &mut state).remove(0);
+    let first = old_line.split_whitespace().next().ok_or("first word")?;
+    assert!(first.starts_with("read"), "{old_line}");
+
+    toggle_expand_all(&mut renderer, &mut state, 5_000.0, WIDTH, ROWS);
+    let collapsed = view(&mut renderer, &mut state);
+    assert!(
+        collapsed[0].contains(first),
+        "{old_line:?} became {collapsed:?}"
+    );
+    assert!(!state.scroll.following());
+
+    let tail = fullscreen_tail(&mut renderer, &mut state, 5_000.0, 39, ROWS);
+    let line = text(&tail.lines[0]);
+    assert!(line.contains(first), "{old_line:?} became {line:?}");
+    assert!(!state.scroll.following());
+    Ok(())
+}
+
+#[test]
 fn unchanged_items_reuse_their_wrapped_rows() -> Test {
     let mut state = fixture::ready();
     fixture::load(&mut state, conversation(12));
