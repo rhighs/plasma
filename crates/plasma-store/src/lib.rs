@@ -850,6 +850,24 @@ fn private_dir(dir: &Path) -> std::io::Result<()> {
     fs::create_dir_all(dir)
 }
 
+fn append_bytes(path: &Path, buf: &[u8]) -> std::io::Result<()> {
+    let mut file = open_private_append(path)?;
+    file.write_all(buf)?;
+    file.flush()
+}
+
+fn roll_back(written: &[(&Path, Option<u64>)]) {
+    for (path, prev) in written {
+        let _ = match prev {
+            Some(len) => OpenOptions::new()
+                .write(true)
+                .open(path)
+                .and_then(|f| f.set_len(*len)),
+            None => fs::remove_file(path),
+        };
+    }
+}
+
 fn open_private_append(path: &Path) -> std::io::Result<File> {
     let mut opts = OpenOptions::new();
     opts.create(true).read(true).append(true);
@@ -1002,6 +1020,7 @@ impl Store {
         if state.index_version < INDEX_VERSION {
             state.rebuild()?;
         }
+        state.reconcile_unindexed_sessions(true)?;
         let touched_aggs: HashSet<String> = evs.iter().map(|e| e.aggregate_id.clone()).collect();
         for agg in &touched_aggs {
             state.sync_aggregate(agg, true)?;
@@ -1012,7 +1031,7 @@ impl Store {
         let mut batch_ids = HashSet::with_capacity(evs.len());
         let mut agg_seqs: HashMap<String, i64> = HashMap::new();
         let mut prepared = Vec::with_capacity(evs.len());
-        let mut per_file: HashMap<PathBuf, Vec<u8>> = HashMap::new();
+        let mut per_file: BTreeMap<PathBuf, Vec<u8>> = BTreeMap::new();
         let mut deleted_sessions = Vec::new();
 
         for ev in evs {
@@ -1059,10 +1078,13 @@ impl Store {
             prepared.push(built);
         }
 
+        let mut written: Vec<(&Path, Option<u64>)> = Vec::with_capacity(per_file.len());
         for (path, buf) in &per_file {
-            let mut file = open_private_append(path)?;
-            file.write_all(buf)?;
-            file.flush()?;
+            written.push((path, fs::metadata(path).ok().map(|m| m.len())));
+            if let Err(err) = append_bytes(path, buf) {
+                roll_back(&written);
+                return Err(err.into());
+            }
         }
 
         for agg in &touched_aggs {
