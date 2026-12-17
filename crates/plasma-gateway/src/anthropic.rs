@@ -201,7 +201,7 @@ pub(crate) fn models(list: &[ModelEntry]) -> Value {
 
 pub(crate) fn reply(model: &str, r: &Reply) -> Value {
     let mut content = Vec::new();
-    if !r.reasoning.is_empty() {
+    if !r.reasoning.is_empty() || r.signature.as_deref().is_some_and(|s| !s.is_empty()) {
         content.push(json!({
             "type": "thinking",
             "thinking": r.reasoning,
@@ -275,6 +275,7 @@ pub(crate) struct Enc {
     index: u32,
     open: Open,
     pending: VecDeque<PendingTool>,
+    held: VecDeque<Delta>,
     usage: Usage,
     finish: Finish,
     has_calls: bool,
@@ -289,6 +290,7 @@ impl Enc {
             index: 0,
             open: Open::None,
             pending: VecDeque::new(),
+            held: VecDeque::new(),
             usage: Usage::default(),
             finish: Finish::Stop,
             has_calls: false,
@@ -385,6 +387,21 @@ impl Enc {
         out
     }
 
+    fn tool_streaming(&self) -> bool {
+        matches!(self.open, Open::Tool(_)) || !self.pending.is_empty()
+    }
+
+    fn replay(&mut self) -> String {
+        if self.tool_streaming() {
+            return String::new();
+        }
+        let mut out = String::new();
+        for d in std::mem::take(&mut self.held) {
+            out.push_str(&self.delta(d));
+        }
+        out
+    }
+
     fn switch(&mut self, kind: Open, block: &Value) -> String {
         let mut out = self.flush_all();
         out.push_str(&self.start_block(kind, block));
@@ -402,6 +419,12 @@ impl Enc {
                 return String::new();
             }
             Delta::ToolExtra { .. } => return String::new(),
+            Delta::Text(_) | Delta::Reasoning(_) | Delta::Signature(_) | Delta::Redacted(_)
+                if self.tool_streaming() =>
+            {
+                self.held.push_back(d);
+                return String::new();
+            }
             _ => {}
         }
         let mut out = self.begin();
@@ -428,6 +451,15 @@ impl Enc {
                     out.push_str(
                         &self.block_delta(&json!({ "type": "signature_delta", "signature": s })),
                     );
+                } else if !s.is_empty() {
+                    out.push_str(&self.switch(
+                        Open::Thinking,
+                        &json!({ "type": "thinking", "thinking": "", "signature": "" }),
+                    ));
+                    out.push_str(
+                        &self.block_delta(&json!({ "type": "signature_delta", "signature": s })),
+                    );
+                    out.push_str(&self.close());
                 }
             }
             Delta::Redacted(data) => {
@@ -478,6 +510,7 @@ impl Enc {
                 if self.open == Open::Tool(idx) {
                     out.push_str(&self.close());
                     out.push_str(&self.promote_pending());
+                    out.push_str(&self.replay());
                 } else if let Some(p) = self.pending.iter_mut().rev().find(|p| p.idx == idx) {
                     p.ended = true;
                 }
@@ -490,6 +523,8 @@ impl Enc {
     pub fn end(&mut self) -> String {
         let mut out = self.begin();
         out.push_str(&self.flush_all());
+        out.push_str(&self.replay());
+        out.push_str(&self.close());
         let finish = settle(&self.finish, self.has_calls);
         out.push_str(&sse(
             Some("message_delta"),
