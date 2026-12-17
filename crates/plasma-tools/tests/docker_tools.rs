@@ -93,16 +93,29 @@ async fn docker_files_shell_limits_and_interruption() -> Result {
             .is_err()
     );
     assert!(call(r, "read", json!({"path":"fifo"})).await.is_err());
-    let err = call(r, "shell", json!({"command":"sleep 60 >/dev/null 2>&1 &"}))
-        .await
-        .unwrap_err();
+    let started = std::time::Instant::now();
+    let out = call(
+        r,
+        "shell",
+        json!({"command":"(sleep 60 &); setsid sleep 60 & echo out; exit 3", "timeout":30000}),
+    )
+    .await?;
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_eq!(out.exit, Some(3));
     assert!(
-        err.to_string()
-            .contains("background processes are unsupported"),
-        "{err}"
+        out.text.starts_with("out\n(background processes stopped)"),
+        "{}",
+        out.text
     );
-    assert!(!r.running()?);
-    r.start()?;
+    assert!(r.running()?);
+    let out = call(
+        r,
+        "shell",
+        json!({"command":"cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' ' ' | grep -o 'sleep [6]0' | wc -l"}),
+    )
+    .await?;
+    assert_eq!(out.exit, Some(0));
+    assert!(out.text.starts_with("0\n"), "{}", out.text);
     let err = call(r, "shell", json!({"command":"sleep 60", "timeout":3000}))
         .await
         .unwrap_err();
