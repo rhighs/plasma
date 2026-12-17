@@ -2,7 +2,9 @@ mod common;
 
 use common::{Test, ready};
 use plasma_protocol::CommandInfo;
-use plasma_tui_core::{AppState, Composer, Editor, Effect, Mode, Msg, prepare_paste, update};
+use plasma_tui_core::{
+    AppState, BlockKind, Composer, Editor, Effect, Mode, Msg, prepare_paste, update,
+};
 use serde_json::json;
 
 fn command(name: &str) -> Result<CommandInfo, Box<dyn std::error::Error>> {
@@ -542,6 +544,33 @@ fn direct_submission_shows_local_activity_until_rejected() -> Test {
         },
     );
     assert!(state.starting_turn().is_none());
+    Ok(())
+}
+
+#[test]
+fn full_queue_rejection_restores_the_draft_and_clears_pending() -> Test {
+    let mut state = ready();
+    state.composer.set_draft("queue me");
+    let effects = update(&mut state, Msg::SubmitPrompt);
+    let [Effect::AdmitPrompt { client_id, .. }] = effects.as_slice() else {
+        return Err(format!("expected prompt admission, got {effects:?}").into());
+    };
+    assert!(state.composer.draft().is_empty());
+    update(
+        &mut state,
+        Msg::PromptRejected {
+            client_id: client_id.clone(),
+            reason: "conflict: prompt queue is full".into(),
+        },
+    );
+    assert_eq!(state.composer.draft(), "queue me");
+    assert_eq!(state.composer.pending().count(), 0);
+    assert!(state.pending_prompts().is_empty());
+    assert!(state.blocks().iter().any(|block| matches!(
+        &block.kind,
+        BlockKind::Rejected { text, reason, .. }
+            if text == "queue me" && reason == "conflict: prompt queue is full"
+    )));
     Ok(())
 }
 
