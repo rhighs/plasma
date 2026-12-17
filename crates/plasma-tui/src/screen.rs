@@ -358,7 +358,7 @@ pub(crate) fn fullscreen_tail_with_banner(
     let subagents = transcript::subagents(&state.tasks, state.active_session());
     let items = transcript::sequence(&blocks, &subagents);
     let first = (!state.scroll.following()).then(|| state.scroll.first_row());
-    let anchor = renderer.reflow_anchor(width, first, state.scroll.total_rows());
+    let anchor = renderer.reflow_anchor(first, state.scroll.total_rows());
     let body_rows = renderer.measure(&items, now, width);
     if !head.is_empty() && body_rows > 0 {
         head.push(Line::default());

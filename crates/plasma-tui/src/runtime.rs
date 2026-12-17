@@ -3343,13 +3343,19 @@ fn refold_with_banner(
     let blocks = state.blocks();
     let subagents = transcript::subagents(&state.tasks, state.active_session());
     let items = transcript::sequence(&blocks, &subagents);
+    let following = state.scroll.following();
+    let first = (!following).then(|| state.scroll.first_row());
+    let anchor = renderer.reflow_anchor(first, state.scroll.total_rows());
     let before = renderer.measure(&items, now, width);
     apply(renderer);
     let after = renderer.measure(&items, now, width);
     let banner_gap = usize::from(banner_rows > 0 && after > 0);
     let head = banner_rows + banner_gap;
-    let following = state.scroll.following();
     state.scroll.measure(head + after, height);
+    if let Some(row) = anchor.and_then(|anchor| renderer.anchor_row(anchor, head)) {
+        state.scroll.jump_to(row);
+        return;
+    }
     let delta = isize::try_from(after).unwrap_or(isize::MAX)
         - isize::try_from(before).unwrap_or(isize::MAX);
     if (following && delta > 0) || delta < 0 {
