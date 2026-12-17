@@ -660,3 +660,53 @@ fn committed_boundary_and_prefix_rows_stay_immutable_as_streaming_extends() {
         "committed prefix rows must never shift when later paragraphs arrive"
     );
 }
+
+#[test]
+fn rules_inside_quotes_callouts_and_lists_keep_their_container_prefix() {
+    use unicode_width::UnicodeWidthStr;
+
+    let cases = [
+        ("quote", "> above\n>\n> ---\n>\n> below"),
+        ("callout", "> [!NOTE]\n> above\n>\n> ---\n>\n> below"),
+        ("list", "- above\n\n  ---\n\n  below"),
+        ("nested", "> > above\n> >\n> > ---\n> >\n> > below"),
+    ];
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(color, glyph);
+            let unit = theme.rule(1);
+            for width in [24u16, 80] {
+                for (name, text) in cases {
+                    let block = BlockId::new("rule", 0);
+                    let rows: Vec<String> = Markdown::new()
+                        .render(&block, text, true, width, theme, true)
+                        .iter()
+                        .map(|line| line.spans.iter().map(|s| s.content.as_ref()).collect())
+                        .collect();
+                    let ctx = format!("{name} {color:?} {glyph:?} {width}: {rows:#?}");
+                    for row in &rows {
+                        assert!(row.width() <= usize::from(width), "{ctx}");
+                    }
+                    let below = rows.iter().find(|r| r.ends_with("below")).expect(&ctx);
+                    let prefix = below.trim_end_matches("below");
+                    assert!(!prefix.trim().is_empty() || name == "list", "{ctx}");
+                    let rule = rows
+                        .iter()
+                        .find(|r| {
+                            r.starts_with(prefix) && r.ends_with(unit.as_str()) && {
+                                let rest = &r[prefix.len()..];
+                                rest.len() > 1 && rest.chars().all(|c| unit.starts_with(c))
+                            }
+                        })
+                        .expect(&ctx);
+                    assert_eq!(rule.width(), usize::from(width), "{ctx}");
+                }
+            }
+        }
+    }
+}
