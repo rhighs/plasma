@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use plasma_kernel::{Admission, Attachment, Config, Error, Kernel, NewSession, kind};
+use plasma_kernel::{Admission, Attachment, Config, Error, Image, Kernel, NewSession, kind};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::Semaphore;
@@ -157,6 +157,57 @@ async fn assert_consumed(k: &Kernel, sid: &str, receipt: &Value, delivery: &str)
         .find(|e| e.kind == kind::MESSAGE_CREATED && e.data["id"] == receipt["messageID"])
         .unwrap();
     assert_eq!(message.data["request_id"], receipt["requestID"]);
+}
+
+#[tokio::test]
+async fn restart_keeps_queued_prompt_images() {
+    let replay = Replay::new().await;
+    let dir = TempDir::new().unwrap();
+    let k = Kernel::open(&dir.path().join("original"), replay.config(&dir)).unwrap();
+    let sid = session(&k, &dir).await;
+    k.prompt(&sid, "running", "first").await.unwrap();
+    replay.received(1).await;
+    k.prompt_files_with_blocks(
+        &sid,
+        "pic",
+        "look at this",
+        Vec::new(),
+        vec![Image {
+            media_type: "image/png".into(),
+            data: "iVBORw0K".into(),
+        }],
+        false,
+        None,
+    )
+    .await
+    .unwrap();
+    k.shutdown().await;
+    drop(k);
+    let recovered = Kernel::open(&dir.path().join("original"), replay.config(&dir)).unwrap();
+    replay.gate.add_permits(8);
+    replay.received(3).await;
+    idle(&recovered, &sid).await;
+    assert!(
+        replay
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|r| r.to_string().contains("data:image/png;base64,iVBORw0K"))
+    );
+    let msgs = recovered
+        .reader()
+        .await
+        .unwrap()
+        .messages(&sid)
+        .unwrap()
+        .val;
+    let user = msgs.iter().find(|m| m.data["request_id"] == "pic").unwrap();
+    assert!(
+        user.parts
+            .iter()
+            .any(|p| p.kind == "image" && p.data["media_type"] == "image/png")
+    );
 }
 
 #[tokio::test]

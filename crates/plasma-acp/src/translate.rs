@@ -12,7 +12,7 @@ use agent_client_protocol_schema::v2::{
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use plasma_kernel::todo::{TodoItem, TodoStatus};
-use plasma_kernel::{Attachment, Task};
+use plasma_kernel::{Attachment, Image, Task};
 use plasma_store::Message;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -46,13 +46,14 @@ pub(crate) fn format_rfc3339_ms(ms: i64) -> String {
 
 pub(crate) async fn prompt_to_plasma(
     blocks: &[ContentBlock],
-) -> Result<(String, Vec<Attachment>), Error> {
+) -> Result<(String, Vec<Attachment>, Vec<Image>), Error> {
     if blocks.is_empty() {
         return Err(Error::invalid_params().data("prompt must contain at least one content block"));
     }
 
     let mut text = String::new();
     let mut files: Vec<Attachment> = Vec::new();
+    let mut images: Vec<Image> = Vec::new();
 
     for block in blocks {
         match block {
@@ -96,9 +97,16 @@ pub(crate) async fn prompt_to_plasma(
                     text.push_str(&format!("[resource: {} ({})]", link.name, link.uri));
                 }
             }
-            ContentBlock::Image(_) => {
-                return Err(Error::invalid_params()
-                    .data("image content blocks are not supported by this agent"));
+            ContentBlock::Image(img) => {
+                let media_type: &str = img.mime_type.as_ref();
+                if img.data.is_empty() || !media_type.starts_with("image/") {
+                    return Err(Error::invalid_params()
+                        .data("image content blocks need base64 data and an image/* mime type"));
+                }
+                images.push(Image {
+                    media_type: media_type.to_owned(),
+                    data: img.data.clone(),
+                });
             }
             ContentBlock::Audio(_) => {
                 return Err(Error::invalid_params()
@@ -111,13 +119,16 @@ pub(crate) async fn prompt_to_plasma(
     }
 
     if text.trim().is_empty() {
-        if files.is_empty() {
+        if !files.is_empty() {
+            text.push_str("Please inspect the attached files.");
+        } else if !images.is_empty() {
+            text.push_str("Please inspect the attached images.");
+        } else {
             return Err(Error::invalid_params().data("prompt text must not be empty"));
         }
-        text.push_str("Please inspect the attached files.");
     }
 
-    Ok((text, files))
+    Ok((text, files, images))
 }
 
 async fn read_bounded_utf8(path: &Path) -> Option<String> {
@@ -789,8 +800,8 @@ pub(crate) fn replay_message(
 #[cfg(test)]
 mod tests {
     use agent_client_protocol_schema::v2::{
-        DiffChangeOperation, DiffPatchFormat, EmbeddedResource, ErrorCode, ImageContent,
-        TextResourceContents,
+        AudioContent, DiffChangeOperation, DiffPatchFormat, EmbeddedResource, ErrorCode,
+        ImageContent, TextResourceContents,
     };
 
     use super::*;
@@ -851,23 +862,49 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn prompt_conversion_accepts_text_and_embedded_resources_and_rejects_images() {
+    async fn prompt_conversion_accepts_text_resources_and_images_and_rejects_audio() {
         let embedded = ContentBlock::Resource(EmbeddedResource::new(
             EmbeddedResourceResource::TextResourceContents(TextResourceContents::new(
                 "fn main() {}",
                 "file:///workspace/src/main.rs",
             )),
         ));
-        let (text, files) = prompt_to_plasma(&[ContentBlock::from("Explain this"), embedded])
-            .await
-            .expect("valid");
+        let (text, files, images) =
+            prompt_to_plasma(&[ContentBlock::from("Explain this"), embedded])
+                .await
+                .expect("valid");
         assert_eq!(text, "Explain this");
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].text, "fn main() {}");
+        assert!(images.is_empty());
 
-        let err = prompt_to_plasma(&[ContentBlock::Image(ImageContent::new("AA==", "image/png"))])
+        let (text, files, images) =
+            prompt_to_plasma(&[ContentBlock::Image(ImageContent::new("AA==", "image/png"))])
+                .await
+                .expect("image accepted");
+        assert_eq!(text, "Please inspect the attached images.");
+        assert!(files.is_empty());
+        assert_eq!(
+            images,
+            vec![Image {
+                media_type: "image/png".into(),
+                data: "AA==".into()
+            }]
+        );
+
+        for bad in [
+            ImageContent::new("", "image/png"),
+            ImageContent::new("AA==", "text/plain"),
+        ] {
+            let err = prompt_to_plasma(&[ContentBlock::from("look"), ContentBlock::Image(bad)])
+                .await
+                .expect_err("malformed image must be rejected");
+            assert_eq!(err.code, ErrorCode::InvalidParams);
+        }
+
+        let err = prompt_to_plasma(&[ContentBlock::Audio(AudioContent::new("AA==", "audio/wav"))])
             .await
-            .expect_err("image must be rejected");
+            .expect_err("audio must be rejected");
         assert_eq!(err.code, ErrorCode::InvalidParams);
 
         let empty_err = prompt_to_plasma(&[ContentBlock::from("   ")])

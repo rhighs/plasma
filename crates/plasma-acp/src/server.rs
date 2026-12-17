@@ -12,10 +12,11 @@ use agent_client_protocol_schema::v2::{
     DeleteSessionRequest, DeleteSessionResponse, Error, IdleStateUpdate, Implementation,
     InitializeRequest, InitializeResponse, ListSessionsRequest, ListSessionsResponse,
     NewSessionRequest, NewSessionResponse, PROTOCOL_LEVEL_METHOD_NAMES, PromptCapabilities,
-    PromptEmbeddedContextCapabilities, PromptRequest, PromptResponse, ReplayComplete, ReplayFrom,
-    RequestId, ResumeSessionRequest, ResumeSessionResponse, RunningStateUpdate,
-    SessionCapabilities, SessionDeleteCapabilities, SessionInfo, SessionListCursor, SessionUpdate,
-    SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, StateUpdate, UserMessage,
+    PromptEmbeddedContextCapabilities, PromptImageCapabilities, PromptRequest, PromptResponse,
+    ReplayComplete, ReplayFrom, RequestId, ResumeSessionRequest, ResumeSessionResponse,
+    RunningStateUpdate, SessionCapabilities, SessionDeleteCapabilities, SessionInfo,
+    SessionListCursor, SessionUpdate, SetSessionConfigOptionRequest,
+    SetSessionConfigOptionResponse, StateUpdate, UserMessage,
 };
 use plasma_kernel::todo::TodoItem;
 use plasma_kernel::{Admission, Error as KernelError, Kernel, NewSession, kind};
@@ -228,7 +229,8 @@ impl<W: AsyncWrite + Unpin + Send + 'static> Server<W> {
                 .delete(SessionDeleteCapabilities::new())
                 .prompt(
                     PromptCapabilities::new()
-                        .embedded_context(PromptEmbeddedContextCapabilities::new()),
+                        .embedded_context(PromptEmbeddedContextCapabilities::new())
+                        .image(PromptImageCapabilities::new()),
                 ),
         );
 
@@ -609,7 +611,7 @@ impl<W: AsyncWrite + Unpin + Send + 'static> Server<W> {
             return Ok(PromptResponse::new(existing_msg_id));
         }
 
-        let (text, files) = translate::prompt_to_plasma(&req.prompt).await?;
+        let (text, files, images) = translate::prompt_to_plasma(&req.prompt).await?;
 
         let blocks = Some(serde_json::to_value(&req.prompt).map_err(Error::from)?);
         let request_id = match req.idempotency_key.as_ref() {
@@ -640,11 +642,11 @@ impl<W: AsyncWrite + Unpin + Send + 'static> Server<W> {
                 .is_some_and(|s| s.user)
         {
             self.kernel
-                .command_with_blocks(&sid, &request_id, cmd_name, cmd_args, files, blocks)
+                .command_with_blocks(&sid, &request_id, cmd_name, cmd_args, files, images, blocks)
                 .await
         } else {
             self.kernel
-                .prompt_files_with_blocks(&sid, &request_id, &text, files, true, blocks)
+                .prompt_files_with_blocks(&sid, &request_id, &text, files, images, true, blocks)
                 .await
         };
 

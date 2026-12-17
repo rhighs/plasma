@@ -423,6 +423,7 @@ struct Job {
     request_id: Option<String>,
     text: Option<String>,
     files: Vec<Attachment>,
+    images: Vec<Image>,
     acp_prompt: Option<Value>,
     shell: Option<(String, bool)>,
     steer: bool,
@@ -449,6 +450,12 @@ struct Synthetic {
 pub struct Attachment {
     pub path: String,
     pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Image {
+    pub media_type: String,
+    pub data: String,
 }
 
 impl Kernel {
@@ -948,16 +955,21 @@ impl Kernel {
         files: Vec<Attachment>,
         steer: bool,
     ) -> Result<Admission> {
-        self.prompt_files_with_blocks(sid, request_id, text, files, steer, None)
+        self.prompt_files_with_blocks(sid, request_id, text, files, Vec::new(), steer, None)
             .await
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "ACP admission passes each prompt component separately"
+    )]
     pub async fn prompt_files_with_blocks(
         &self,
         sid: &str,
         request_id: &str,
         text: &str,
         files: Vec<Attachment>,
+        images: Vec<Image>,
         steer: bool,
         acp_prompt: Option<Value>,
     ) -> Result<Admission> {
@@ -965,6 +977,7 @@ impl Kernel {
             user_chat: true,
             acp_prompt,
             files,
+            images,
             steer,
             ..Job::default()
         };
@@ -978,10 +991,14 @@ impl Kernel {
         name: &str,
         args: &str,
     ) -> Result<Admission> {
-        self.command_with_blocks(sid, request_id, name, args, Vec::new(), None)
+        self.command_with_blocks(sid, request_id, name, args, Vec::new(), Vec::new(), None)
             .await
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "ACP admission passes each prompt component separately"
+    )]
     pub async fn command_with_blocks(
         &self,
         sid: &str,
@@ -989,6 +1006,7 @@ impl Kernel {
         name: &str,
         args: &str,
         files: Vec<Attachment>,
+        images: Vec<Image>,
         acp_prompt: Option<Value>,
     ) -> Result<Admission> {
         let s = self.session(sid)?;
@@ -1006,6 +1024,7 @@ impl Kernel {
         };
         let job = Job {
             files,
+            images,
             acp_prompt,
             command: Some(Invocation {
                 name: skill.name.clone(),
@@ -1174,7 +1193,7 @@ impl Kernel {
         bounded: bool,
     ) -> Result<Admission> {
         let s = self.session(sid)?;
-        if !job.files.is_empty() || job.acp_prompt.is_some() {
+        if !job.files.is_empty() || !job.images.is_empty() || job.acp_prompt.is_some() {
             self.require_host("file attachments and ACP blocks")?;
         }
         let event_id = format!("prompt:{sid}:{request_id}");
@@ -1212,6 +1231,9 @@ impl Kernel {
             "request_id": request_id, "text": text,
             "files": job.files, "steer": job.steer, "agent": job.agent, "intent": intent,
         });
+        if !job.images.is_empty() {
+            data["images"] = json!(job.images);
+        }
         if let Some(blocks) = &job.acp_prompt {
             data["acp_prompt"] = blocks.clone();
         }
@@ -1271,6 +1293,9 @@ impl Kernel {
             "request_id": request_id, "text": text,
             "files": job.files, "steer": job.steer, "agent": job.agent, "intent": "steer",
         });
+        if !job.images.is_empty() {
+            data["images"] = json!(job.images);
+        }
         if let Some(s) = &job.synthetic {
             data["synthetic"] = json!(true);
             data["description"] = json!(s.description);
@@ -2269,6 +2294,10 @@ fn recover(
                     acp_prompt: e.data.get("acp_prompt").cloned(),
                     files: serde_json::from_value(
                         e.data.get("files").cloned().unwrap_or_else(|| json!([])),
+                    )
+                    .map_err(plasma_store::Error::Json)?,
+                    images: serde_json::from_value(
+                        e.data.get("images").cloned().unwrap_or_else(|| json!([])),
                     )
                     .map_err(plasma_store::Error::Json)?,
                     steer: e

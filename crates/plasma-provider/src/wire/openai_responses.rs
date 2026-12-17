@@ -17,6 +17,7 @@ pub(super) fn body(req: &ModelRequest) -> Value {
     for (i, m) in req.messages.iter().enumerate() {
         let text = joined_text(&m.parts);
         let mut items: Vec<Value> = Vec::new();
+        let mut loose: Vec<Value> = Vec::new();
         for p in &m.parts {
             match p {
                 Part::ToolCall {
@@ -31,10 +32,12 @@ pub(super) fn body(req: &ModelRequest) -> Value {
                     json!({ "type": "function_call_output", "call_id": id, "output": output }),
                 ),
                 Part::Image { media_type, data } => {
+                    let url = format!("data:{media_type};base64,{data}");
                     let Some(last) = items
                         .last_mut()
                         .filter(|l| l["type"] == "function_call_output")
                     else {
+                        loose.push(json!({ "type": "input_image", "image_url": url }));
                         continue;
                     };
                     if let Some(t) = last["output"].as_str() {
@@ -45,10 +48,7 @@ pub(super) fn body(req: &ModelRequest) -> Value {
                         };
                     }
                     if let Some(out) = last["output"].as_array_mut() {
-                        out.push(json!({
-                            "type": "input_image",
-                            "image_url": format!("data:{media_type};base64,{data}"),
-                        }));
+                        out.push(json!({ "type": "input_image", "image_url": url }));
                     }
                 }
                 _ => {}
@@ -73,7 +73,16 @@ pub(super) fn body(req: &ModelRequest) -> Value {
             })),
             _ => None,
         });
-        let msg = (!text.is_empty()).then(|| json!({ "role": role, "content": text }));
+        let msg = if loose.is_empty() {
+            (!text.is_empty()).then(|| json!({ "role": role, "content": text }))
+        } else {
+            let mut content = Vec::new();
+            if !text.is_empty() {
+                content.push(json!({ "type": "input_text", "text": text }));
+            }
+            content.extend(loose);
+            Some(json!({ "role": role, "content": content }))
+        };
         match m.role {
             Role::User => {
                 input.extend(items);

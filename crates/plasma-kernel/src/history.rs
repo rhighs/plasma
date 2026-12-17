@@ -67,6 +67,11 @@ fn render(msgs: &[plasma_store::Message], clear: bool, model: &str) -> Vec<Messa
                     s("path").unwrap_or_default(),
                     s("text").unwrap_or_default()
                 ))),
+                "image" => parts.extend(
+                    s("media_type")
+                        .zip(s("data"))
+                        .map(|(media_type, data)| Part::Image { media_type, data }),
+                ),
                 "reasoning" if !own => {}
                 "reasoning" if s("redacted").is_some() => {
                     parts.extend(s("redacted").map(Part::Redacted));
@@ -353,6 +358,27 @@ mod tests {
         assert!(
             matches!(
                 parts.get(at + 1),
+                Some(Part::Image { media_type, data }) if media_type == "image/png" && data == "iVBORw0K"
+            ),
+            "{parts:?}"
+        );
+    }
+
+    #[test]
+    fn prompt_images_render_as_image_parts() {
+        let mut msg = turn("user", 0, 0);
+        msg.parts.push(plasma_store::Part {
+            id: "image:0".into(),
+            kind: "image".into(),
+            data: json!({ "media_type": "image/png", "data": "iVBORw0K" }),
+        });
+        let parts: Vec<_> = request(&[msg], false, "m")
+            .into_iter()
+            .flat_map(|m| m.parts)
+            .collect();
+        assert!(
+            matches!(
+                parts.last(),
                 Some(Part::Image { media_type, data }) if media_type == "image/png" && data == "iVBORw0K"
             ),
             "{parts:?}"
