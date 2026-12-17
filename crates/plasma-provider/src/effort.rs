@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::models::Listed;
-use crate::provider::{Auth, Discovery, Key, Provider};
+use crate::provider::{Auth, Discovery, Key, Price, Provider};
 use crate::stream::{authorize, root_url};
 use crate::types::Effort;
 
@@ -409,6 +409,8 @@ struct Known {
     models: Table,
     #[serde(default)]
     limits: HashMap<String, (Option<u32>, Option<u32>)>,
+    #[serde(default)]
+    prices: HashMap<String, Price>,
 }
 
 fn store() -> &'static RwLock<HashMap<String, Known>> {
@@ -452,6 +454,16 @@ pub(crate) fn limits(provider: &Provider, model: &str) -> (Option<u32>, Option<u
         .and_then(|known| known.limits.get(model))
         .copied()
         .unwrap_or_default()
+}
+
+pub(crate) fn price(provider: &Provider, model: &str) -> Option<Price> {
+    store()
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&key(provider))?
+        .prices
+        .get(model)
+        .copied()
 }
 
 pub(crate) fn merge(provider: &Provider, found: Table) {
@@ -517,6 +529,7 @@ pub(crate) fn load(dir: &Path, provider: &Provider) -> bool {
     let known = cache.entry(key(provider)).or_default();
     known.models.extend(s.known.models);
     known.limits.extend(s.known.limits);
+    known.prices.extend(s.known.prices);
     now().saturating_sub(s.fetched) < TTL.as_secs()
 }
 
@@ -656,6 +669,9 @@ pub(crate) async fn learn(
         let limits = known.limits.entry(model.id.clone()).or_default();
         limits.0 = model.context.or(limits.0);
         limits.1 = model.output.or(limits.1);
+        if let Some(p) = model.price {
+            known.prices.insert(model.id.clone(), p);
+        }
     }
 }
 
@@ -1101,18 +1117,21 @@ mod tests {
                     context: Some(1_000_000),
                     output: Some(48_000),
                     levels: None,
+                    price: None,
                 },
                 Listed {
                     id: "claude-haiku-4-5".into(),
                     context: Some(100_000),
                     output: Some(40_000),
                     levels: None,
+                    price: None,
                 },
                 Listed {
                     id: "custom/model".into(),
                     context: Some(120_000),
                     output: Some(16_000),
                     levels: None,
+                    price: None,
                 },
             ],
         )

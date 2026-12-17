@@ -208,6 +208,8 @@ effort = "high"                         # legacy ladder up to this level
 wire = "openai-responses"               # optional per-model wire override
 ```
 
+Cost uses the model's `price`. When `price` is unset, Plasma uses the price the gateway reports during model discovery (currently OpenRouter, including its cache read and write rates), saved with the other discovered limits. A configured `price` always takes precedence. A model with neither price, or with a negative reported price such as OpenRouter's `openrouter/auto`, reports no cost.
+
 For Claude models behind a gateway that also serves Anthropic's `/v1/messages` (Varco, LiteLLM), prefer `wire = "anthropic"`. It sends prompt-cache breakpoints, replays signed and redacted thinking, accepts every effort level, and reports cache reads and writes. `openai-chat` cannot carry `cache_control`, caps Claude effort at `high`, and relies on the gateway's `thinking_blocks` extension for thinking signatures:
 
 ```toml
