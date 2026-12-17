@@ -913,10 +913,14 @@ impl Kernel {
                 break (Acc::default(), End::Cancelled);
             }
         };
-        let usage = StepUsage {
+        let mut usage = StepUsage {
             current: acc.usage,
             retried: spent,
+            cost: None,
         };
+        usage.cost = usage
+            .billed()
+            .and_then(|u| m.provider.price(&m.id).map(|p| u.cost(&p)));
         Ok((acc, end, usage))
     }
 
@@ -1311,6 +1315,7 @@ impl Kernel {
                             .await?
                         {
                             last_ctx = None;
+                            session_cost = self.session_stats(sid).await.1;
                             continue;
                         }
                     }
@@ -1336,10 +1341,7 @@ impl Kernel {
                 return Ok("interrupted");
             }
             let u = acc.usage;
-            let step_cost = usage
-                .billed()
-                .and_then(|u| m.provider.price(&m.id).map(|p| u.cost(&p)));
-            if let Some(c) = step_cost {
+            if let Some(c) = usage.cost {
                 session_cost += c;
             }
             if let Some(u) = u {
@@ -1356,7 +1358,6 @@ impl Kernel {
                 "step": step,
                 "message_id": mid,
                 "model": m.full,
-                "cost": step_cost,
                 "finish": finish_str(&finish),
                 "first_token_ms": acc.first.and_then(|t| u64::try_from(t.duration_since(started).as_millis()).ok()),
             });
@@ -1374,6 +1375,7 @@ impl Kernel {
             };
             if compacted {
                 last_ctx = None;
+                session_cost = self.session_stats(sid).await.1;
             }
             if cancel.is_cancelled() {
                 return Ok("interrupted");
@@ -2121,6 +2123,7 @@ fn finish_str(f: &Finish) -> &str {
 struct StepUsage {
     current: Option<Usage>,
     retried: Option<Usage>,
+    cost: Option<f64>,
 }
 
 impl StepUsage {
@@ -2133,6 +2136,7 @@ impl StepUsage {
 
     fn record(self, data: &mut Value) {
         data["usage"] = json!(self.billed().as_ref().map(usage_json));
+        data["cost"] = json!(self.cost);
         if self.retried.is_some() {
             data["context_usage"] = json!(self.current.as_ref().map(usage_json));
         }

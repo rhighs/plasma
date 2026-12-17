@@ -3169,6 +3169,116 @@ async fn a_too_long_rejection_compacts_once_and_retries_the_step() -> Test {
     Ok(())
 }
 
+fn overflow_after_usage() -> Script {
+    Script {
+        head: SSE_HEAD,
+        chunks: vec![
+            chunk(json!({"choices":[{"index":0,"delta":{"content":"par"}}]})),
+            chunk(json!({"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3}})),
+            chunk(
+                json!({"error":{"message":"This model's maximum context length is 128000 tokens.","type":"invalid_request_error","code":"context_length_exceeded"}}),
+            ),
+        ],
+        hang: false,
+    }
+}
+
+fn state_line(body: &Value) -> String {
+    let s = body.to_string();
+    s.find("<plasma-state")
+        .and_then(|i| s[i..].find("/>").map(|j| s[i..i + j].to_owned()))
+        .unwrap_or_default()
+}
+
+fn dear(dir: &Path, url: &str) -> Config {
+    let mut c = cfg(dir, url);
+    c.providers[0].models[0].price = Some(Price {
+        input: 10_000.0,
+        output: 20_000.0,
+        ..Price::default()
+    });
+    c
+}
+
+#[tokio::test]
+async fn a_subagent_run_bills_its_failed_and_compaction_steps_like_the_session_total() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        agent_call(false),
+        overflow_after_usage(),
+        text("Goal: find the thing."),
+        text("child answer"),
+        text("parent done"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, dear(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "delegate").await?;
+
+    let tool = tool_data(&k, &sid).await?;
+    assert_eq!(
+        tool["output"],
+        "child answer\n\n[run: model fake/m1, 0s, 30 in / 9 out, $0.48]"
+    );
+    let child = k.tasks(&sid).await?[0].session_id.clone();
+    let evs = events(&k, &child).await?;
+    let failed = of(&evs, kind::STEP_FAILED);
+    assert_eq!(failed.len(), 1);
+    assert!((failed[0].data["cost"].as_f64().ok_or("no cost")? - 0.16).abs() < 1e-9);
+    assert_eq!(of(&evs, kind::SESSION_COMPACTED).len(), 1);
+    let session = k.reader().await?.session(&child)?.val.ok_or("no child")?;
+    use plasma_kernel::local::view;
+    let totals = view::session(&session, &view::totals(&evs));
+    assert!((totals["cost"].as_f64().ok_or("no cost")? - 0.48).abs() < 1e-9);
+    assert_eq!(totals["tokens"]["input"], 30.0);
+    assert_eq!(totals["tokens"]["output"], 9.0);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_live_cost_counts_a_failed_overflow_step_and_its_compaction() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![
+        overflow_after_usage(),
+        text("Goal: greet."),
+        text("done"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, dear(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "hello").await?;
+    let b = bodies_of(&bodies)?;
+    assert_eq!(b.len(), 3);
+    assert!(
+        !state_line(&b[0]).contains(" cost="),
+        "{}",
+        state_line(&b[0])
+    );
+    let line = state_line(&b[2]);
+    assert!(line.contains(" cost=$0.3200 "), "{line}");
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_live_cost_counts_a_compaction_between_steps() -> Test {
+    let e = env()?;
+    std::fs::write(e.work.join("a.txt"), "hello file\n")?;
+    let (url, bodies) = serve(vec![
+        tool_at("call_1", "read", json!({"path": "a.txt"}), 170_000),
+        text("Goal: read a.txt."),
+        text("done"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, dear(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+    let b = bodies_of(&bodies)?;
+    assert_eq!(b.len(), 3);
+    let line = state_line(&b[2]);
+    assert!(line.contains(" cost=$1700.2200 "), "{line}");
+    k.shutdown().await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_refused_reply_fails_the_turn_with_a_clear_reason() -> Test {
     let e = env()?;
