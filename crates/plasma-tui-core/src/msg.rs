@@ -40,9 +40,6 @@ pub enum Msg {
         client_id: String,
         reason: String,
     },
-    PromptChecking {
-        client_id: String,
-    },
     RetryPrompt {
         rejection_id: String,
     },

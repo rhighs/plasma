@@ -27,13 +27,6 @@ pub(super) fn session_create_failed(
     Vec::new()
 }
 
-pub(super) fn prompt_checking(state: &mut AppState, client_id: &str) -> Vec<Effect> {
-    if let Some(entry) = state.composer.pending_mut(client_id) {
-        entry.submission = crate::prompt::PromptSubmission::Checking;
-    }
-    Vec::new()
-}
-
 pub(super) fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
     if state.composer.mode() == Mode::Prompt
         && let Some(effects) = slash::dispatch(state)

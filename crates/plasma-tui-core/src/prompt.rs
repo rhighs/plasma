@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 pub enum PromptSubmission {
     #[default]
     Sending,
-    Checking,
     Accepted,
 }
 
@@ -54,8 +53,7 @@ pub(crate) fn phase(
                 PendingPhase::Queued
             }
         }
-        _ if submission == PromptSubmission::Sending => PendingPhase::Submitting,
-        _ => PendingPhase::Checking,
+        _ => PendingPhase::Submitting,
     }
 }
 

@@ -1484,7 +1484,7 @@ impl AppState {
             }
             let receipt = self.input_receipts.get(id);
             let intent = receipt.map_or(plasma_protocol::InputIntent::Queue, crate::prompt::intent);
-            let phase = phase(receipt, intent, PromptSubmission::Checking);
+            let phase = phase(receipt, intent, PromptSubmission::Accepted);
             pending.push((
                 item.created,
                 PendingPrompt {

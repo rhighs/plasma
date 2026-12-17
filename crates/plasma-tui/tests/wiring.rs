@@ -163,27 +163,26 @@ async fn admission_sends_a_branded_stable_id_and_picked_files_as_uris() -> Test 
     Ok(())
 }
 
+fn admit_original() -> Effect {
+    Effect::AdmitPrompt {
+        client_id: "local_original".into(),
+        prompt_id: "msg_original".into(),
+        intent: plasma_protocol::InputIntent::Queue,
+        session_id: "ses_new".into(),
+        text: "preserve this submission".into(),
+        files: Vec::new(),
+    }
+}
+
 #[tokio::test]
-async fn mismatched_admission_keeps_the_original_submission_uncertain() -> Test {
+async fn mismatched_admission_rejects_the_original_submission() -> Test {
     let mut wrong_session = admitted("msg_original");
     wrong_session["data"]["sessionID"] = json!("ses_other");
     let (client, recording) = backend(vec![wrong_session, admitted("msg_other")]);
     for _ in 0..2 {
-        let msg = execute(
-            &client,
-            None,
-            Effect::AdmitPrompt {
-                client_id: "local_original".into(),
-                prompt_id: "msg_original".into(),
-                intent: plasma_protocol::InputIntent::Queue,
-                session_id: "ses_new".into(),
-                text: "preserve this submission".into(),
-                files: Vec::new(),
-            },
-        )
-        .await;
+        let msg = execute(&client, None, admit_original()).await;
         assert!(
-            matches!(&msg, Msg::PromptChecking { client_id } if client_id == "local_original"),
+            matches!(&msg, Msg::PromptRejected { client_id, .. } if client_id == "local_original"),
             "{msg:?}"
         );
     }
@@ -192,27 +191,31 @@ async fn mismatched_admission_keeps_the_original_submission_uncertain() -> Test 
 }
 
 #[tokio::test]
-async fn failed_admission_ack_does_not_reject() -> Test {
-    let (client, recording) = backend(vec![json!({})]);
-    assert!(matches!(
-        execute(
-            &client,
-            None,
-            Effect::AdmitPrompt {
-                client_id: "local_1".into(),
-                prompt_id: "msg_1".into(),
-                intent: plasma_protocol::InputIntent::Steer,
-                session_id: "ses_1".into(),
-                text: "not safe to retry".into(),
-                files: Vec::new(),
-            }
-        )
-        .await,
-        Msg::PromptChecking { .. }
-    ));
-    let requests = recording.finish();
-    assert_eq!(requests[0].operation, "session.prompt");
-    assert_eq!(requests[0].params, ["ses_1"]);
+async fn failed_admission_rejects_instead_of_hanging() -> Test {
+    for (error, expected) in [
+        (
+            plasma_protocol::Error::Conflict("prompt queue is full".into()),
+            "conflict: prompt queue is full",
+        ),
+        (
+            plasma_protocol::Error::Retryable("kernel busy".into()),
+            "retryable: kernel busy",
+        ),
+        (
+            plasma_protocol::Error::Malformed("bad ack".into()),
+            "bad ack",
+        ),
+    ] {
+        let (client, recording) = RecordingBackend::new([Err(error)]);
+        let msg = execute(&client, None, admit_original()).await;
+        assert!(
+            matches!(&msg, Msg::PromptRejected { client_id, reason } if client_id == "local_original" && reason.contains(expected)),
+            "{msg:?}"
+        );
+        let requests = recording.finish();
+        assert_eq!(requests[0].operation, "session.prompt");
+        assert_eq!(requests[0].params, ["ses_new"]);
+    }
     Ok(())
 }
 

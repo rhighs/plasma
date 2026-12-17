@@ -181,12 +181,10 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                         item: Box::new(item),
                     }
                 }
-                Ok(_) => Msg::PromptChecking { client_id },
-                Err(
-                    plasma_protocol::Error::Retryable(_)
-                    | plasma_protocol::Error::Malformed(_)
-                    | plasma_protocol::Error::Conflict(_),
-                ) => Msg::PromptChecking { client_id },
+                Ok(_) => Msg::PromptRejected {
+                    client_id,
+                    reason: "the prompt was admitted under a different id".to_string(),
+                },
                 Err(error) => Msg::PromptRejected {
                     client_id,
                     reason: error.to_string(),
