@@ -3103,6 +3103,7 @@ async fn a_step_near_the_window_compacts_and_the_next_request_starts_from_the_su
         .ok_or("no compaction step")?;
     assert_eq!(summary.data["message_id"], done[0].data["id"]);
     assert_eq!(summary.data["usage"]["input"], 10);
+    assert_eq!(steps_started(&evs)?, vec![1, 2, 3]);
     let msgs = k.reader().await?.messages(&sid)?.val;
     assert!(msgs.iter().any(|m| m.role == "compaction"));
     k.shutdown().await;
@@ -3112,6 +3113,20 @@ async fn a_step_near_the_window_compacts_and_the_next_request_starts_from_the_su
 fn answer(tool: &Value) -> &str {
     let out = tool["output"].as_str().unwrap_or_default();
     out.split("\n\n[run: ").next().unwrap_or(out)
+}
+
+fn steps_started(evs: &[Event]) -> Result<Vec<u64>, String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut steps = Vec::new();
+    for e in of(evs, kind::STEP_STARTED) {
+        let turn = e.data["turn_id"].as_str().ok_or("no turn_id")?.to_owned();
+        let step = e.data["step"].as_u64().ok_or("no step")?;
+        if !seen.insert((turn, step)) {
+            return Err(format!("duplicate step {step}: {}", e.data));
+        }
+        steps.push(step);
+    }
+    Ok(steps)
 }
 
 fn too_long() -> Script {
@@ -3159,12 +3174,40 @@ async fn a_too_long_rejection_compacts_once_and_retries_the_step() -> Test {
     let done = of(&evs, kind::SESSION_COMPACTED);
     assert_eq!(done.len(), 1);
     assert_eq!(done[0].data["reason"], "overflow");
+    assert_eq!(steps_started(&evs)?, vec![1, 2, 3, 4]);
     let msgs = k.reader().await?.messages(&sid)?.val;
     assert!(
         msgs.iter()
             .flat_map(|m| &m.parts)
             .any(|p| p.kind == "text" && p.data["text"] == "done")
     );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_turn_that_overflows_again_after_a_completed_step_compacts_again() -> Test {
+    let e = env()?;
+    std::fs::write(e.work.join("a.txt"), "hello file\n")?;
+    let (url, bodies) = serve(vec![
+        tool("call_1", "read", json!({"path": "a.txt"})),
+        too_long(),
+        text("Goal: read a.txt. Next step: read again."),
+        tool("call_2", "read", json!({"path": "a.txt"})),
+        too_long(),
+        text("Goal: read a.txt twice. Next step: report."),
+        text("done"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    let finished = turn(&k, &mut rx, &sid, "r1", "go").await?;
+    assert_eq!(finished.data["reason"], "stop", "{}", finished.data);
+    assert_eq!(bodies_of(&bodies)?.len(), 7);
+    let evs = events(&k, &sid).await?;
+    let done = of(&evs, kind::SESSION_COMPACTED);
+    assert_eq!(done.len(), 2);
+    assert!(done.iter().all(|d| d.data["reason"] == "overflow"));
+    assert_eq!(steps_started(&evs)?, vec![1, 2, 3, 4, 5, 6, 7]);
     k.shutdown().await;
     Ok(())
 }

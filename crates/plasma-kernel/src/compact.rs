@@ -122,7 +122,7 @@ impl Kernel {
         &self,
         sid: &str,
         turn_id: &str,
-        step: u32,
+        step: &mut u32,
         m: &Resolved,
         req: &ModelRequest,
         at: i64,
@@ -152,7 +152,7 @@ impl Kernel {
         &self,
         sid: &str,
         turn_id: &str,
-        step: u32,
+        step: &mut u32,
         m: &Resolved,
         req: &ModelRequest,
         cancel: &CancellationToken,
@@ -165,7 +165,7 @@ impl Kernel {
         &self,
         sid: &str,
         turn_id: &str,
-        step: u32,
+        step: &mut u32,
         m: &Resolved,
         req: &ModelRequest,
         cancel: &CancellationToken,
@@ -223,7 +223,8 @@ impl Kernel {
                         cache_key: Some(sid.to_owned()),
                     };
                     m.provider.tune(&mut req, &m.effort);
-                    self.summarize(sid, &turn_id, 1, cid, &m, &req, "manual", cancel)
+                    let mut step = 0;
+                    self.summarize(sid, &turn_id, &mut step, cid, &m, &req, "manual", cancel)
                         .await
                         .map(|_| ())
                 }
@@ -261,7 +262,7 @@ impl Kernel {
         &self,
         sid: &str,
         turn_id: &str,
-        step: u32,
+        step: &mut u32,
         cid: &str,
         m: &Resolved,
         req: &ModelRequest,
@@ -285,7 +286,8 @@ impl Kernel {
             clear: if overflow { None } else { req.clear.clone() },
             ..req.clone()
         };
-        let step_ref = json!({ "turn_id": turn_id, "step": step, "message_id": cid, "model": m.full, "compaction": true });
+        *step += 1;
+        let step_ref = json!({ "turn_id": turn_id, "step": *step, "message_id": cid, "model": m.full, "compaction": true });
         self.append(vec![ev(sid, kind::STEP_STARTED, step_ref.clone())])
             .await?;
         let mut text = String::new();

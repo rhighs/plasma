@@ -842,7 +842,7 @@ async fn agent_compact_compacts_cleanly_between_steps_and_preserves_kv_cache_and
         post_content.contains("<plasma-state model=alpha/m-main"),
         "{post_content}"
     );
-    assert!(post_content.contains("step=3"), "{post_content}");
+    assert!(post_content.contains("step=4"), "{post_content}");
     assert!(!post_content.contains("142000"), "{post_content}");
 
     let evs = k.reader().await?.aggregate(&sid)?;
