@@ -518,6 +518,14 @@ fn load_from_with_override(
                     });
                 }
             }
+            if let Some(m) = &cfg.model
+                && !m.contains('/')
+            {
+                return Err(format!(
+                    "{}: model must be <provider>/<model>",
+                    file.display()
+                ));
+            }
             model = cfg.model.or(model);
             if let Some(m) = cfg.image_model {
                 if !m.contains('/') {
@@ -1248,6 +1256,7 @@ async fn doctor() -> Result<u8, String> {
     let mcp_ok = mcp_status(&l).await?;
     println!("{}", p.bold("providers:"));
     let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
+    let mut auth_err = false;
     for c in &l.providers {
         let source = if l.configured_providers.contains(&c.name) {
             "config"
@@ -1261,7 +1270,10 @@ async fn doctor() -> Result<u8, String> {
             Err(plasma_provider::Error::Auth(msg)) if msg.ends_with("is not logged in") => {
                 p.yellow("not logged in")
             }
-            Err(e) => p.red(&format!("auth error: {e}")),
+            Err(e) => {
+                auth_err = true;
+                p.red(&format!("auth error: {e}"))
+            }
         };
         println!(
             "  {} {} {} {} {auth} {}",
@@ -1276,7 +1288,7 @@ async fn doctor() -> Result<u8, String> {
         );
     }
     effort_status(&l, model.as_ref().ok().and_then(|m| m.as_deref())).await;
-    Ok(u8::from(!mcp_ok))
+    Ok(u8::from(!mcp_ok || model.is_err() || auth_err))
 }
 
 async fn effort_status(l: &Loaded, model: Option<&str>) {

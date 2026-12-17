@@ -37,8 +37,15 @@ fn doctor_distinguishes_broken_anthropic_login_from_missing_and_usable_keys() ->
     let env = common::TestEnv::new()?;
     let creds = env.home().join("data/plasma/credentials");
     std::fs::create_dir_all(&creds)?;
-    let row = |vars: &[(&str, &str)]| -> R<String> {
-        let report = plasma(&env, &["doctor"], vars)?;
+    let row = |vars: &[(&str, &str)], ok: bool| -> R<String> {
+        let out = env
+            .cmd()
+            .arg("doctor")
+            .current_dir(env.home())
+            .envs(vars.iter().copied())
+            .output()?;
+        assert_eq!(out.status.success(), ok, "{out:?}");
+        let report = String::from_utf8(out.stdout)?;
         assert!(!report.contains("secret-marker"), "{report}");
         Ok(report
             .lines()
@@ -46,9 +53,9 @@ fn doctor_distinguishes_broken_anthropic_login_from_missing_and_usable_keys() ->
             .ok_or("missing provider row")?
             .to_owned())
     };
-    assert!(row(&[])?.contains("no key"));
+    assert!(row(&[], true)?.contains("no key"));
     std::fs::write(creds.join("anthropic.toml"), "secret-marker = [")?;
-    let broken = row(&[])?;
+    let broken = row(&[], false)?;
     for expected in [
         "anthropic.toml",
         "invalid credential TOML",
@@ -56,9 +63,9 @@ fn doctor_distinguishes_broken_anthropic_login_from_missing_and_usable_keys() ->
     ] {
         assert!(broken.contains(expected), "{broken}");
     }
-    assert!(row(&[("ANTHROPIC_API_KEY", "env-key")])?.contains("key present"));
+    assert!(row(&[("ANTHROPIC_API_KEY", "env-key")], true)?.contains("key present"));
     std::fs::write(creds.join("anthropic"), "file-key")?;
-    assert!(row(&[])?.contains("key present"));
+    assert!(row(&[], true)?.contains("key present"));
     Ok(())
 }
 
@@ -174,6 +181,27 @@ fn resource_governor_config_sets_validates_reports_and_blocks_project_override()
     assert!(
         bad_val_err.contains("invalid value (not saved):"),
         "{bad_val_err}"
+    );
+
+    plasma(&env, &["config", "set", "model", "openai/gpt-5"], &[])?;
+    let file = home.join(".plasma/config.toml");
+    let saved = std::fs::read_to_string(&file)?;
+    let bad_model = env
+        .cmd()
+        .args(["config", "set", "model", "noslash"])
+        .current_dir(home)
+        .output()?;
+    assert!(!bad_model.status.success());
+    let bad_model_err = String::from_utf8_lossy(&bad_model.stderr);
+    assert!(
+        bad_model_err.contains("invalid value (not saved):")
+            && bad_model_err.contains("model must be <provider>/<model>"),
+        "{bad_model_err}"
+    );
+    assert_eq!(std::fs::read_to_string(&file)?, saved);
+    assert_eq!(
+        plasma(&env, &["config", "get", "model"], &[])?.trim(),
+        "openai/gpt-5"
     );
 
     let proj = home.join("proj");
