@@ -223,6 +223,9 @@ pub(super) fn admit_prompt(state: &mut AppState, client_id: &str, item: &InboxUs
     {
         entry.submission = crate::prompt::PromptSubmission::Accepted;
     }
+    if !item.payload.notices.is_empty() {
+        crate::slash::tell(state, &item.payload.notices.join("; "));
+    }
     Vec::new()
 }
 

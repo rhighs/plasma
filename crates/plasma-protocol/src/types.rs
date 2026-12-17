@@ -1114,6 +1114,8 @@ pub struct InboxUserPayload {
     pub skills: Vec<SkillAttachment>,
     #[serde(default)]
     pub metadata: Option<Value>,
+    #[serde(default)]
+    pub notices: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

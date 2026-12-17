@@ -42,6 +42,7 @@ fn empty(cwd: PathBuf) -> Env {
         git: false,
         base: None,
         instructions: Vec::new(),
+        skipped: Vec::new(),
     }
 }
 
@@ -342,6 +343,13 @@ fn agents_skip_oversized_files_and_share_a_byte_budget() -> Test {
             ("large/blank/invalid/first/second/leaf/AGENTS.md", 12),
         ]
         .map(|(p, len)| (std::path::Path::new(p), len))
+    );
+    assert_eq!(
+        env.skipped,
+        [
+            repo.join("AGENTS.md"),
+            repo.join("large/blank/invalid/first/second/AGENTS.md"),
+        ]
     );
     Ok(())
 }

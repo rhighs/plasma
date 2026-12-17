@@ -1240,7 +1240,12 @@ async fn attached_files_reach_the_model_and_a_missing_one_is_rejected() -> Test 
         let sid = sid.clone();
         async move { client.prompt(&sid, &req).await }
     };
-    send("notes.txt", "p1").await?;
+    let item = send("notes.txt", "p1").await?;
+    assert!(
+        item.payload.notices.is_empty(),
+        "{:?}",
+        item.payload.notices
+    );
     until(&mut ev, "session.execution.succeeded").await?;
     let body = h.last_body();
     assert!(
@@ -1252,6 +1257,46 @@ async fn attached_files_reach_the_model_and_a_missing_one_is_rejected() -> Test 
         .err()
         .ok_or("a missing attachment was accepted")?;
     assert!(err.message().contains("cannot read"), "{err}");
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn binary_and_truncated_attachments_are_reported_to_the_user() -> Test {
+    let h = Harness::start(vec![text(&["ok"])]).await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    std::fs::write(h.work.join("blob.bin"), b"ab\0cd")?;
+    std::fs::write(h.work.join("big.log"), "x".repeat(300 * 1024))?;
+    let files = ["blob.bin", "big.log"]
+        .iter()
+        .filter_map(|name| {
+            PromptFile::local(
+                &h.work.join(name).to_string_lossy(),
+                name,
+                0,
+                1 + name.len(),
+            )
+        })
+        .collect();
+    let req = PromptRequest {
+        text: "read @blob.bin @big.log".into(),
+        files,
+        id: Some("p1".into()),
+        delivery: None,
+    };
+    let item = h.client.prompt(&sid, &req).await?;
+    let notices = item.payload.notices;
+    assert_eq!(notices.len(), 2, "{notices:?}");
+    assert!(
+        notices[0].contains("blob.bin") && notices[0].contains("binary"),
+        "{notices:?}"
+    );
+    assert!(
+        notices[1].contains("big.log") && notices[1].contains("truncated"),
+        "{notices:?}"
+    );
+    until(&mut ev, "session.execution.succeeded").await?;
     h.shutdown().await;
     Ok(())
 }

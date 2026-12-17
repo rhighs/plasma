@@ -3230,3 +3230,40 @@ fn startup_config_loaded_never_overwrites_newer_live_resources_until_resync() ->
     assert_eq!(state.footer().resources.map(|r| r.active), Some(0));
     Ok(())
 }
+
+#[test]
+fn an_admitted_prompt_shows_attachment_notices() -> Test {
+    let mut state = ready();
+    submitted(&mut state, "my prompt");
+    let entry = state
+        .composer
+        .pending()
+        .next()
+        .cloned()
+        .ok_or("expected a pending prompt")?;
+    let before = state.notice.clone();
+    update(
+        &mut state,
+        Msg::PromptAdmitted {
+            client_id: entry.client_id.clone(),
+            item: Box::new(admitted_item(&entry.prompt_id, "my prompt")?),
+        },
+    );
+    assert_eq!(state.notice, before);
+    let mut item = admitted_item(&entry.prompt_id, "my prompt")?;
+    item.payload.notices = vec![
+        "@/w/a.bin is binary; its contents were not sent".to_string(),
+        "@/w/big.log truncated to 256 KiB of 300000 bytes".to_string(),
+    ];
+    update(
+        &mut state,
+        Msg::PromptAdmitted {
+            client_id: entry.client_id,
+            item: Box::new(item),
+        },
+    );
+    let text = state.notice.as_ref().map(|n| n.text.as_str()).unwrap_or("");
+    assert!(text.contains("a.bin is binary"), "{text}");
+    assert!(text.contains("big.log truncated"), "{text}");
+    Ok(())
+}

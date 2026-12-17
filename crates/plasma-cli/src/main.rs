@@ -883,7 +883,17 @@ fn config(args: &[String]) -> Result<u8, String> {
     if let Some(path) = agents {
         println!("{} {}", p.bold("instructions"), path.display());
     }
+    for path in &env.skipped {
+        row("warning", p.yellow(&skipped_text(path)));
+    }
     Ok(0)
+}
+
+fn skipped_text(path: &Path) -> String {
+    format!(
+        "skipped {} (over 16 KiB instruction budget)",
+        path.display()
+    )
 }
 
 struct Running {
@@ -1229,6 +1239,9 @@ async fn doctor() -> Result<u8, String> {
             plasma_kernel::prompt::estimate(&plasma_kernel::prompt::prefix(&system, &l.web))
         ),
     );
+    for path in &env.skipped {
+        row("warning", p.yellow(&skipped_text(path)));
+    }
     let mcp_ok = mcp_status(&l).await?;
     println!("{}", p.bold("providers:"));
     let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
