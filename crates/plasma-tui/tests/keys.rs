@@ -142,6 +142,55 @@ fn alt_bindings_in_tables_report_the_same_error_as_strings()
 }
 
 #[test]
+fn unknown_keys_and_modified_leader_keys_report_config_errors()
+-> Result<(), Box<dyn std::error::Error>> {
+    let cases = [
+        (
+            r#""ctrl+notakey""#,
+            KeybindError::UnknownKey("ctrl+notakey".into()),
+        ),
+        (r#""bogus""#, KeybindError::UnknownKey("bogus".into())),
+        (
+            r#""<leader>bogus""#,
+            KeybindError::UnknownKey("bogus".into()),
+        ),
+        (
+            r#""<leader>ctrl+x""#,
+            KeybindError::ModifiedLeaderKey("<leader>ctrl+x".into()),
+        ),
+        (
+            r#""<leader>""#,
+            KeybindError::ModifiedLeaderKey("<leader>".into()),
+        ),
+        (
+            r#"{ key = "y", cmd = true }"#,
+            KeybindError::UnsupportedModifier {
+                chord: "cmd+y".into(),
+                modifier: "cmd".into(),
+            },
+        ),
+        (
+            r#"{ key = { name = "y", cmd = true } }"#,
+            KeybindError::UnsupportedModifier {
+                chord: "cmd+y".into(),
+                modifier: "cmd".into(),
+            },
+        ),
+    ];
+    for (value, expected) in cases {
+        let cfg =
+            plasma_tui_core::CliConfig::parse(&format!("[tui.keybinds]\n\"help.show\" = {value}"))?;
+        assert_eq!(KeyMap::from_config(&cfg).err(), Some(expected), "{value}");
+    }
+    for value in [r#""none""#, "false", r#"{ key = "y", cmd = false }"#] {
+        let cfg =
+            plasma_tui_core::CliConfig::parse(&format!("[tui.keybinds]\n\"help.show\" = {value}"))?;
+        KeyMap::from_config(&cfg)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn space_leader_reports_a_config_error_for_default_and_explicit_sequences()
 -> Result<(), Box<dyn std::error::Error>> {
     for binding in ["", r#""session.toggle.thinking" = "<leader>t""#] {

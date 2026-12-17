@@ -147,6 +147,8 @@ impl KeyMap {
 pub enum KeybindError {
     UnsupportedModifier { chord: String, modifier: String },
     InvalidLeader(String),
+    UnknownKey(String),
+    ModifiedLeaderKey(String),
 }
 
 impl std::fmt::Display for KeybindError {
@@ -157,6 +159,13 @@ impl std::fmt::Display for KeybindError {
             }
             Self::InvalidLeader(chord) => {
                 write!(f, "leader must be a ctrl+key chord, got {chord:?}")
+            }
+            Self::UnknownKey(chord) => write!(f, "unknown key in {chord:?}"),
+            Self::ModifiedLeaderKey(chord) => {
+                write!(
+                    f,
+                    "the key after <leader> must be a plain key, got {chord:?}"
+                )
             }
         }
     }
@@ -682,11 +691,10 @@ fn parse_chord(text: &str, leader: KeyCode) -> Result<Option<Chord>, KeybindErro
     let Some(rest) = text.strip_prefix("<leader>") else {
         return parse_single_chord(text);
     };
-    let second = parse_single_chord(rest)?;
-    Ok(match second {
-        Some(Chord::Plain(code)) => Some(Chord::Sequence(leader, code)),
-        _ => None,
-    })
+    match parse_single_chord(rest)? {
+        Some(Chord::Plain(code)) => Ok(Some(Chord::Sequence(leader, code))),
+        _ => Err(KeybindError::ModifiedLeaderKey(text.to_string())),
+    }
 }
 
 fn parse_single_chord(text: &str) -> Result<Option<Chord>, KeybindError> {
@@ -711,7 +719,7 @@ fn parse_single_chord(text: &str) -> Result<Option<Chord>, KeybindError> {
         }
     }
     let Some(mut code) = parse_key(key) else {
-        return Ok(None);
+        return Err(KeybindError::UnknownKey(text.to_string()));
     };
     let control = modifiers.iter().any(|modifier| {
         modifier.eq_ignore_ascii_case("ctrl") || modifier.eq_ignore_ascii_case("control")
