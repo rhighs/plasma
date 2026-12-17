@@ -1580,3 +1580,28 @@ async fn a_resumed_session_replays_the_compact_prompt_before_the_compaction() ->
     h.shutdown().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_failed_delete_keeps_the_session_attached() -> TestResult {
+    let mut h = AcpHarness::start(Vec::new()).await?;
+    let sid = new_session(&mut h).await?;
+    h.kernel.shutdown().await;
+
+    let (del_resp, _) = h
+        .call(3, "session/delete", json!({ "sessionId": sid }))
+        .await?;
+    assert!(del_resp.get("error").is_some(), "{del_resp}");
+    assert_ne!(del_resp["error"]["code"], -32002);
+
+    let (prompt_resp, _) = h
+        .call(
+            4,
+            "session/prompt",
+            json!({ "sessionId": sid, "prompt": [{ "type": "text", "text": "hi" }] }),
+        )
+        .await?;
+    assert_ne!(prompt_resp["error"]["code"], -32002, "{prompt_resp}");
+
+    h.shutdown().await;
+    Ok(())
+}
