@@ -6,7 +6,7 @@ use plasma_tui_core::goal::{GoalFooter, GoalState};
 use ratatui::layout::{Position, Rect};
 
 #[test]
-fn goal_badge_and_running_count_survive_long_models_at_every_tier()
+fn active_goal_badge_and_running_count_survive_long_models_and_done_goals_leave_the_footer()
 -> Result<(), Box<dyn std::error::Error>> {
     for color in [
         ColorTier::TrueColor,
@@ -16,10 +16,10 @@ fn goal_badge_and_running_count_survive_long_models_at_every_tier()
     ] {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
             let theme = Theme::new(color, glyph);
-            for (state, label, role) in [
-                (GoalState::Active, "goal active", TextRole::Running),
-                (GoalState::Paused, "goal active", TextRole::Waiting),
-                (GoalState::Done, "goal achieved", TextRole::Done),
+            for (state, badge) in [
+                (GoalState::Active, Some(TextRole::Running)),
+                (GoalState::Paused, Some(TextRole::Waiting)),
+                (GoalState::Done, None),
             ] {
                 let goal = GoalFooter {
                     text: "verify the complete release".into(),
@@ -49,20 +49,29 @@ fn goal_badge_and_running_count_survive_long_models_at_every_tier()
                             .iter()
                             .map(|span| span.content.as_ref())
                             .collect();
-                        assert_eq!(measured(&line), usize::from(width), "{shown}");
-                        assert!(shown.ends_with(label), "{width}: {shown}");
+                        assert!(measured(&line) <= usize::from(width), "{shown}");
                         assert!(shown.contains("3 subagents"), "{width}: {shown}");
                         assert!(!shown.contains(&goal.text));
                         assert!(!shown.contains("continuations"));
+                        assert!(!shown.contains("achieved"), "{width}: {shown}");
                         let segments = fitted_segments(&input, width, theme);
-                        let badge = segments
+                        let found = segments
                             .iter()
-                            .find(|segment| segment.kind == SegmentKind::Goal)
-                            .ok_or("missing goal badge")?;
-                        assert_eq!(badge.text(), label);
-                        assert_eq!(badge.parts[0].role, role);
+                            .find(|segment| segment.kind == SegmentKind::Goal);
                         let status = Rect::new(7, 19, width, 1);
                         let hit = layout::goal_area(status, Some(&goal));
+                        let Some(role) = badge else {
+                            assert!(found.is_none(), "{width}: {shown}");
+                            assert!(!shown.contains("goal"), "{width}: {shown}");
+                            assert_eq!(hit.width, 0);
+                            continue;
+                        };
+                        let label = "goal active";
+                        assert_eq!(measured(&line), usize::from(width), "{shown}");
+                        assert!(shown.ends_with(label), "{width}: {shown}");
+                        let found = found.ok_or("missing goal badge")?;
+                        assert_eq!(found.text(), label);
+                        assert_eq!(found.parts[0].role, role);
                         assert_eq!(hit.right(), status.right());
                         assert_eq!(hit.width as usize, label.len());
                         assert!(hit.contains(Position::new(status.right() - 1, status.y)));
@@ -91,7 +100,7 @@ fn persisted_goal_lifecycle_matches_fresh_session_reads() -> Result<(), Box<dyn 
         ("active", Some("goal active")),
         ("paused", Some("goal active")),
         ("active", Some("goal active")),
-        ("completed", Some("goal achieved")),
+        ("completed", None),
         ("failed", None),
         ("active", Some("goal active")),
         ("cleared", None),
@@ -133,6 +142,12 @@ fn persisted_goal_lifecycle_matches_fresh_session_reads() -> Result<(), Box<dyn 
                 .and_then(|session| session.metadata.as_ref()),
             Some(&metadata)
         );
+        if status == "completed" {
+            assert!(
+                plasma_tui_core::goal::summary(Some(&metadata))
+                    .starts_with("goal completed: verify the release")
+            );
+        }
         for current in [&state, &reloaded] {
             let footer = current.footer();
             for color in [
