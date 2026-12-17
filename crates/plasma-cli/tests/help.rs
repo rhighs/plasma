@@ -79,6 +79,13 @@ fn all_help_pages_satisfy_layout_sections_and_clean_state() -> R {
     let stderr = String::from_utf8(out.stderr)?;
     assert!(stderr.contains("unknown help topic `updaet`"), "{stderr}");
 
+    let out = plasma(&env, &["confug", "--help"])?;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8(out.stderr)?;
+    assert!(stderr.contains("unknown command `confug`"), "{stderr}");
+    assert!(stderr.contains("did you mean `config`?"), "{stderr}");
+
     assert_eq!(std::fs::read_dir(env.home())?.count(), 0);
     Ok(())
 }

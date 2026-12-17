@@ -404,6 +404,36 @@ fn has_help_flag(cmd: Option<&str>, args: &[String]) -> bool {
     false
 }
 
+const COMMANDS: [&str; 12] = [
+    "run", "sandbox", "ask", "acp", "serve", "doctor", "init", "config", "login", "logout", "mcp",
+    "update",
+];
+
+fn distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.chars().enumerate() {
+        let mut cur = vec![i + 1; b.len() + 1];
+        for (j, y) in b.iter().enumerate() {
+            cur[j + 1] = (prev[j] + usize::from(x != *y))
+                .min(prev[j + 1] + 1)
+                .min(cur[j] + 1);
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+fn suggest(c: &str) -> String {
+    COMMANDS
+        .iter()
+        .map(|k| (distance(c, k), k))
+        .filter(|(d, _)| *d <= 2)
+        .min_by_key(|(d, _)| *d)
+        .map(|(_, k)| format!("; did you mean `{k}`?"))
+        .unwrap_or_default()
+}
+
 pub fn request(args: &[String], ver: &str) -> Option<Result<String, String>> {
     let p = Paint::stdout();
     let a = |i: usize| args.get(i).map(String::as_str);
@@ -412,11 +442,9 @@ pub fn request(args: &[String], ver: &str) -> Option<Result<String, String>> {
             return Some(Ok(top(p, ver)));
         }
         (Some("help"), Some(c)) => {
-            return Some(
-                page(c)
-                    .map(|pg| command(p, &pg))
-                    .ok_or_else(|| format!("unknown help topic `{c}`; see plasma --help")),
-            );
+            return Some(page(c).map(|pg| command(p, &pg)).ok_or_else(|| {
+                format!("unknown help topic `{c}`{}; see plasma --help", suggest(c))
+            }));
         }
         _ => {}
     }
@@ -426,6 +454,12 @@ pub fn request(args: &[String], ver: &str) -> Option<Result<String, String>> {
                 return Some(Ok(command(p, &pg)));
             }
         } else if has_help_flag(None, args) {
+            if !first.starts_with('-') {
+                return Some(Err(format!(
+                    "unknown command `{first}`{}; see plasma --help",
+                    suggest(first)
+                )));
+            }
             return Some(Ok(top(p, ver)));
         }
     }
@@ -458,5 +492,30 @@ mod tests {
             assert_eq!(request(&a(&[cmd, "-h"]), "0.2.0"), long, "{cmd} -h");
             assert_eq!(request(&a(&["help", cmd]), "0.2.0"), long, "help {cmd}");
         }
+    }
+
+    #[test]
+    fn unknown_commands_with_help_error_and_suggest() {
+        let Some(Err(e)) = request(&a(&["confug", "--help"]), "0.2.0") else {
+            panic!("confug --help did not fail");
+        };
+        assert!(e.contains("unknown command `confug`"), "{e}");
+        assert!(e.contains("did you mean `config`?"), "{e}");
+        let Some(Err(e)) = request(&a(&["help", "updaet"]), "0.2.0") else {
+            panic!("help updaet did not fail");
+        };
+        assert!(e.contains("did you mean `update`?"), "{e}");
+        let Some(Err(e)) = request(&a(&["zzzzzz", "-h"]), "0.2.0") else {
+            panic!("zzzzzz -h did not fail");
+        };
+        assert!(!e.contains("did you mean"), "{e}");
+        assert!(matches!(
+            request(&a(&["-c", "--help"]), "0.2.0"),
+            Some(Ok(_))
+        ));
+        assert!(matches!(
+            request(&a(&["run", "--help"]), "0.2.0"),
+            Some(Ok(_))
+        ));
     }
 }

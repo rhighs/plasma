@@ -172,7 +172,15 @@ fn worktree(dir: &Path, name: Option<&str>) -> Result<PathBuf, String> {
         .join(format!("{base}-{name}"));
     let arg = path.to_str().ok_or("the worktree path is not UTF-8")?;
     git(&top, &["worktree", "add", "--detach", arg])?;
-    Ok(path.join(rel))
+    let out = path.join(&rel);
+    if !out.is_dir() {
+        git(&top, &["worktree", "remove", "--force", arg])?;
+        return Err(format!(
+            "`--dir` subdirectory {} does not exist in the worktree",
+            rel.display()
+        ));
+    }
+    Ok(out)
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -497,12 +505,13 @@ async fn archive(client: &Client, sid: &str) -> Result<(), String> {
         .map_err(err)
 }
 
-async fn latest(client: &Client, dir: &str) -> Result<String, String> {
+async fn latest(client: &Client, dir: &str, archived: bool) -> Result<String, String> {
     let page = client
         .sessions(&SessionListQuery {
             directory: Some(dir.to_owned()),
             limit: Some(1),
             order: Some(Order::Desc),
+            archived,
             ..SessionListQuery::default()
         })
         .await
@@ -551,7 +560,7 @@ async fn open(
     let sid = if let Some(id) = &o.session {
         client.session(id).await.map_err(err)?.id
     } else if o.cont {
-        latest(&client, &dir_str).await?
+        latest(&client, &dir_str, o.archived).await?
     } else {
         client
             .create_session(&SessionCreateRequest {
