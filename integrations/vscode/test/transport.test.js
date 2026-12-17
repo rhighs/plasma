@@ -169,6 +169,10 @@ async function fixture(mode, realPlasma) {
           update({ sessionUpdate: 'state_update', state: 'idle', stopReason: 'error' });
           continue;
         }
+        if (mode.startsWith('stop-')) {
+          update({ sessionUpdate: 'state_update', state: 'idle', stopReason: mode.slice(5) });
+          continue;
+        }
         if (mode === 'oversize-thought') {
           const big = 't'.repeat(512 * 1024);
           for (let i = 0; i < 9; i++) update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: big } });
@@ -320,6 +324,14 @@ if (process.argv[2] === '--fixture') {
       assert.equal(err.message, 'Plasma stopped: error');
       return true;
     });
+  });
+  test('max_tokens and refusal stops resolve with a warning notice', { timeout: 8000 }, async t => {
+    for (const reason of ['max_tokens', 'refusal']) {
+      const notices = [];
+      await run({ ...setup(t, `stop-${reason}`), onNotice: n => notices.push(n) });
+      assert.deepEqual(notices, [{ title: `Plasma stopped: ${reason}`, severity: 'warning' }]);
+    }
+    await assert.rejects(run(setup(t, 'stop-pause_turn')), /Plasma stopped: pause_turn/);
   });
   test('caps oversized thought streams and cleans up', { timeout: 8000 }, async t => {
     const opts = await setup(t, 'oversize-thought');
