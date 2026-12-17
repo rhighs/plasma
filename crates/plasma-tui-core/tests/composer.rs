@@ -379,6 +379,34 @@ fn returning_from_history_restores_the_draft_insertion_point() {
 }
 
 #[test]
+fn editing_a_recalled_entry_keeps_the_saved_draft() {
+    let mut editor = Editor::default();
+    editor.record_history("older");
+    editor.record_history("newer");
+    editor.set_text("draft");
+    editor.set_cursor(2);
+    editor.move_up_or_history();
+    assert_eq!(editor.text(), "newer");
+    editor.insert_char('!');
+    assert_eq!(editor.text(), "newer!");
+    assert!(!editor.browsing_history());
+    editor.move_down_or_history();
+    assert_eq!(editor.text(), "draft");
+    assert_eq!(editor.cursor(), 2);
+
+    editor.move_up_or_history();
+    editor.delete_backward();
+    editor.move_up_or_history();
+    assert_eq!(editor.text(), "newer");
+    editor.move_up_or_history();
+    assert_eq!(editor.text(), "older");
+    editor.move_down_or_history();
+    editor.move_down_or_history();
+    assert_eq!(editor.text(), "draft");
+    assert_eq!(editor.cursor(), 2);
+}
+
+#[test]
 fn a_placeholder_deletes_as_one_unit_and_the_cursor_steps_over_it() {
     let mut composer = Composer::default();
     composer.editor_mut().insert("a");

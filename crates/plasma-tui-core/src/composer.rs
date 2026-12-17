@@ -274,7 +274,7 @@ impl Editor {
             self.text.replace_range(range, inserted);
         }
         self.anchor = None;
-        self.reset_history_nav();
+        self.history_at = None;
         self.cursor = start + len;
     }
 
@@ -288,7 +288,7 @@ impl Editor {
     }
 
     pub fn delete_backward(&mut self) {
-        self.reset_history_nav();
+        self.history_at = None;
         if self.delete_selection() {
             return;
         }
@@ -303,7 +303,7 @@ impl Editor {
     }
 
     pub fn delete_forward(&mut self) {
-        self.reset_history_nav();
+        self.history_at = None;
         if self.delete_selection() {
             return;
         }
@@ -447,7 +447,9 @@ impl Editor {
         }
         let next = match self.history_at {
             None => {
-                self.before_history = Some(self.draft());
+                if self.before_history.is_none() {
+                    self.before_history = Some(self.draft());
+                }
                 self.history.len().saturating_sub(1)
             }
             Some(index) => index.saturating_sub(1),
@@ -481,6 +483,9 @@ impl Editor {
 
     pub fn history_next(&mut self) {
         let Some(index) = self.history_at else {
+            if let Some(draft) = self.before_history.take() {
+                self.restore(draft);
+            }
             return;
         };
         let next = index + 1;
@@ -867,7 +872,9 @@ impl Composer {
             .filter(|(_, revision)| *revision == self.editor.text_revision)
             .map(|(id, _)| id);
         self.revision += 1;
-        if let Some(original) = self.editor.before_history.take() {
+        if let Some(original) = self.editor.before_history.take()
+            && self.editor.history_at.is_some()
+        {
             self.editor.restore(original);
         }
         let draft = self.snapshot();

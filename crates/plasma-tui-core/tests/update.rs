@@ -1074,6 +1074,38 @@ fn a_failed_create_restores_the_prompt_and_surfaces_the_error() -> Test {
 }
 
 #[test]
+fn a_failed_create_restores_the_paste_marker() -> Test {
+    let mut state = fresh();
+    let pasted = (1..=40)
+        .map(|n| format!("line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    state.composer.editor_mut().insert("see ");
+    state.composer.paste(&pasted);
+    let marker = state.composer.draft().to_string();
+    assert!(marker.contains("[pasted text #"));
+    let expanded = format!("see {pasted}");
+    let effects = update(&mut state, Msg::SubmitPrompt);
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::CreateSession { text, .. }] if *text == expanded
+    ));
+    update(
+        &mut state,
+        Msg::SessionCreateFailed {
+            text: expanded.clone(),
+            message: "server unreachable".to_string(),
+        },
+    );
+    assert_eq!(state.composer.draft(), marker);
+    assert!(matches!(
+        update(&mut state, Msg::SubmitPrompt).as_slice(),
+        [Effect::CreateSession { text, .. }] if *text == expanded
+    ));
+    Ok(())
+}
+
+#[test]
 fn a_failed_create_keeps_the_prompt_next_to_text_typed_meanwhile() -> Test {
     let mut state = fresh();
     submitted(&mut state, "Start the refactor");
