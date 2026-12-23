@@ -68,7 +68,7 @@ fn failed_batch_writes_nothing() -> R {
     let head = reader.head()?;
     let before = state(&reader)?;
 
-    let dup = store.append(vec![created("e2", "s2"), created("e1", "s3")]);
+    let dup = store.append(vec![created("e2", "s2"), created("e1", "s1")]);
     assert!(matches!(dup, Err(Error::Duplicate(_))));
     let bad = store.append(vec![
         ev("e3", "s1", kind::SESSION_UPDATED, json!({})),
@@ -81,6 +81,52 @@ fn failed_batch_writes_nothing() -> R {
     let next = store.append(vec![ev("e5", "s1", kind::SESSION_UPDATED, json!({}))])?;
     assert_eq!(next[0].aggregate_seq, 1);
     assert_eq!(next[0].stream_seq, head + 1);
+    Ok(())
+}
+
+#[test]
+fn sessions_sharing_event_and_message_ids_are_read_whole_in_either_order() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    for sid in ["a", "b"] {
+        let mid = format!("msg-{sid}");
+        store.append(vec![
+            created(&format!("created-{sid}"), sid),
+            ev(
+                &format!("message-{sid}"),
+                sid,
+                kind::MESSAGE_CREATED,
+                json!({ "id": mid, "role": "assistant" }),
+            ),
+            ev(
+                &format!("part-{sid}"),
+                sid,
+                kind::MESSAGE_PART_UPDATED,
+                json!({ "message_id": mid, "id": "text", "kind": "text", "data": { "text": sid } }),
+            ),
+        ])?;
+    }
+    drop(store);
+    let path = plasma_store::aggregate_path(dir.path(), "b");
+    let text = std::fs::read_to_string(&path)?;
+    std::fs::write(&path, text.replace("-b\"", "-a\""))?;
+
+    for order in [["a", "b"], ["b", "a"]] {
+        let r = Reader::open_read_only(dir.path())?;
+        for sid in order {
+            r.messages(sid)?;
+        }
+        for sid in order {
+            let evs = r.aggregate(sid)?;
+            let ids: Vec<&str> = evs.iter().map(|e| e.id.as_str()).collect();
+            assert_eq!(ids, ["created-a", "message-a", "part-a"], "{sid} {order:?}");
+            let msgs = r.messages(sid)?.val;
+            assert_eq!(msgs.len(), 1, "{sid} {order:?}");
+            assert_eq!(msgs[0].id, "msg-a");
+            assert_eq!(msgs[0].parts.len(), 1, "{sid} {order:?}");
+            assert_eq!(msgs[0].parts[0].data["text"], sid);
+        }
+    }
     Ok(())
 }
 

@@ -14,7 +14,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::ends::Wait;
 use crate::notify::Note;
-use crate::{Admission, Error, Job, Kernel, NewSession, Result, agent, ev, id, kind, now};
+use crate::{
+    Admission, Error, Job, Kernel, NewSession, Result, agent, ev, id, kind, now, session_id,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskWorktree {
@@ -201,12 +203,20 @@ async fn plan_worktree(
     dir: &str,
     name: Option<&str>,
 ) -> std::result::Result<WorktreePlan, String> {
+    let id = session_id().map_err(|e| e.to_string())?;
+    plan_tagged_worktree(data, dir, name, id.get(..8).unwrap_or(&id)).await
+}
+
+async fn plan_tagged_worktree(
+    data: &Path,
+    dir: &str,
+    name: Option<&str>,
+    tag: &str,
+) -> std::result::Result<WorktreePlan, String> {
     let top = git(dir, &["rev-parse", "--show-toplevel"])
         .await
         .map_err(|_| format!("workspace worktree needs a git checkout; {dir} is not in one"))?;
     let base = git(&top, &["rev-parse", "HEAD"]).await?;
-    let tag = id("wt");
-    let tag = tag.get(tag.len().saturating_sub(6)..).unwrap_or(&tag);
     let stem = name.unwrap_or("agent");
     let branch = format!("plasma/{stem}-{tag}");
     let root = data.join("worktrees").join(format!("{stem}-{tag}"));
@@ -214,6 +224,13 @@ async fn plan_worktree(
         std::fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?;
     }
     let root_s = plain_path(&root);
+    if root.symlink_metadata().is_ok() {
+        return Err(format!("worktree path {root_s} already exists"));
+    }
+    let head = format!("refs/heads/{branch}");
+    if !git(&top, &["for-each-ref", &head]).await?.is_empty() {
+        return Err(format!("worktree branch {branch} already exists"));
+    }
     let rel = Path::new(dir)
         .canonicalize()
         .ok()
@@ -314,6 +331,12 @@ async fn worktree_is_unmodified(w: &TaskWorktree) -> bool {
     count.trim() == "0"
 }
 
+fn worktree_note(root: &str, branch: &str, base: &str) -> String {
+    format!(
+        "[worktree {root} on branch {branch}; review with `git -C {root} add -AN && git -C {root} diff {base}`; uncommitted work is not on the branch, so commit it there and merge, or apply that diff, before `git worktree remove`]"
+    )
+}
+
 fn canonicalize_loose(path: &Path) -> PathBuf {
     let mut tail = Vec::new();
     let mut cur = path;
@@ -378,10 +401,7 @@ pub(crate) fn agent_completion_note(t: &Task) -> Note {
     if t.status == "completed"
         && let Some(ref w) = t.worktree
     {
-        body = format!(
-            "[worktree {} on branch {}; review with `git -C {} diff {}...{}`, then merge or `git worktree remove` it]\n\n{}",
-            w.root, w.branch, w.root, w.base, w.branch, body
-        );
+        body = format!("{}\n\n{body}", worktree_note(&w.root, &w.branch, &w.base));
     }
     Note {
         id: t.id.clone(),
@@ -1119,10 +1139,7 @@ impl Kernel {
         let fail = |e: Error| plasma_tools::Error::Failed(e.to_string());
         let with_wt = |mut text: String, wt: Option<&Worktree>| {
             if let Some(w) = wt {
-                text = format!(
-                    "[worktree {} on branch {}; review with `git -C {} diff {}...{}`, then merge or `git worktree remove` it]\n\n{}",
-                    w.root, w.branch, w.root, w.base, w.branch, text
-                );
+                text = format!("{}\n\n{text}", worktree_note(&w.root, &w.branch, &w.base));
             }
             plasma_tools::Output {
                 text,
@@ -2373,17 +2390,16 @@ mod tests {
 #[cfg(test)]
 mod worktree_tests {
     use super::{
-        AgentResult, CancellationToken, Error, Kernel, NewSession, Task, Usage, git, now,
-        remove_worktree, worktree,
+        AgentResult, CancellationToken, Error, Kernel, NewSession, Task, Usage, create_worktree,
+        git, now, plan_tagged_worktree, remove_worktree, worktree,
     };
 
-    #[tokio::test]
-    async fn failed_worktree_removal_keeps_its_branch() -> Result<(), Box<dyn std::error::Error>> {
+    async fn committed_repo() -> Result<(tempfile::TempDir, String), Box<dyn std::error::Error>> {
         let repo = tempfile::tempdir()?;
-        let r = repo.path().to_string_lossy().into_owned();
-        git(&r, &["init", "-q"]).await?;
+        let dir = repo.path().to_string_lossy().into_owned();
+        git(&dir, &["init", "-q"]).await?;
         git(
-            &r,
+            &dir,
             &[
                 "-c",
                 "user.name=Test",
@@ -2401,6 +2417,12 @@ mod worktree_tests {
             ],
         )
         .await?;
+        Ok((repo, dir))
+    }
+
+    #[tokio::test]
+    async fn failed_worktree_removal_keeps_its_branch() -> Result<(), Box<dyn std::error::Error>> {
+        let (_repo, r) = committed_repo().await?;
         git(&r, &["branch", "keep-me"]).await?;
 
         assert!(!remove_worktree(&r, "/missing-worktree", "keep-me").await);
@@ -2460,6 +2482,39 @@ mod worktree_tests {
         );
         let other = worktree(data.path(), &sub, Some("api-writer")).await?;
         assert_ne!(other.root, w.root);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_taken_worktree_path_or_branch_is_refused_and_kept()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (_repo, r) = committed_repo().await?;
+        let (_other, other) = committed_repo().await?;
+        let (data, fresh) = (tempfile::tempdir()?, tempfile::tempdir()?);
+        let name = Some("writer");
+        let plan = plan_tagged_worktree(data.path(), &r, name, "0badcafe").await?;
+        let w = create_worktree(plan).await?;
+        let work = std::path::Path::new(&w.root).join("work.txt");
+        std::fs::write(&work, "uncommitted\n")?;
+
+        for (data, repo, taken) in [
+            (&data, &r, "path"),
+            (&data, &other, "path"),
+            (&fresh, &r, "branch"),
+        ] {
+            let err = plan_tagged_worktree(data.path(), repo, name, "0badcafe")
+                .await
+                .err()
+                .ok_or("expected an error")?;
+            assert!(err.starts_with(&format!("worktree {taken} ")), "{err}");
+            assert!(err.ends_with("already exists"), "{err}");
+        }
+
+        assert_eq!(std::fs::read_to_string(&work)?, "uncommitted\n");
+        assert_eq!(
+            git(&w.root, &["rev-parse", "--abbrev-ref", "HEAD"]).await?,
+            "plasma/writer-0badcafe"
+        );
         Ok(())
     }
 

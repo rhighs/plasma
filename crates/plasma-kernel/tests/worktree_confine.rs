@@ -203,6 +203,21 @@ async fn worktree_subagent_confines_writes_and_edits_before_and_after_restart() 
         k.reader().await?.messages(&parent_sid)?.val
     );
     assert_eq!(tasks[0].status, "completed", "{tasks:?}");
+    let lead_msgs = k.reader().await?.messages(&parent_sid)?.val;
+    let spawned = lead_msgs
+        .iter()
+        .flat_map(|m| m.parts.iter())
+        .find(|p| p.kind == "tool" && p.data["call_id"] == "call_spawn")
+        .and_then(|p| p.data["output"].as_str())
+        .ok_or("no agent output")?;
+    let review = spawned.split('`').nth(1).ok_or("no review command")?;
+    let diff = std::process::Command::new("sh")
+        .args(["-c", review])
+        .output()?;
+    assert!(
+        String::from_utf8_lossy(&diff.stdout).contains("+++ b/inside.txt"),
+        "{review}: {diff:?}"
+    );
     let child_sid = tasks[0].session_id.clone();
     let child_session = k
         .reader()
