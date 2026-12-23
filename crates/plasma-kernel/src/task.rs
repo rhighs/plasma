@@ -2111,6 +2111,9 @@ pub(crate) fn recover_with(store: &mut plasma_store::Store, replay: bool) -> Res
         .collect();
     candidates.sort();
     for sid in candidates {
+        if !read.readable(&sid)? {
+            continue;
+        }
         let log = read.aggregate_of(&sid, &[kind::TASK_UPDATED])?;
         for mut t in fold(&log).into_iter().filter(|t| !t.done()) {
             if store.is_session_active(&t.parent_id)

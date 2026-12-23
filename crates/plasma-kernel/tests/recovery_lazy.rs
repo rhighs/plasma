@@ -546,3 +546,62 @@ async fn session_tree_and_questions_leave_closed_task_and_question_sessions_unlo
     k.shutdown().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn sessions_damaged_in_place_do_not_stop_the_kernel_from_opening() -> Test {
+    let dir = TempDir::new()?;
+    let db = dir.path().join("store");
+    let mut store = Store::open(&db)?;
+    let task = |status: &str| json!({ "task": { "id": "t1", "kind": "shell", "status": status, "background": true, "attempt": 1 } });
+    let damaged = [
+        (
+            "running",
+            kind::SESSION_UPDATED,
+            json!({ "status": "running" }),
+        ),
+        ("open-task", kind::TASK_UPDATED, task("running")),
+        ("unnotified", kind::TASK_UPDATED, task("completed")),
+    ];
+    store.append(seed_session("healthy", &dir))?;
+    for (sid, kind, data) in &damaged {
+        store.append(seed_session(sid, &dir))?;
+        store.append(vec![ev(&format!("last-{sid}"), sid, kind, data.clone())])?;
+    }
+    drop(store);
+    let mut files = Vec::new();
+    for (sid, ..) in &damaged {
+        let path = plasma_store::aggregate_path(&db, sid);
+        let mut bytes = std::fs::read(&path)?;
+        bytes[0] = b'#';
+        std::fs::write(&path, &bytes)?;
+        files.push((path, bytes));
+    }
+
+    let k = Kernel::open(&db, cfg(&dir))?;
+    let sessions = k.reader().await?.sessions()?.val;
+    assert_eq!(
+        sessions.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+        ["healthy"]
+    );
+    let warnings = k.store_warnings().join("\n");
+    for (path, bytes) in files {
+        assert!(warnings.contains(&path.display().to_string()), "{warnings}");
+        assert_eq!(std::fs::read(&path)?, bytes);
+    }
+    k.shutdown().await;
+    Ok(())
+}
+
+fn seed_session(sid: &str, dir: &TempDir) -> Vec<NewEvent> {
+    vec![ev(
+        &format!("create-{sid}"),
+        sid,
+        kind::SESSION_CREATED,
+        json!({
+            "title": sid,
+            "directory": dir.path().display().to_string(),
+            "model": "fake/m1",
+            "model_scoped": true,
+        }),
+    )]
+}

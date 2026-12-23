@@ -927,3 +927,29 @@ async fn an_agent_mention_prompt_is_consumed_and_stays_in_history() {
         && m.data["denied"].is_null()));
     k.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_prompt_runs_while_the_session_index_cannot_be_written() {
+    let replay = Replay::new().await;
+    let dir = TempDir::new().unwrap();
+    let db = dir.path().join("store");
+    let blocker = db.join(format!("store/.index.{}.tmp", std::process::id()));
+    std::fs::create_dir_all(&blocker).unwrap();
+    let k = Kernel::open(&db, replay.config(&dir)).unwrap();
+    assert!(k.store_warnings()[0].contains("could not save the session index"));
+    let sid = session(&k, &dir).await;
+    assert_eq!(
+        k.prompt(&sid, "only", "hello").await.unwrap(),
+        Admission::Started
+    );
+    replay.received(1).await;
+    replay.gate.add_permits(1);
+    idle(&k, &sid).await;
+    assert_eq!(replay.requests.lock().unwrap().len(), 1);
+
+    let store = plasma_store::Store::open(&db).unwrap();
+    let evs = store.reader().unwrap().aggregate(&sid).unwrap();
+    assert!(evs.iter().any(|e| e.kind == kind::PROMPT_QUEUED));
+    assert!(evs.iter().any(|e| e.kind == kind::TURN_FINISHED));
+    k.shutdown().await;
+}

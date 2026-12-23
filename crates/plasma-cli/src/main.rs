@@ -941,6 +941,9 @@ fn start_with_recovery(l: &Loaded, recover: bool) -> Result<Running, String> {
     let cfg = kernel_config(l, recover);
     diagnostics::init();
     let kernel = Kernel::open(&l.paths.data, cfg).map_err(|e| e.to_string())?;
+    for warning in kernel.store_warnings() {
+        eprintln!("{} {warning}", paint::Paint::stderr().yellow("warning:"));
+    }
     let local = Local::new(
         kernel.clone(),
         Opts {

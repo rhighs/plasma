@@ -613,6 +613,9 @@ pub(crate) fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
     let mut evs = Vec::new();
     let mut jobs = Vec::new();
     for p in parents {
+        if !read.readable(&p)? {
+            continue;
+        }
         let log = read.aggregate_of(
             &p,
             &[kind::PROMPT_QUEUED, kind::TASK_UPDATED, kind::TASK_NOTIFIED],
