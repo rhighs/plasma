@@ -26,9 +26,6 @@ pub(crate) const MAX_SUBAGENT_STEPS: u32 = 200;
 
 const PARALLEL: usize = 10;
 
-const MCP_WAIT: Duration = Duration::from_secs(2);
-const MCP_FIRST_WAIT: Duration = Duration::from_secs(10);
-
 const CONTINUATIONS: u32 = 3;
 
 const CONTINUE: &str =
@@ -831,10 +828,12 @@ impl Kernel {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains_key(sid);
-        self.inner
-            .mcp
-            .settled(if first { MCP_FIRST_WAIT } else { MCP_WAIT })
-            .await;
+        let wait = if first {
+            self.inner.cfg.mcp_first_wait
+        } else {
+            self.inner.cfg.mcp_wait
+        };
+        self.inner.mcp.settled(wait).await;
         self.mcp_note(sid, turn_id).await?;
         for (server, error) in self.inner.mcp.take_failures() {
             self.live(

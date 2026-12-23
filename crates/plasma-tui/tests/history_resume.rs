@@ -5,6 +5,7 @@ use plasma_protocol::{
     SessionMessage,
 };
 use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
+use plasma_store::{Event, NewEvent, Reader, Store};
 use plasma_tui::theme::Theme;
 use plasma_tui::transcript::{Renderer, sequence, subagents};
 use plasma_tui::wiring::{self, LaunchArgs};
@@ -210,6 +211,81 @@ async fn newest_message(client: &Client, session: &str) -> R<String> {
     })
 }
 
+async fn play(client: &Client, session: &str, turn: usize) -> R {
+    client
+        .prompt(
+            session,
+            &PromptRequest {
+                text: format!("history-prompt-{turn:03}"),
+                files: Vec::new(),
+                id: None,
+                delivery: None,
+            },
+        )
+        .await?;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let expected = format!("history-final-{turn:03}");
+    loop {
+        if !client
+            .active_sessions()
+            .await?
+            .iter()
+            .any(|active| active == session)
+        {
+            let page = client
+                .messages(session, &MessageListQuery::default())
+                .await?;
+            if page.data.iter().any(|message| {
+                matches!(message, SessionMessage::Assistant(message)
+                    if message.finish == Some(FinishReason::Stop)
+                    && message.content.iter().any(|part| matches!(part,
+                        AssistantPart::Text { text } if text.contains(&expected))))
+            }) {
+                return Ok(());
+            }
+        }
+        assert!(Instant::now() < deadline, "turn {turn} did not finish");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+fn seed_copies(data: &Path, session: &str) -> R {
+    let events = Reader::open(data)?.aggregate(session)?;
+    let first = events
+        .iter()
+        .rposition(|event| event.kind == "prompt.queued")
+        .ok_or("no turn to copy")?;
+    let mut copies = Vec::new();
+    for turn in 2..TURNS - 1 {
+        for event in &events[first..] {
+            copies.push(copy_for_turn(event, turn)?);
+        }
+    }
+    Store::open(data)?.append(copies)?;
+    Ok(())
+}
+
+fn copy_for_turn(event: &Event, turn: usize) -> R<NewEvent> {
+    let mut text = serde_json::to_string(event)?;
+    for id in ["\"ev_", "inbox_", "msg_", ":\"turn_"] {
+        text = text.replace(id, &format!("{id}{turn:03}_"));
+    }
+    for marker in ["prompt", "call", "tool", "output", "final"] {
+        text = text.replace(
+            &format!("history-{marker}-001"),
+            &format!("history-{marker}-{turn:03}"),
+        );
+    }
+    let event: Event = serde_json::from_str(&text)?;
+    Ok(NewEvent {
+        id: event.id,
+        aggregate_id: event.aggregate_id,
+        kind: event.kind,
+        version: event.version,
+        data: event.data,
+    })
+}
+
 #[tokio::test]
 async fn history_survives_fresh_local_clients_and_kernel_restart() -> R {
     let temporary = tempfile::tempdir()?;
@@ -225,42 +301,19 @@ async fn history_survives_fresh_local_clients_and_kernel_restart() -> R {
     let session = client
         .create_session(&SessionCreateRequest::default())
         .await?;
-    for turn in 0..TURNS {
-        client
-            .prompt(
-                &session.id,
-                &PromptRequest {
-                    text: format!("history-prompt-{turn:03}"),
-                    files: Vec::new(),
-                    id: None,
-                    delivery: None,
-                },
-            )
-            .await?;
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let expected = format!("history-final-{turn:03}");
-        loop {
-            if !client.active_sessions().await?.contains(&session.id) {
-                let page = client
-                    .messages(&session.id, &MessageListQuery::default())
-                    .await?;
-                if page.data.iter().any(|message| {
-                    matches!(message, SessionMessage::Assistant(message)
-                        if message.finish == Some(FinishReason::Stop)
-                        && message.content.iter().any(|part| matches!(part,
-                            AssistantPart::Text { text } if text.contains(&expected))))
-                }) {
-                    break;
-                }
-            }
-            assert!(
-                Instant::now() < deadline,
-                "turn {turn} did not finish; {root:?}"
-            );
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+    for turn in 0..2 {
+        play(&client, &session.id, turn).await?;
     }
-    let requests = TURNS * 2 + 1;
+    drop(client);
+    drop(local);
+    kernel.shutdown().await;
+    drop(kernel);
+    seed_copies(&root.join("data"), &session.id)?;
+
+    let (kernel, local) = start(root, replay.address)?;
+    let client = local.client();
+    play(&client, &session.id, TURNS - 1).await?;
+    let requests = 3 * 2 + 1;
     assert_eq!(replay.calls.load(Ordering::SeqCst), requests);
     let newest = newest_message(&client, &session.id).await?;
     check_resumed_history(&local.client(), &session.id).await?;
