@@ -322,7 +322,8 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
         }
         kind::MESSAGE_CREATED => {
             let d = MessageCreated::deserialize(&ev.data)?;
-            if !state.msg_index.contains_key(&d.id) {
+            let index = state.msg_index.entry(sid.clone()).or_default();
+            if !index.contains_key(&d.id) {
                 let public_id = if d.role == "user"
                     && let Some(rid) = ev.data["request_id"].as_str()
                 {
@@ -330,7 +331,11 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
                 } else {
                     d.id.clone()
                 };
-                let parts = state.orphan_parts.remove(&d.id).unwrap_or_default();
+                let parts = state
+                    .orphan_parts
+                    .get_mut(sid)
+                    .and_then(|m| m.remove(&d.id))
+                    .unwrap_or_default();
                 let msg = Message {
                     id: d.id.clone(),
                     session_id: sid.clone(),
@@ -345,7 +350,7 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
                     ord: ev.stream_seq,
                     message: msg,
                 });
-                state.msg_index.insert(d.id.clone(), (sid.clone(), idx));
+                index.insert(d.id.clone(), idx);
                 state
                     .transcript
                     .entry(sid.clone())
@@ -377,13 +382,23 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
         }
         kind::MESSAGE_PART_UPDATED => {
             let d = PartUpdated::deserialize(&ev.data)?;
-            let target = if let Some((msg_sid, idx)) = state.msg_index.get(&d.message_id).cloned()
-                && let Some(msgs) = state.messages.get_mut(&msg_sid)
+            let idx = state
+                .msg_index
+                .get(sid)
+                .and_then(|m| m.get(&d.message_id))
+                .copied();
+            let target = if let Some(idx) = idx
+                && let Some(msgs) = state.messages.get_mut(sid)
                 && let Some(stored) = msgs.get_mut(idx)
             {
                 &mut stored.message.parts
             } else {
-                state.orphan_parts.entry(d.message_id).or_default()
+                state
+                    .orphan_parts
+                    .entry(sid.clone())
+                    .or_default()
+                    .entry(d.message_id)
+                    .or_default()
             };
             if let Some(part) = target.iter_mut().find(|p| p.id == d.id) {
                 part.kind = d.kind;
@@ -408,7 +423,8 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
         }
         kind::SESSION_COMPACTED => {
             let d = Compacted::deserialize(&ev.data)?;
-            if !state.msg_index.contains_key(&d.id) {
+            let index = state.msg_index.entry(sid.clone()).or_default();
+            if !index.contains_key(&d.id) {
                 let msg = Message {
                     id: d.id.clone(),
                     session_id: sid.clone(),
@@ -436,7 +452,7 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
                     ord: ev.stream_seq,
                     message: msg,
                 });
-                state.msg_index.insert(d.id.clone(), (sid.clone(), idx));
+                index.insert(d.id.clone(), idx);
                 state
                     .transcript
                     .entry(sid.clone())

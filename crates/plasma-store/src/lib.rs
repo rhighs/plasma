@@ -264,7 +264,7 @@ pub(crate) struct State {
     pub(crate) loaded_agg_max_seq: HashMap<String, i64>,
     pub(crate) events: Vec<Option<Event>>,
     pub(crate) events_by_seq: BTreeMap<i64, usize>,
-    pub(crate) event_ids: HashSet<String>,
+    pub(crate) event_ids: HashMap<String, HashSet<String>>,
     pub(crate) aggregate_seqs: HashMap<String, i64>,
     pub(crate) by_aggregate: HashMap<String, Vec<usize>>,
     pub(crate) by_kind: HashMap<String, Vec<usize>>,
@@ -272,8 +272,8 @@ pub(crate) struct State {
     pub(crate) recovery: HashMap<String, SessionRecovery>,
     pub(crate) recovery_trackers: HashMap<String, project::SessionTracker>,
     pub(crate) messages: HashMap<String, Vec<StoredMessage>>,
-    pub(crate) msg_index: HashMap<String, (String, usize)>,
-    pub(crate) orphan_parts: HashMap<String, Vec<Part>>,
+    pub(crate) msg_index: HashMap<String, HashMap<String, usize>>,
+    pub(crate) orphan_parts: HashMap<String, HashMap<String, Vec<Part>>>,
     pub(crate) transcript: HashMap<String, Vec<TranscriptRow>>,
     pub(crate) files: HashMap<String, BTreeMap<PathBuf, u64>>,
 }
@@ -298,7 +298,7 @@ impl State {
             loaded_agg_max_seq: HashMap::new(),
             events: Vec::new(),
             events_by_seq: BTreeMap::new(),
-            event_ids: HashSet::new(),
+            event_ids: HashMap::new(),
             aggregate_seqs: HashMap::new(),
             by_aggregate: HashMap::new(),
             by_kind: HashMap::new(),
@@ -313,15 +313,22 @@ impl State {
         }
     }
 
+    fn has_event(&self, agg: &str, id: &str) -> bool {
+        self.event_ids.get(agg).is_some_and(|ids| ids.contains(id))
+    }
+
     pub(crate) fn push_event(&mut self, ev: Event) -> Result<()> {
-        if self.event_ids.contains(&ev.id) {
+        if self.has_event(&ev.aggregate_id, &ev.id) {
             return Ok(());
         }
         project::apply(self, &ev)?;
 
         let idx = self.events.len();
         self.head = self.head.max(ev.stream_seq);
-        self.event_ids.insert(ev.id.clone());
+        self.event_ids
+            .entry(ev.aggregate_id.clone())
+            .or_default()
+            .insert(ev.id.clone());
         let entry = self
             .aggregate_seqs
             .entry(ev.aggregate_id.clone())
@@ -420,11 +427,9 @@ impl State {
     }
 
     pub(crate) fn evict_session_projections(&mut self, sid: &str) {
-        if let Some(msgs) = self.messages.remove(sid) {
-            for m in msgs {
-                self.msg_index.remove(&m.message.id);
-            }
-        }
+        self.messages.remove(sid);
+        self.msg_index.remove(sid);
+        self.orphan_parts.remove(sid);
         self.transcript.remove(sid);
         self.sessions.remove(sid);
         self.recovery.remove(sid);
@@ -452,10 +457,10 @@ impl State {
         self.file_offsets.remove(sid);
         self.indexed_sizes.remove(sid);
         self.aggregate_seqs.remove(sid);
+        self.event_ids.remove(sid);
         if let Some(indices) = self.by_aggregate.remove(sid) {
             for &idx in &indices {
                 if let Some(ev) = self.events[idx].take() {
-                    self.event_ids.remove(&ev.id);
                     self.events_by_seq.remove(&ev.stream_seq);
                 }
             }
@@ -783,7 +788,7 @@ impl State {
             }
             let ev: Event = serde_json::from_str(line.trim())?;
             if kinds.contains(&ev.kind.as_str())
-                && !self.event_ids.contains(&ev.id)
+                && !self.has_event(agg, &ev.id)
                 && seen.insert(ev.id.clone())
             {
                 out.push(ev);
@@ -1268,7 +1273,7 @@ impl Store {
         let mut deleted_sessions = Vec::new();
 
         for ev in evs {
-            if state.event_ids.contains(&ev.id) || !batch_ids.insert(ev.id.clone()) {
+            if state.has_event(&ev.aggregate_id, &ev.id) || !batch_ids.insert(ev.id.clone()) {
                 return Err(Error::Duplicate(ev.id));
             }
             let agg_seq = match agg_seqs.get_mut(&ev.aggregate_id) {
@@ -1854,7 +1859,7 @@ impl Reader {
     }
 
     pub fn has_in(&self, aggregate_id: &str, event_id: &str) -> Result<bool> {
-        self.with_aggregate(aggregate_id, |s| Ok(s.event_ids.contains(event_id)))
+        self.with_aggregate(aggregate_id, |s| Ok(s.has_event(aggregate_id, event_id)))
     }
 
     pub fn owner_of_kind(&self, kind: &str, prefix: &str, suffix: &str) -> Result<Option<String>> {
@@ -1972,7 +1977,7 @@ mod tests {
 
         assert_eq!(state.events.len(), 1);
         assert_eq!(state.head, 1);
-        assert!(!state.event_ids.contains("e_bad"));
+        assert!(!state.has_event("s1", "e_bad"));
         assert_eq!(state.aggregate_seqs.get("s1"), Some(&0));
         assert_eq!(state.agg_max_seq.get("s1"), Some(&1));
         assert_eq!(state.loaded_agg_max_seq.get("s1"), Some(&1));
@@ -2048,9 +2053,9 @@ mod tests {
         })?;
 
         state.evict_session("s1");
-        assert!(!state.event_ids.contains("ev_create"));
-        assert!(!state.event_ids.contains("ev_task"));
-        assert!(state.event_ids.contains("ev_other"));
+        assert!(!state.has_event("s1", "ev_create"));
+        assert!(!state.has_event("s1", "ev_task"));
+        assert!(state.has_event("s2", "ev_other"));
         assert!(!state.events_by_seq.contains_key(&1));
         assert!(!state.events_by_seq.contains_key(&2));
         assert!(state.events_by_seq.contains_key(&3));
