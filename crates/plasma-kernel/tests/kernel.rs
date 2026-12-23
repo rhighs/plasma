@@ -6052,10 +6052,14 @@ async fn retry_after_usage_keeps_prior_attempt_usage_when_later_attempt_has_none
 
 #[cfg(unix)]
 #[tokio::test]
-async fn a_hung_mcp_server_delays_the_first_turn_by_10s_and_later_turns_by_2s() -> Test {
+async fn a_hung_mcp_server_delays_the_first_turn_longer_than_later_turns() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![text("one"), text("two")]).await?;
     let mut c = cfg(&e.data, &url);
+    assert_eq!(c.mcp_first_wait, Duration::from_secs(10));
+    assert_eq!(c.mcp_wait, Duration::from_secs(2));
+    c.mcp_first_wait = Duration::from_millis(500);
+    c.mcp_wait = Duration::from_millis(50);
     c.mcp.push(plasma_mcp::ServerCfg {
         name: "hung".into(),
         transport: plasma_mcp::Transport::Stdio {
@@ -6072,15 +6076,15 @@ async fn a_hung_mcp_server_delays_the_first_turn_by_10s_and_later_turns_by_2s() 
     let t = std::time::Instant::now();
     k.prompt(&sid, "r1", "go").await?;
     tokio::time::timeout(
-        Duration::from_secs(14),
+        Duration::from_secs(5),
         until_in_unbounded(&mut rx, &sid, kind::TURN_FINISHED),
     )
     .await??;
-    let first = t.elapsed();
-    assert!(first >= Duration::from_secs(9) && first < Duration::from_secs(13));
+    assert!(t.elapsed() >= Duration::from_millis(500));
     let t = std::time::Instant::now();
     turn(&k, &mut rx, &sid, "r2", "again").await?;
-    assert!(t.elapsed() < Duration::from_secs(4));
+    let later = t.elapsed();
+    assert!(later >= Duration::from_millis(50) && later < Duration::from_millis(500));
     let t = std::time::Instant::now();
     k.shutdown().await;
     assert!(t.elapsed() < Duration::from_secs(1));

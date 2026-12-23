@@ -1507,6 +1507,7 @@ dependencies = [
  "plasma-kernel",
  "plasma-protocol",
  "plasma-provider",
+ "plasma-store",
  "plasma-tui-core",
  "pulldown-cmark",
  "ratatui",
