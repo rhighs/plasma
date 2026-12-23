@@ -29,12 +29,7 @@ pub fn lines(
         .enumerate()
         .map(|(i, row)| {
             let selected = i == selected;
-            let (label, status_role) = state_label(row.state);
-            let role = if row.state == RowState::Running && row.subagent {
-                TextRole::ResumedRunning
-            } else {
-                status_role
-            };
+            let (label, role) = state_label(row.state);
             let mut line = Line::from(Span::styled(
                 marker(selected, theme),
                 theme.style(TextRole::Primary),
@@ -48,9 +43,7 @@ pub fn lines(
                 .skip(depth.saturating_sub(max_depth))
                 .map(|(i, &more)| theme.tree_branch(more, i + 1 == depth))
                 .collect();
-            if row.resumed {
-                tree.push_str("resumed ");
-            } else if row.subagent && depth == 0 {
+            if row.subagent && depth == 0 {
                 tree.push_str("agent ");
             }
             let title_role = if selected {

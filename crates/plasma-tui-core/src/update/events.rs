@@ -1,6 +1,6 @@
 use super::composer::apply_receipt;
 use super::connected;
-use super::session::{fetch_newest, fetch_task_requests, learn_parent, live_status};
+use super::session::{fetch_newest, learn_parent, live_status};
 use crate::app::{AppState, Notice, RetryClock, RetryStatus};
 use crate::msg::Effect;
 use crate::session::SessionStatus;
@@ -714,11 +714,6 @@ fn reduce_request_or_task_event(state: &mut AppState, event: &Event) -> Vec<Effe
                         state.clear_progress(id);
                         state.clear_retry(id);
                     }
-                }
-                if data.task.kind.as_deref() == Some("resumed") && data.task.session_id.is_some() {
-                    let before_scope = state.request_scope();
-                    state.tasks.apply_task(&data.task);
-                    return fetch_task_requests(state, &before_scope, None);
                 }
                 state.tasks.apply_task(&data.task);
                 let asked =

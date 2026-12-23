@@ -6,10 +6,10 @@ use plasma_tui_core::{AppState, BlockKind, Effect, MessageKind, Msg, update};
 use serde_json::json;
 
 #[test]
-fn resync_refreshes_a_resumed_child_while_parent_remains_selected() -> Test {
+fn resync_refreshes_a_blocked_child_while_parent_remains_selected() -> Test {
     let mut state = ready();
     let pending = json!({
-        "id": "tsk_resume", "title": "attached work", "kind": "resumed",
+        "id": "tsk_child", "title": "held work", "kind": "agent",
         "parentID": "ses_1", "sessionID": "ses_2", "status": "pending",
         "dependencies": [], "background": true,
         "time": { "created": 1_050.0, "updated": 1_050.0 }
@@ -17,14 +17,14 @@ fn resync_refreshes_a_resumed_child_while_parent_remains_selected() -> Test {
     send(
         &mut state,
         event(
-            "evt_resume",
+            "evt_child",
             "task.updated",
             1_050.0,
             json!({ "task": pending }),
         )?,
     );
     assert_eq!(
-        state.tasks.task("tsk_resume").map(|task| task.status),
+        state.tasks.task("tsk_child").map(|task| task.status),
         Some(TaskStatus::Pending)
     );
     let effects = send(
@@ -47,10 +47,7 @@ fn resync_refreshes_a_resumed_child_while_parent_remains_selected() -> Test {
                 tasks: vec![task],
             },
         );
-        let visible = state
-            .tasks
-            .task("tsk_resume")
-            .ok_or("missing resumed task")?;
+        let visible = state.tasks.task("tsk_child").ok_or("missing child task")?;
         assert_eq!(visible.status, TaskStatus::Blocked);
         assert_eq!(visible.time.updated, blocked.time.updated);
         assert_eq!(visible.error, blocked.error);
@@ -339,126 +336,28 @@ fn tree_and_task_responses_share_pending_queue_reads_until_they_settle() -> Test
 }
 
 #[test]
-fn branch_response_before_attachment_reconciles_newly_visible_queues() -> Test {
+fn a_branch_listed_before_its_parent_reads_both_queues_once() -> Test {
     let mut state = ready();
-    state
-        .sessions
-        .insert(&session_info("ses_view", Some("ses_1"), "view", 1.0, 0.0)?);
-    let effects = update(
+    tasks_loaded(
         &mut state,
-        Msg::SelectSession {
-            session_id: "ses_view".into(),
-        },
+        "ses_branch",
+        vec![task("tsk_leaf", "ses_branch", "ses_leaf")?],
     );
-    assert!(effects.contains(&fetch_tasks("ses_view")));
-    assert!(effects.contains(&fetch_tasks("ses_1")));
+    assert_eq!(state.request_scope(), ["ses_1"]);
 
     let effects = tasks_loaded(
         &mut state,
         "ses_1",
         vec![task("tsk_branch", "ses_1", "ses_branch")?],
     );
-    assert!(effects.contains(&fetch_tasks("ses_branch")));
-    let effects = tasks_loaded(
-        &mut state,
-        "ses_branch",
-        vec![task("tsk_leaf", "ses_branch", "ses_leaf")?],
-    );
-    assert!(effects.contains(&fetch_tasks("ses_leaf")));
-    assert!(
-        !effects
-            .iter()
-            .any(|effect| matches!(effect, Effect::FetchForms { .. }))
-    );
-    assert_eq!(state.request_scope(), vec!["ses_view"]);
-
-    let mut resumed = task("tsk_resume", "ses_view", "ses_branch")?;
-    resumed.kind = Some("resumed".into());
-    let effects = tasks_loaded(&mut state, "ses_view", vec![resumed]);
     let generation = state.requests.generation();
-    for id in ["ses_branch", "ses_leaf"] {
-        let expected = Effect::FetchForms {
-            session_id: id.into(),
-            generation,
-        };
-        assert_eq!(
-            effects.iter().filter(|effect| **effect == expected).count(),
-            1
-        );
-        assert!(!effects.contains(&fetch_tasks(id)));
-    }
-    assert_eq!(
-        state.request_scope(),
-        vec!["ses_view", "ses_branch", "ses_leaf"]
+    assert_effects(
+        effects,
+        queue_reads("ses_branch", generation)
+            .into_iter()
+            .chain(queue_reads("ses_leaf", generation)),
     );
-    Ok(())
-}
-
-#[test]
-fn reverse_resume_does_not_reread_a_branch_twice_in_one_refresh() -> Test {
-    let mut state = ready();
-    let branch = task("tsk_branch", "ses_1", "ses_branch")?;
-    let mut old = task("tsk_old", "ses_branch", "ses_other")?;
-    old.kind = Some("resumed".into());
-    old.status = TaskStatus::Completed;
-    let mut reverse = task("tsk_reverse", "ses_other", "ses_branch")?;
-    reverse.kind = Some("resumed".into());
-    reverse.time.updated = 2_000.0;
-    tasks_loaded(&mut state, "ses_other", vec![reverse.clone()]);
-    state
-        .sessions
-        .insert(&session_info("ses_view", Some("ses_1"), "view", 1.0, 0.0)?);
-
-    for _ in 0..2 {
-        update(
-            &mut state,
-            Msg::SelectSession {
-                session_id: "ses_view".into(),
-            },
-        );
-        assert!(
-            tasks_loaded(&mut state, "ses_1", vec![branch.clone()])
-                .contains(&fetch_tasks("ses_branch"))
-        );
-        assert!(
-            tasks_loaded(&mut state, "ses_branch", vec![old.clone()])
-                .contains(&fetch_tasks("ses_other"))
-        );
-        assert!(
-            !tasks_loaded(&mut state, "ses_other", vec![reverse.clone()])
-                .contains(&fetch_tasks("ses_branch"))
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn detaching_a_resumed_session_excludes_its_descendants_from_requests() -> Test {
-    let mut state = ready();
-    let mut resumed = task("tsk_resume", "ses_1", "ses_branch")?;
-    resumed.kind = Some("resumed".into());
-    tasks_loaded(&mut state, "ses_1", vec![resumed.clone()]);
-    let child = task("tsk_child", "ses_branch", "ses_leaf")?;
-    tasks_loaded(&mut state, "ses_branch", vec![child.clone()]);
-    state.requests.queue_form(form(
-        "frm_leaf",
-        "ses_leaf",
-        "Question",
-        json!({ "type": "string", "key": "q0", "title": "Proceed?" }),
-    )?);
-    assert!(state.requests.form_in(&state.request_scope()).is_some());
-
-    resumed.status = TaskStatus::Completed;
-    resumed.time.updated = 2_000.0;
-    tasks_loaded(&mut state, "ses_1", vec![resumed]);
-    assert_eq!(state.request_scope(), vec!["ses_1"]);
-    assert!(state.requests.form_in(&state.request_scope()).is_none());
-    let effects = tasks_loaded(&mut state, "ses_branch", vec![child]);
-    assert!(
-        !effects
-            .iter()
-            .any(|effect| matches!(effect, Effect::FetchForms { .. }))
-    );
+    assert_eq!(state.request_scope(), ["ses_1", "ses_branch", "ses_leaf"]);
     Ok(())
 }
 

@@ -74,7 +74,7 @@ With a panel row selected:
 | `X` | Prompt to stop all running and queued subagents and background shells of this session. |
 | `y` | Confirm stop (any other key cancels). |
 
-Task states display as `queued` (waiting on `[agents] max_concurrent` or session queue), `blocked`, `needs you` (waiting for input in its session), or `stopped`. Finished tasks clear from the panel; resumed sessions cannot be stopped from here.
+Task states display as `queued` (waiting on `[agents] max_concurrent` or session queue), `blocked`, `needs you` (waiting for input in its session), or `stopped`. Finished tasks clear from the panel.
 
 Inside the background shell stream viewer (`ShellView`, opened by selecting a background shell row and pressing `enter`, or from `/tasks`):
 

@@ -506,9 +506,6 @@ impl Kernel {
         if t.kind == "shell" {
             return Err(Error::Agent("a shell task cannot be restarted".into()));
         }
-        if t.kind == "resumed" {
-            return Err(Error::Agent("a resumed task cannot be restarted".into()));
-        }
         if !t.done() {
             return Err(Error::Busy(t.session_id));
         }
@@ -1575,11 +1572,7 @@ impl Kernel {
         token: CancellationToken,
         permit: Option<OwnedSemaphorePermit>,
     ) -> Result<AgentResult> {
-        let rid = if t.kind == "resumed" {
-            format!("resume:{}", t.id)
-        } else {
-            format!("task:{}:{}", t.id, t.attempt)
-        };
+        let rid = format!("task:{}:{}", t.id, t.attempt);
         let (sid, prompt) = (t.session_id.clone(), t.prompt.clone());
         let turn = async {
             let end = self.inner.ends.wait(&sid, Some(&rid));
@@ -1608,9 +1601,7 @@ impl Kernel {
         permit: Option<OwnedSemaphorePermit>,
         turn: impl Future<Output = Result<String>>,
     ) -> Result<AgentResult> {
-        let (_slot, res) = if t.kind == "resumed" {
-            (permit, turn.await)
-        } else if let Some(slot) = permit {
+        let (_slot, res) = if let Some(slot) = permit {
             if token.is_cancelled() {
                 drop(slot);
                 (None, Ok("interrupted".to_owned()))
@@ -1695,19 +1686,12 @@ impl Kernel {
         let turns = self
             .query(move |r| Ok(r.aggregate_of(&c, &[kind::TURN_STARTED, kind::TURN_FINISHED])?))
             .await?;
-        let resumed = t.kind == "resumed";
-        let rid = if resumed {
-            format!("resume:{}", t.id)
-        } else {
-            format!("task:{}:{}", t.id, t.attempt)
-        };
+        let rid = format!("task:{}:{}", t.id, t.attempt);
         let ran = turns
             .iter()
             .any(|e| e.kind == kind::TURN_STARTED && e.data["request_id"] == rid.as_str());
         let Some(last) = turns.last().filter(|_| ran) else {
-            if !resumed {
-                t.attempt += 1;
-            }
+            t.attempt += 1;
             self.save(&t).await?;
             return self.finish_task(t, token, None).await;
         };
@@ -1775,7 +1759,8 @@ impl Kernel {
             None => stats,
         });
         self.save_and_notify(&t, |persisted| {
-            (persisted.background && persisted.kind != "resumed")
+            persisted
+                .background
                 .then(|| agent_completion_note(persisted))
         })
         .await?;
@@ -1875,15 +1860,13 @@ impl Kernel {
                 Ok(r) => {
                     let had_live = k.live_tasks().contains_key(&t.id);
                     if had_live {
-                        if t.kind != "resumed" {
-                            let mut synthetic = t.clone();
-                            synthetic.attempt = r.attempt;
-                            synthetic.status = r.status;
-                            synthetic.result = Some(r.text);
-                            synthetic.error = r.error;
-                            synthetic.stats = r.stats;
-                            k.notify(&t.parent_id, agent_completion_note(&synthetic));
-                        }
+                        let mut synthetic = t.clone();
+                        synthetic.attempt = r.attempt;
+                        synthetic.status = r.status;
+                        synthetic.result = Some(r.text);
+                        synthetic.error = r.error;
+                        synthetic.stats = r.stats;
+                        k.notify(&t.parent_id, agent_completion_note(&synthetic));
                         k.live_tasks().remove(&t.id);
                         k.sync_task_lock(&t.parent_id);
                         k.sync_task_lock(&t.session_id);
@@ -1902,19 +1885,17 @@ impl Kernel {
                         failed.updated = at;
                         let _ = k.append(vec![snapshot(&failed)]).await;
                     }
-                    if t.kind != "resumed" {
-                        k.notify(
-                            &t.parent_id,
-                            Note {
-                                id: t.id.clone(),
-                                attempt: failed.attempt,
-                                title: t.title.clone(),
-                                status: "failed".into(),
-                                body: e.to_string(),
-                                row: None,
-                            },
-                        );
-                    }
+                    k.notify(
+                        &t.parent_id,
+                        Note {
+                            id: t.id.clone(),
+                            attempt: failed.attempt,
+                            title: t.title.clone(),
+                            status: "failed".into(),
+                            body: e.to_string(),
+                            row: None,
+                        },
+                    );
                     k.live_tasks().remove(&t.id);
                     k.sync_task_lock(&failed.parent_id);
                     k.sync_task_lock(&failed.session_id);
@@ -2110,7 +2091,21 @@ pub(crate) fn recover_with(store: &mut plasma_store::Store, replay: bool) -> Res
             {
                 continue;
             }
-            if replay && t.kind != "shell" && !t.session_id.is_empty() {
+            if t.kind == plasma_store::LEGACY_RESUMED_TASK {
+                let rid = format!("resume:{}", t.id);
+                if read.readable(&t.session_id)?
+                    && read
+                        .input(&t.session_id, &rid)?
+                        .val
+                        .is_some_and(|r| r["state"] == "admitted")
+                {
+                    evs.push(ev(
+                        &t.session_id,
+                        kind::PROMPT_CANCELLED,
+                        json!({ "request_id": rid }),
+                    ));
+                }
+            } else if replay && t.kind != "shell" && !t.session_id.is_empty() {
                 resume.push(t);
                 continue;
             }

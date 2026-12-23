@@ -229,7 +229,7 @@ pub fn revealed_reasoning(state: &AppState) -> Vec<BlockId> {
         .collect()
 }
 
-pub const SPAWNING_TOOLS: &[&str] = &["agent", "subagent", "session_resume"];
+pub const SPAWNING_TOOLS: &[&str] = &["agent", "subagent"];
 
 #[derive(Debug, Clone)]
 pub enum Item<'a> {
@@ -280,10 +280,9 @@ pub fn sequence<'a>(blocks: &'a [Arc<Block>], subagents: &'a [SubagentBlock<'a>]
                     .iter()
                     .filter(|call| {
                         spawning(call)
-                            && blocked_resumes(call).is_empty()
                             && children.iter().any(|(_, child)| match &child.task.call_id {
                                 Some(id) => id == &call.id && child.postdates(call),
-                                None => call.name != "session_resume",
+                                None => true,
                             })
                     })
                     .map(|call| call.id.as_str())
@@ -305,39 +304,19 @@ fn spawning(call: &ToolCall) -> bool {
     SPAWNING_TOOLS.contains(&call.name.as_str())
 }
 
-fn blocked_resumes(call: &ToolCall) -> Vec<(String, String)> {
-    if call.name != "session_resume" || call.status != ToolStatus::Completed {
-        return Vec::new();
-    }
-    let Some(entries) = call
-        .output
-        .as_deref()
-        .and_then(|output| serde_json::from_str::<Vec<serde_json::Value>>(output).ok())
-    else {
-        return Vec::new();
-    };
-    entries
-        .into_iter()
-        .filter(|entry| entry["status"] == "blocked")
-        .filter_map(|entry| {
-            Some((
-                entry["id"].as_str()?.into(),
-                entry["reason"].as_str()?.into(),
-            ))
-        })
-        .collect()
-}
-
 pub(crate) fn anchor(blocks: &[Arc<Block>], subagent: &SubagentBlock<'_>) -> Option<usize> {
     blocks.iter().rposition(|block| {
         let BlockKind::ToolRun(run) = &block.kind else {
             return false;
         };
         run.calls.iter().any(|call| {
-            if let Some(id) = &subagent.task.call_id {
-                return call.id == *id && spawning(call) && subagent.postdates(call);
-            }
-            call.name != "session_resume" && spawning(call) && subagent.postdates(call)
+            subagent
+                .task
+                .call_id
+                .as_ref()
+                .is_none_or(|id| *id == call.id)
+                && spawning(call)
+                && subagent.postdates(call)
         })
     })
 }
@@ -1016,24 +995,7 @@ impl Renderer {
                     .iter()
                     .any(|block| self.committed.contains(&block.id))
                 {
-                    if child.task.kind.as_deref() == Some("resumed") {
-                        let row = Rendered {
-                            id: item.id().clone(),
-                            lines: self
-                                .lines(item, now, width)
-                                .iter()
-                                .take(1)
-                                .cloned()
-                                .collect(),
-                        };
-                        if blocked || !child.complete() {
-                            plan.tail.push(row);
-                        } else {
-                            plan.commit.push(row);
-                        }
-                    } else {
-                        self.committed.insert(item.id().clone());
-                    }
+                    self.committed.insert(item.id().clone());
                     continue;
                 }
             }
@@ -1573,22 +1535,7 @@ impl Renderer {
             .collect()
     }
 
-    fn render_tool_run(&mut self, run: &ToolRunBlock, now: f64, width: u16) -> Vec<Line<'static>> {
-        let mut lines = self.render_call_rows(run, now, width);
-        for (session, reason) in run.calls.iter().flat_map(blocked_resumes) {
-            lines.extend(indent(
-                wrap_text(
-                    &format!("Blocked {}: {}", one_line(&session), one_line(&reason)),
-                    width.saturating_sub(INDENT),
-                    self.theme.style(TextRole::Blocked),
-                ),
-                INDENT,
-            ));
-        }
-        lines
-    }
-
-    fn render_call_rows(&self, run: &ToolRunBlock, now: f64, width: u16) -> Vec<Line<'static>> {
+    fn render_tool_run(&self, run: &ToolRunBlock, now: f64, width: u16) -> Vec<Line<'static>> {
         let theme = self.theme;
         let open = self.expand_all;
         let kinds: Vec<&str> = run.calls.iter().map(|call| tool_kind(&call.name)).collect();
@@ -1728,13 +1675,7 @@ impl Renderer {
     ) -> Vec<Line<'static>> {
         let theme = self.theme;
         let task = block.task;
-        let resumed = task.kind.as_deref() == Some("resumed");
-        let (label, tone) = match task.status {
-            TaskStatus::Running if resumed => ("running", TextRole::ResumedRunning),
-            TaskStatus::Blocked if resumed => ("blocked", TextRole::Blocked),
-            TaskStatus::Pending | TaskStatus::Ready if resumed => ("queued", TextRole::Queued),
-            _ => task_label(task.status),
-        };
+        let (label, tone) = task_label(task.status);
         let end = task
             .time
             .completed
@@ -1756,10 +1697,6 @@ impl Renderer {
                 theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
             ));
         }
-        if resumed {
-            header.push(Span::styled(separator, theme.style(TextRole::Faint)));
-            header.push(Span::styled("resumed", theme.style(TextRole::Dim)));
-        }
         if !task.title.trim().is_empty() && block.name != task.title.trim() {
             header.push(Span::styled(separator, theme.style(TextRole::Faint)));
             header.push(Span::styled(
@@ -1767,15 +1704,9 @@ impl Renderer {
                 theme.style(TextRole::Dim),
             ));
         }
-        if resumed || task.status != TaskStatus::Completed {
+        if task.status != TaskStatus::Completed {
             header.push(Span::styled(separator, theme.style(TextRole::Faint)));
             header.push(Span::styled(label, theme.style(tone)));
-        }
-        if resumed && let Some(error) = &task.error {
-            header.push(Span::styled(
-                format!("  {}", clean_line(error)),
-                theme.style(TextRole::Dim),
-            ));
         }
         if let Some(elapsed) = elapsed_between(task.time.started, end) {
             header.push(Span::styled(
@@ -1800,9 +1731,7 @@ impl Renderer {
             .map(str::trim)
             .filter(|err| !err.is_empty());
         let Some(result) = result else {
-            if let Some(error) = error
-                && !resumed
-            {
+            if let Some(error) = error {
                 let lead = u16::try_from(crate::layout::measure(&elbow)).unwrap_or(4);
                 let style = if matches!(task.status, TaskStatus::Failed | TaskStatus::TimedOut) {
                     theme.style(TextRole::Failed)
@@ -1832,7 +1761,7 @@ impl Renderer {
                         pad,
                     ));
                 }
-            } else if task.status == TaskStatus::Completed && !resumed {
+            } else if task.status == TaskStatus::Completed {
                 lines.push(clip_line(
                     Line::from(vec![
                         Span::styled(elbow, theme.style(TextRole::Faint)),
@@ -2343,11 +2272,7 @@ fn call_body(
     }
     let launched =
         is_shell(&call.name) && call.facts.task_id.is_some() && call.facts.exit.is_none();
-    if !expanded
-        && (launched
-            || (!shows_output(&call.name) && call.status != ToolStatus::Error)
-            || !blocked_resumes(call).is_empty())
-    {
+    if !expanded && (launched || (!shows_output(&call.name) && call.status != ToolStatus::Error)) {
         return lines;
     }
     let Some(output) = call

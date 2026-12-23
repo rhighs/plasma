@@ -222,7 +222,7 @@ fn subagent_tokens_follow_live_steps_and_count_each_output_once() {
         1_000.0,
         1_000.0,
     );
-    let mut resumed = fixture::task(
+    let rerun = fixture::task(
         "task_b",
         "ses_1",
         "ses_a",
@@ -231,7 +231,6 @@ fn subagent_tokens_follow_live_steps_and_count_each_output_once() {
         1_500.0,
         1_500.0,
     );
-    resumed.kind = Some("resumed".into());
     let step = |input, read, output| TokenUsage {
         input,
         output,
@@ -326,7 +325,7 @@ fn subagent_tokens_follow_live_steps_and_count_each_output_once() {
     let ninth = step(4_000.0, 0.0, 530.0);
     update(
         &mut state,
-        read(&[&task, &resumed], 9, 2_000.0, Some(ninth.clone())),
+        read(&[&task, &rerun], 9, 2_000.0, Some(ninth.clone())),
     );
     update(&mut state, live(9, Some(ninth), false));
     fixture::load_child(
@@ -955,13 +954,9 @@ fn subagent_time_stays_at_the_right_edge_beside_token_counts() {
 }
 
 #[test]
-fn resumed_sessions_show_queued_and_blocked_without_counting_as_running() {
+fn queued_and_blocked_agents_do_not_count_as_running() {
     let mut state = fixture::ready();
-    let make = |id, title, status| {
-        let mut task = fixture::task(id, "ses_1", id, title, status, 100.0, 100.0);
-        task.kind = Some("resumed".into());
-        task
-    };
+    let make = |id, title, status| fixture::task(id, "ses_1", id, title, status, 100.0, 100.0);
     update(
         &mut state,
         Msg::TasksLoaded {
@@ -992,15 +987,15 @@ fn resumed_sessions_show_queued_and_blocked_without_counting_as_running() {
                 .collect();
             assert!(
                 text.iter()
-                    .any(|line| line.contains("resumed") && line.contains("queued"))
+                    .any(|line| line.contains("Replay") && line.contains("queued"))
             );
             assert!(
                 text.iter()
-                    .any(|line| line.contains("resumed") && line.contains("blocked"))
+                    .any(|line| line.contains("Telemetry") && line.contains("blocked"))
             );
             assert!(lines.iter().flat_map(|line| &line.spans).any(|s| s.content
                 == format!("{} ", agents::spinner(200.0, theme))
-                && s.style == theme.style(plasma_tui::theme::TextRole::ResumedRunning)));
+                && s.style == theme.style(plasma_tui::theme::TextRole::Running)));
         }
     }
 }
@@ -1008,21 +1003,16 @@ fn resumed_sessions_show_queued_and_blocked_without_counting_as_running() {
 #[test]
 fn rows_read_their_task_state_and_stop_only_reaches_unfinished_subagents() {
     let mut state = fixture::ready();
-    let make = |id, status, kind: Option<&str>| {
-        let mut task = fixture::task(id, "ses_1", id, id, status, 100.0, 100.0);
-        task.kind = kind.map(Into::into);
-        task
-    };
+    let make = |id, status| fixture::task(id, "ses_1", id, id, status, 100.0, 100.0);
     update(
         &mut state,
         Msg::TasksLoaded {
             session_id: "ses_1".into(),
             tasks: vec![
-                make("ran", TaskStatus::Running, None),
-                make("held", TaskStatus::Pending, None),
-                make("asks", TaskStatus::Waiting, None),
-                make("done", TaskStatus::Completed, None),
-                make("attached", TaskStatus::Running, Some("resumed")),
+                make("ran", TaskStatus::Running),
+                make("held", TaskStatus::Pending),
+                make("asks", TaskStatus::Waiting),
+                make("done", TaskStatus::Completed),
             ],
         },
     );
@@ -1060,7 +1050,7 @@ fn rows_read_their_task_state_and_stop_only_reaches_unfinished_subagents() {
 }
 
 #[test]
-fn the_default_agent_window_keeps_a_blocked_resume_visible() {
+fn the_default_agent_window_keeps_a_blocked_agent_visible() {
     let mut state = fixture::ready();
     let mut tasks: Vec<_> = (0..8)
         .map(|n| {
@@ -1068,17 +1058,15 @@ fn the_default_agent_window_keeps_a_blocked_resume_visible() {
             fixture::task(&id, "ses_1", &id, &id, TaskStatus::Running, 100.0, 100.0)
         })
         .collect();
-    let mut blocked = fixture::task(
-        "resume",
+    tasks.push(fixture::task(
+        "blocked",
         "ses_1",
-        "ses_resume",
-        "attached work",
+        "ses_blocked",
+        "held work",
         TaskStatus::Blocked,
         200.0,
         200.0,
-    );
-    blocked.kind = Some("resumed".into());
-    tasks.push(blocked);
+    ));
     update(
         &mut state,
         Msg::TasksLoaded {
@@ -1091,28 +1079,26 @@ fn the_default_agent_window_keeps_a_blocked_resume_visible() {
     assert!(
         panel.agents[window]
             .iter()
-            .any(|row| row.resumed && row.status == TaskStatus::Blocked)
+            .any(|row| row.status == TaskStatus::Blocked)
     );
     assert_eq!(panel.running_subs(), 8);
 }
 
 #[test]
-fn a_resumed_child_has_one_row_under_its_attachment() {
+fn a_nested_agent_tree_marks_the_open_child_once() {
     let mut state = fixture::ready();
     let task =
         |id, parent, child| fixture::task(id, parent, child, id, TaskStatus::Running, 100.0, 100.0);
-    let mut resume = task("resume", "ses_1", "attached");
-    resume.kind = Some("resumed".into());
     for (parent, tasks) in [
-        ("ses_1", vec![task("native", "ses_1", "native"), resume]),
+        ("ses_1", vec![task("native", "ses_1", "native")]),
         (
             "native",
             vec![
-                task("original", "native", "attached"),
+                task("original", "native", "open"),
                 task("sibling", "native", "sibling"),
             ],
         ),
-        ("attached", vec![task("child", "attached", "nested")]),
+        ("open", vec![task("child", "open", "nested")]),
     ] {
         update(
             &mut state,
@@ -1124,16 +1110,12 @@ fn a_resumed_child_has_one_row_under_its_attachment() {
     }
     update(
         &mut state,
-        Msg::SessionLoaded(Box::new(fixture::session(
-            "attached",
-            Some("native"),
-            100.0,
-        ))),
+        Msg::SessionLoaded(Box::new(fixture::session("open", Some("native"), 100.0))),
     );
     update(
         &mut state,
         Msg::SelectSession {
-            session_id: "attached".into(),
+            session_id: "open".into(),
         },
     );
     let panel = agents::panel(&state);
@@ -1147,12 +1129,12 @@ fn a_resumed_child_has_one_row_under_its_attachment() {
         vec![
             (Some("ses_1"), ""),
             (Some("native"), ""),
-            (Some("sibling"), "└─ "),
-            (Some("attached"), ""),
-            (Some("nested"), "└─ ")
+            (Some("open"), "├─ "),
+            (Some("nested"), "│  └─ "),
+            (Some("sibling"), "└─ ")
         ]
     );
-    assert!(panel.agents[3].resumed && panel.agents[3].current);
+    assert!(panel.agents[2].current);
     for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
         let theme = Theme::new(ColorTier::Mono, glyphs);
         let lines = agents::panel_lines(&panel, None, None, 10, 200.0, 100, theme);
@@ -1855,7 +1837,6 @@ fn subagent_panel_shows_short_model_names_and_updates_live() {
             agents::AgentRow {
                 kind: agents::RowKind::Shell,
                 name: "$".into(),
-                resumed: false,
                 title: "tail -f app.log".into(),
                 model: Some("anthropic/secret-shell-model".into()),
                 status: TaskStatus::Running,
@@ -1875,7 +1856,6 @@ fn subagent_panel_shows_short_model_names_and_updates_live() {
             agents::AgentRow {
                 kind: agents::RowKind::Agent,
                 name: "worker".into(),
-                resumed: false,
                 title: String::new(),
                 model: Some("\x1b[31manthropic/claude\nsonnet\t4-5#high\x1b[0m".into()),
                 status: TaskStatus::Running,

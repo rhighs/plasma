@@ -643,7 +643,7 @@ pub(super) fn refetch_active(state: &mut AppState) -> Vec<Effect> {
     effects
 }
 
-pub(super) fn fetch_task_requests(
+fn fetch_task_requests(
     state: &AppState,
     before_scope: &[String],
     refreshed_parent: Option<&str>,

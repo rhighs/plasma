@@ -109,6 +109,50 @@ fn the_session_switcher_shows_the_directory_scope_and_missing_rows() -> Test {
 }
 
 #[test]
+fn a_running_subagent_has_the_running_color_in_a_narrow_session_switcher() -> Test {
+    let mut state = fixture::ready();
+    let mut root = fixture::session("ses_root", None, 3_000.0);
+    root.title = Some("Root work".into());
+    let mut child = fixture::session("ses_child", Some("ses_root"), 2_000.0);
+    child.title = Some("Child work".into());
+    update(&mut state, Msg::SessionsLoaded(vec![root, child]));
+    state
+        .sessions
+        .set_status("ses_child", plasma_tui_core::SessionStatus::Running);
+    update(
+        &mut state,
+        Msg::PushOverlay {
+            overlay: Overlay::Sessions,
+        },
+    );
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(color, glyph);
+            let overlay = view(&state, 5_000.0, 26, theme).ok_or("sessions is open")?;
+            let row = overlay
+                .lines
+                .iter()
+                .find(|line| line.to_string().contains("Child work"))
+                .ok_or("missing child row")?;
+            let running = theme.style(plasma_tui::theme::TextRole::Running);
+            assert!(
+                row.spans
+                    .iter()
+                    .any(|span| span.content.trim() == "running" && span.style == running),
+                "{color:?} {glyph:?}: {:?}",
+                row.spans
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_long_overlay_scrolls_with_the_selection() -> Test {
     let mut state = fixture::ready();
     let commands: Vec<_> = (0..20)
@@ -945,7 +989,6 @@ fn choice_lines_and_one_line_collapse_tabs_and_newlines() {
         kind: plasma_tui_core::RowKind::Item,
         missing: false,
         branches: Vec::new(),
-        resumed: false,
         subagent: false,
     }];
     for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
