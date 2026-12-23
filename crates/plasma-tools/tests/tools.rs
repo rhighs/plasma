@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use plasma_tools::{Ask, Ctx, Error, Reply, Request, all, restore, run};
+use plasma_tools::{Ask, Change, Ctx, Error, Reply, Request, all, restore, run};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -511,11 +511,150 @@ async fn grep_keeps_file_and_result_limits() -> R {
     assert!(!output.text.contains("oversized.txt"));
     assert!(!output.text.contains("binary.txt"));
     assert_eq!(output.metadata["truncated"], true);
-    for glob in ["oversized.txt", "binary.txt"] {
+    for (glob, text) in [
+        (
+            "oversized.txt",
+            "no matches\n(skipped 1 file over 5 MB: oversized.txt; set path to one to search it)",
+        ),
+        ("binary.txt", "no matches"),
+    ] {
         let output = run("grep", json!({ "pattern": "marker", "glob": glob }), &c).await?;
         assert_eq!(output.metadata["no_matches"], true);
+        assert_eq!(output.text, text);
     }
     assert!(asked(&log).is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn grep_searches_a_named_large_file_and_a_folder_search_lists_what_it_skipped() -> R {
+    let dir = tempfile::tempdir()?;
+    let filler = format!("{}\n", "x".repeat(999));
+    std::fs::write(
+        dir.path().join("big.log"),
+        format!("{}needle here\n", filler.repeat(6000)),
+    )?;
+    let c = ctx(dir.path(), answer(Reply::Cancel).0);
+    let output = run(
+        "grep",
+        json!({ "pattern": "needle", "path": "big.log" }),
+        &c,
+    )
+    .await?;
+    assert_eq!(output.text, "big.log\n6001:needle here");
+    assert_eq!(output.metadata["no_matches"], false);
+
+    std::fs::write(dir.path().join("a.txt"), "needle\n")?;
+    let output = run("grep", json!({ "pattern": "needle" }), &c).await?;
+    assert_eq!(
+        output.text,
+        "a.txt\n1:needle\n(skipped 1 file over 5 MB: big.log; set path to one to search it)"
+    );
+
+    for i in 1..=5 {
+        std::fs::File::create(dir.path().join(format!("big{i}")))?.set_len(6_000_000)?;
+    }
+    let output = run("grep", json!({ "pattern": "absent" }), &c).await?;
+    assert_eq!(
+        output.text,
+        "no matches\n(skipped 6 files over 5 MB: big.log, big1, big2, big3, big4, ...; set path to one to search it)"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn grep_says_when_a_named_file_is_binary_or_has_a_line_too_long_to_search() -> R {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join("bin"), b"needle\0\n")?;
+    let long = dir.path().join("long.txt");
+    std::fs::write(&long, "needle".repeat(2000))?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&long)?
+        .set_len(65 * 1024 * 1024)?;
+    let c = ctx(dir.path(), answer(Reply::Cancel).0);
+    assert_eq!(
+        fail(&c, "grep", json!({ "pattern": "needle", "path": "bin" })).await,
+        "bin is a binary file"
+    );
+    let output = run(
+        "grep",
+        json!({ "pattern": "needle", "path": "long.txt" }),
+        &c,
+    )
+    .await?;
+    assert!(output.text.starts_with("long.txt\n1:needle"));
+    assert!(
+        output
+            .text
+            .ends_with("\n(lines over 64 MB were searched only up to that size)")
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_named_pipe_is_refused_instead_of_blocking() -> R {
+    let dir = tempfile::tempdir()?;
+    let pipe = dir.path().join("pipe");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()?
+            .success()
+    );
+    let mut c = ctx(dir.path(), answer(Reply::Cancel).0);
+    c.read = Some(Default::default());
+    let mut errs = Vec::new();
+    for (tool, args) in [
+        ("read", json!({ "path": "pipe" })),
+        ("write", json!({ "path": "pipe", "content": "x" })),
+        ("edit", json!({ "path": "pipe", "old": "a", "new": "b" })),
+        ("grep", json!({ "path": "pipe", "pattern": "a" })),
+    ] {
+        let err = tokio::time::timeout(Duration::from_secs(1), fail(&c, tool, args)).await;
+        errs.push((tool, err));
+    }
+    drop(
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&pipe)?,
+    );
+    for (tool, err) in errs {
+        let err = err.map_err(|_| format!("{tool} blocked on the pipe"))?;
+        assert_eq!(err, "pipe: not a regular file", "{tool}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_patch_of_twenty_thousand_changed_lines_is_quick_and_applies() -> R {
+    let dir = tempfile::tempdir()?;
+    let lines = |word: &str| -> String { (0..20_000).map(|i| format!("{word} {i}\n")).collect() };
+    let before = lines("before");
+    let path = dir.path().join("big.txt");
+    std::fs::write(&path, &before)?;
+    let change = Change {
+        path: "big.txt".into(),
+        before: Some(before.into_bytes()),
+        after: lines("after"),
+    };
+    let start = Instant::now();
+    let patch = change.patch();
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+    std::fs::write(dir.path().join("big.patch"), patch)?;
+    let applied = std::process::Command::new("git")
+        .args(["apply", "-p0", "big.patch"])
+        .current_dir(dir.path())
+        .output()?;
+    assert!(
+        applied.status.success(),
+        "{}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    assert_eq!(std::fs::read_to_string(&path)?, change.after);
     Ok(())
 }
 
