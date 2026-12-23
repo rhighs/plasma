@@ -5,17 +5,20 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use globset::{GlobBuilder, GlobMatcher};
-use regex::RegexBuilder;
+use regex::{Regex, RegexBuilder};
 use serde::Deserialize;
 use serde_json::json;
+use tokio::io::{AsyncBufReadExt, BufReader};
 
-use crate::fs::resolve;
+use crate::fs::{chomp, io, read_line_bounded, regular, resolve};
 use crate::scope;
 use crate::{Ctx, Error, Output};
 
 const MAX_HITS: usize = 100;
 const MAX_FILE: u64 = 5 * 1024 * 1024;
 const LINE_CHARS: usize = 200;
+const LINE_BYTES: usize = 64 * 1024 * 1024;
+const SKIPPED_NAMES: usize = 5;
 
 const WALK_WAIT: Duration = Duration::from_secs(20);
 
@@ -164,6 +167,8 @@ async fn grep_within(
     if !t.path.exists() {
         return Err(Error::Failed(format!("{} does not exist", t.subject)));
     }
+    regular(&t)?;
+    let named = t.path.is_file();
     let re = RegexBuilder::new(&args.pattern)
         .case_insensitive(args.i)
         .build()
@@ -198,21 +203,17 @@ async fn grep_within(
             {
                 continue;
             }
-            if entry.metadata().is_ok_and(|m| m.len() > MAX_FILE) {
-                continue;
-            }
-            if tx.blocking_send((entry.into_path(), shown)).is_err() {
+            let big = entry.metadata().is_ok_and(|m| m.len() > MAX_FILE);
+            if tx.blocking_send((entry.into_path(), shown, big)).is_err() {
                 return;
             }
         }
     })?;
-    let mut lines = Vec::new();
-    let mut hits = 0;
-    let mut clipped = false;
-    let mut capped = false;
+    let mut found = Found::default();
+    let mut skipped = Vec::new();
     let mut stuck = false;
     let deadline = tokio::time::Instant::now() + wait;
-    'files: loop {
+    loop {
         let next = tokio::select! {
             () = ctx.cancel.cancelled() => return Err(Error::Cancelled),
             next = tokio::time::timeout_at(deadline, rx.recv()) => next,
@@ -221,78 +222,139 @@ async fn grep_within(
             stuck = true;
             break;
         };
-        let Some((path, shown)) = next else { break };
+        let Some((path, shown, big)) = next else {
+            break;
+        };
         if ctx.cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        let read = tokio::select! {
-            () = ctx.cancel.cancelled() => return Err(Error::Cancelled),
-            read = tokio::time::timeout_at(deadline, tokio::fs::read(path)) => read,
+        if big && !named {
+            skipped.push(shown);
+            continue;
+        }
+        let scanned = async {
+            if big {
+                let file = tokio::fs::File::open(path).await?;
+                let mut src = BufReader::with_capacity(64 * 1024, file);
+                scan(&mut src, &shown, &re, &mut found).await
+            } else {
+                let bytes = tokio::fs::read(path).await?;
+                scan(&mut bytes.as_slice(), &shown, &re, &mut found).await
+            }
         };
-        let Ok(read) = read else {
+        let scanned = tokio::select! {
+            () = ctx.cancel.cancelled() => return Err(Error::Cancelled),
+            scanned = tokio::time::timeout_at(deadline, scanned) => scanned,
+        };
+        let Ok(scanned) = scanned else {
             stuck = true;
             break;
         };
-        let Ok(bytes) = read else {
-            continue;
-        };
-        if bytes[..bytes.len().min(8192)].contains(&0) {
-            continue;
+        match scanned {
+            Err(err) if named => return Err(io(&shown, err)),
+            Ok(false) if named => {
+                return Err(Error::Failed(format!("{shown} is a binary file")));
+            }
+            _ => {}
         }
-        let mut head = false;
-        for (idx, line) in String::from_utf8_lossy(&bytes).lines().enumerate() {
-            let Some(matched) = re.find(line) else {
-                continue;
-            };
-            if hits == MAX_HITS {
-                capped = true;
-                break 'files;
-            }
-            hits += 1;
-            if !head {
-                lines.push(shown.clone());
-                head = true;
-            }
-            let line = if line.chars().nth(LINE_CHARS).is_none() {
-                line.to_string()
-            } else {
-                clipped = true;
-                let matched_chars = matched.as_str().chars().take(LINE_CHARS).count();
-                let context = (LINE_CHARS - matched_chars).min(50);
-                let start = line[..matched.start()]
-                    .char_indices()
-                    .rev()
-                    .take(context)
-                    .last()
-                    .map_or(matched.start(), |(i, _)| i);
-                let end = line[start..]
-                    .char_indices()
-                    .nth(LINE_CHARS)
-                    .map_or(line.len(), |(i, _)| start + i);
-                format!(
-                    "{}{}{}",
-                    if start > 0 { "…" } else { "" },
-                    &line[start..end],
-                    if end < line.len() { "…" } else { "" },
-                )
-            };
-            lines.push(format!("{}:{line}", idx + 1));
+        if found.capped {
+            break;
         }
     }
     if ctx.cancel.is_cancelled() {
         return Err(Error::Cancelled);
     }
-    let mut output = listing(lines, capped, "no matches");
+    let mut output = listing(found.lines, found.capped, "no matches");
+    if found.cut {
+        output
+            .text
+            .push_str("\n(lines over 64 MB were searched only up to that size)");
+    }
+    if !skipped.is_empty() {
+        let n = skipped.len();
+        output.text.push_str(&format!(
+            "\n(skipped {n} file{} over 5 MB: {}{}; set path to one to search it)",
+            if n == 1 { "" } else { "s" },
+            skipped[..n.min(SKIPPED_NAMES)].join(", "),
+            if n > SKIPPED_NAMES { ", ..." } else { "" },
+        ));
+    }
     if stuck {
         timed_out(&mut output, &lock(&at));
     }
-    if clipped {
+    if found.clipped {
         output
             .metadata
             .as_object_mut()
             .map(|metadata| metadata.insert("truncated".into(), json!(true)));
     }
     Ok(output)
+}
+
+#[derive(Default)]
+struct Found {
+    lines: Vec<String>,
+    hits: usize,
+    capped: bool,
+    clipped: bool,
+    cut: bool,
+}
+
+async fn scan<R: AsyncBufReadExt + Unpin>(
+    src: &mut R,
+    shown: &str,
+    re: &Regex,
+    found: &mut Found,
+) -> std::io::Result<bool> {
+    let head = src.fill_buf().await?;
+    if head[..head.len().min(8192)].contains(&0) {
+        return Ok(false);
+    }
+    let mut buf = Vec::new();
+    let mut n = 0;
+    let mut titled = false;
+    while read_line_bounded(src, &mut buf, LINE_BYTES + 1).await? {
+        n += 1;
+        let line = chomp(&buf);
+        found.cut |= line.len() > LINE_BYTES;
+        let line = String::from_utf8_lossy(line);
+        let Some(matched) = re.find(&line) else {
+            continue;
+        };
+        if found.hits == MAX_HITS {
+            found.capped = true;
+            return Ok(true);
+        }
+        found.hits += 1;
+        if !titled {
+            found.lines.push(shown.to_string());
+            titled = true;
+        }
+        if line.chars().nth(LINE_CHARS).is_none() {
+            found.lines.push(format!("{n}:{line}"));
+            continue;
+        }
+        found.clipped = true;
+        let matched_chars = matched.as_str().chars().take(LINE_CHARS).count();
+        let context = (LINE_CHARS - matched_chars).min(50);
+        let start = line[..matched.start()]
+            .char_indices()
+            .rev()
+            .take(context)
+            .last()
+            .map_or(matched.start(), |(i, _)| i);
+        let end = line[start..]
+            .char_indices()
+            .nth(LINE_CHARS)
+            .map_or(line.len(), |(i, _)| start + i);
+        found.lines.push(format!(
+            "{n}:{}{}{}",
+            if start > 0 { "…" } else { "" },
+            &line[start..end],
+            if end < line.len() { "…" } else { "" },
+        ));
+    }
+    Ok(true)
 }
 
 fn matcher(pattern: &str, literal_separator: bool) -> Result<GlobMatcher, Error> {

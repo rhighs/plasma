@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::json;
@@ -14,6 +15,7 @@ const LINE_CAP: usize = LINE_CHARS * 4 + 2;
 const READ_BYTES: usize = 50 * 1024;
 const PAST_END: usize = 20;
 const NEAR_LINES: usize = 6;
+const DIFF_WAIT: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
@@ -30,7 +32,9 @@ impl Change {
             .as_deref()
             .map(String::from_utf8_lossy)
             .unwrap_or_default();
-        similar::TextDiff::from_lines(before.as_ref(), &self.after)
+        similar::TextDiff::configure()
+            .timeout(DIFF_WAIT)
+            .diff_lines(before.as_ref(), &self.after)
             .unified_diff()
             .header(&name, &name)
             .to_string()
@@ -53,6 +57,7 @@ pub(crate) struct ReadArgs {
 
 pub(crate) async fn read(args: ReadArgs, ctx: &Ctx) -> Result<Output, Error> {
     let t = resolve(ctx, &args.path)?;
+    regular(&t)?;
     let seen = mtime(&t.path);
     if args.limit == Some(0) {
         return Err(Error::Args("limit must be at least 1".into()));
@@ -144,11 +149,7 @@ async fn window(
         if n < start {
             continue;
         }
-        let line = match buf.strip_suffix(b"\n") {
-            Some(l) => l.strip_suffix(b"\r").unwrap_or(l),
-            None => &buf,
-        };
-        let line = String::from_utf8_lossy(line);
+        let line = String::from_utf8_lossy(chomp(&buf));
         match line.char_indices().nth(LINE_CHARS) {
             Some((cut, _)) => {
                 truncated = true;
@@ -159,7 +160,14 @@ async fn window(
     }
 }
 
-async fn read_line_bounded<R: AsyncBufReadExt + Unpin>(
+pub(crate) fn chomp(line: &[u8]) -> &[u8] {
+    match line.strip_suffix(b"\n") {
+        Some(l) => l.strip_suffix(b"\r").unwrap_or(l),
+        None => line,
+    }
+}
+
+pub(crate) async fn read_line_bounded<R: AsyncBufReadExt + Unpin>(
     src: &mut R,
     buf: &mut Vec<u8>,
     cap: usize,
@@ -519,7 +527,17 @@ fn resolve_write(ctx: &Ctx, path: &str) -> Result<Target, Error> {
             )));
         }
     }
+    regular(&t)?;
     Ok(t)
+}
+
+pub(crate) fn regular(t: &Target) -> Result<(), Error> {
+    match std::fs::metadata(&t.path) {
+        Ok(m) if !m.is_file() && !m.is_dir() => {
+            Err(Error::Failed(format!("{}: not a regular file", t.subject)))
+        }
+        _ => Ok(()),
+    }
 }
 
 fn unread(ctx: &Ctx, t: &Target) -> Result<(), Error> {
