@@ -1181,11 +1181,9 @@ impl AppState {
     }
 
     pub(crate) fn resumed_parent(&self, session_id: &str) -> Option<&str> {
-        let hint = self
-            .sessions
-            .get(session_id)
-            .and_then(|summary| summary.resumed_parent_id.as_deref());
-        self.tasks.resumed_parent(session_id, hint)
+        self.tasks
+            .resumed_task(session_id)
+            .map(|task| task.parent_id.as_str())
     }
 
     pub fn task_parent(&self, session_id: &str) -> Option<&str> {
@@ -1332,14 +1330,6 @@ impl AppState {
         let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
         for summary in self.sessions.iter() {
             if let Some(parent) = summary.parent_id.as_deref() {
-                children
-                    .entry(parent)
-                    .or_default()
-                    .push(summary.id.as_str());
-            }
-            if let Some(hint) = summary.resumed_parent_id.as_deref()
-                && let Some(parent) = self.tasks.resumed_parent(&summary.id, Some(hint))
-            {
                 children
                     .entry(parent)
                     .or_default()

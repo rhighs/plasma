@@ -268,8 +268,6 @@ pub struct SessionInfo {
     pub id: String,
     #[serde(rename = "parentID", default)]
     pub parent_id: Option<String>,
-    #[serde(rename = "resumedParentID", default)]
-    pub resumed_parent_id: Option<String>,
     #[serde(default)]
     pub agent: Option<String>,
     #[serde(default)]

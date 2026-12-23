@@ -276,12 +276,6 @@ impl Backend for Local {
                         all.reverse();
                     }
                     let limit = limit.unwrap_or(all.len());
-                    let mut resumed = HashMap::new();
-                    if tree {
-                        for task in crate::attached_tasks(r)? {
-                            resumed.insert(task.session_id, task.parent_id);
-                        }
-                    }
                     let data: Vec<Value> = if tree {
                         let by_id: HashMap<_, _> = all.iter().map(|s| (s.id.as_str(), s)).collect();
                         let mut include = HashSet::new();
@@ -291,9 +285,9 @@ impl Backend for Local {
                                 if !include.insert(s.id.as_str()) {
                                     break;
                                 }
-                                next = resumed
-                                    .get(&s.id)
-                                    .or(s.parent_id.as_ref())
+                                next = s
+                                    .parent_id
+                                    .as_ref()
                                     .and_then(|id| by_id.get(id.as_str()).copied());
                             }
                         }
@@ -314,9 +308,6 @@ impl Backend for Local {
                         let mut row = view::session(s, &totals);
                         if index >= usage_limit {
                             row["usageOmitted"] = json!(true);
-                        }
-                        if let Some(parent) = resumed.get(&s.id) {
-                            row["resumedParentID"] = json!(parent);
                         }
                         Ok(row)
                     })

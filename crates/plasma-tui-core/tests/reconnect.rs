@@ -238,102 +238,39 @@ fn queue_reads(session: &str, generation: u64) -> [Effect; 1] {
     }]
 }
 
-fn hinted_branch() -> Result<plasma_protocol::SessionInfo, Box<dyn std::error::Error>> {
-    let mut info = session_info("ses_branch", Some("ses_old"), "branch", 1.0, 0.0)?;
-    info.resumed_parent_id = Some("ses_1".into());
-    Ok(info)
+fn branch() -> Result<plasma_protocol::SessionInfo, Box<dyn std::error::Error>> {
+    session_info("ses_branch", Some("ses_1"), "branch", 1.0, 0.0)
 }
 
 #[test]
-fn terminal_event_for_old_parent_preserves_new_tree_attachment() -> Test {
-    let mut state = ready();
-    let leaf = task("tsk_leaf", "ses_branch", "ses_leaf")?;
-    tasks_loaded(&mut state, "ses_branch", vec![leaf]);
-    update(&mut state, Msg::SessionsLoaded(vec![hinted_branch()?]));
-    assert_eq!(state.request_scope(), ["ses_1", "ses_branch", "ses_leaf"]);
-
-    let effects = send(
-        &mut state,
-        event(
-            "evt_old_terminal",
-            "task.updated",
-            2_000.0,
-            json!({
-                "task": {
-                    "id": "tsk_old", "title": "branch", "kind": "resumed",
-                    "parentID": "ses_old", "sessionID": "ses_branch",
-                    "status": "completed", "dependencies": [], "background": true,
-                    "time": { "created": 1_000.0, "updated": 2_000.0 }
-                }
-            }),
-        )?,
-    );
-    assert_effects(effects, []);
-    assert_eq!(state.request_scope(), ["ses_1", "ses_branch", "ses_leaf"]);
-    Ok(())
-}
-
-#[test]
-fn delayed_tree_cannot_revive_branch_removed_by_empty_listing() -> Test {
-    let mut state = ready();
-    let branch = hinted_branch()?;
-    let leaf = task("tsk_leaf", "ses_branch", "ses_leaf")?;
-    tasks_loaded(&mut state, "ses_branch", vec![leaf]);
-    let generation = state.requests.generation();
-    let effects = update(&mut state, Msg::SessionsLoaded(vec![branch.clone()]));
-    assert_effects(effects, queue_reads("ses_leaf", generation));
-
-    update(
-        &mut state,
-        Msg::FormsLoaded {
-            session_id: "ses_leaf".into(),
-            generation,
-            forms: vec![],
-        },
-    );
-
-    assert_effects(tasks_loaded(&mut state, "ses_1", vec![]), []);
-    assert_eq!(state.request_scope(), ["ses_1"]);
-    assert_effects(update(&mut state, Msg::SessionsLoaded(vec![branch])), []);
-    assert_eq!(state.request_scope(), ["ses_1"]);
-
-    let mut resumed = task("tsk_new", "ses_1", "ses_branch")?;
-    resumed.kind = Some("resumed".into());
-    let effects = tasks_loaded(&mut state, "ses_1", vec![resumed]);
-    assert_effects(
-        effects,
-        queue_reads("ses_branch", generation)
-            .into_iter()
-            .chain(queue_reads("ses_leaf", generation)),
-    );
-    assert_eq!(state.request_scope(), ["ses_1", "ses_branch", "ses_leaf"]);
-    Ok(())
-}
-
-#[test]
-fn stale_queue_reads_do_not_retry_for_a_detached_leaf() -> Test {
+fn stale_queue_reads_do_not_retry_for_a_leaf_out_of_scope() -> Test {
     stale_leaf_queue_reads(true)
 }
 
 #[test]
-fn stale_queue_reads_retry_for_an_attached_leaf() -> Test {
+fn stale_queue_reads_retry_for_a_leaf_in_scope() -> Test {
     stale_leaf_queue_reads(false)
 }
 
-fn stale_leaf_queue_reads(detach: bool) -> Test {
+fn stale_leaf_queue_reads(leave: bool) -> Test {
     let mut state = ready();
     let leaf = task("tsk_leaf", "ses_branch", "ses_leaf")?;
     tasks_loaded(&mut state, "ses_branch", vec![leaf]);
     let generation = state.requests.generation();
     assert_effects(
-        update(&mut state, Msg::SessionsLoaded(vec![hinted_branch()?])),
+        update(&mut state, Msg::SessionsLoaded(vec![branch()?])),
         queue_reads("ses_leaf", generation),
     );
     assert_eq!(state.request_scope(), ["ses_1", "ses_branch", "ses_leaf"]);
 
-    if detach {
-        assert_effects(tasks_loaded(&mut state, "ses_1", vec![]), []);
-        assert_eq!(state.request_scope(), ["ses_1"]);
+    if leave {
+        update(
+            &mut state,
+            Msg::SelectSession {
+                session_id: "ses_other".into(),
+            },
+        );
+        assert_eq!(state.request_scope(), ["ses_other"]);
     }
 
     send(
@@ -364,7 +301,7 @@ fn stale_leaf_queue_reads(detach: bool) -> Test {
         .into_iter()
         .zip(queue_reads("ses_leaf", retry_generation))
     {
-        assert_effects(update(&mut state, completion), (!detach).then_some(retry));
+        assert_effects(update(&mut state, completion), (!leave).then_some(retry));
     }
     Ok(())
 }
@@ -379,7 +316,7 @@ fn tree_and_task_responses_share_pending_queue_reads_until_they_settle() -> Test
     );
     let generation = state.requests.generation();
     assert_effects(
-        update(&mut state, Msg::SessionsLoaded(vec![hinted_branch()?])),
+        update(&mut state, Msg::SessionsLoaded(vec![branch()?])),
         queue_reads("ses_leaf", generation),
     );
     assert_effects(
@@ -546,62 +483,6 @@ fn a_stale_running_snapshot_does_not_fetch_requests_after_a_terminal_event() -> 
     );
 
     assert!(tasks_loaded(&mut state, "ses_1", vec![running]).is_empty());
-    Ok(())
-}
-
-#[test]
-fn opening_a_summary_only_attachment_refreshes_its_attached_ancestry() -> Test {
-    let mut state = ready();
-    let mut child = session_info("ses_child", Some("ses_original"), "child", 1.0, 0.0)?;
-    child.resumed_parent_id = Some("ses_1".into());
-    let parent = session_info("ses_1", Some("ses_root"), "parent", 1.0, 0.0)?;
-    update(&mut state, Msg::SessionsLoaded(vec![child.clone(), parent]));
-    assert!(state.request_scope().iter().any(|id| id == "ses_child"));
-
-    let effects = update(
-        &mut state,
-        Msg::SelectSession {
-            session_id: "ses_child".into(),
-        },
-    );
-    assert!(effects.contains(&fetch_tasks("ses_1")));
-    assert!(effects.contains(&fetch_tasks("ses_root")));
-    assert!(!effects.contains(&fetch_tasks("ses_original")));
-
-    child.resumed_parent_id = None;
-    let effects = update(&mut state, Msg::SessionLoaded(Box::new(child)));
-    assert!(!effects.contains(&fetch_tasks("ses_original")));
-    assert!(state.transcript_scope().iter().any(|id| id == "ses_1"));
-    Ok(())
-}
-
-#[test]
-fn a_task_read_that_discovers_detach_restores_original_ancestry() -> Test {
-    let mut state = ready();
-    let mut info = session_info("ses_child", Some("ses_original"), "child", 1.0, 0.0)?;
-    info.resumed_parent_id = Some("ses_1".into());
-    update(&mut state, Msg::SessionsLoaded(vec![info.clone()]));
-    let mut resumed = task("tsk_resume", "ses_1", "ses_child")?;
-    resumed.kind = Some("resumed".into());
-    let select = || Msg::SelectSession {
-        session_id: "ses_child".into(),
-    };
-    assert!(update(&mut state, select()).contains(&fetch_tasks("ses_1")));
-
-    resumed.status = TaskStatus::Completed;
-    resumed.time.updated = 2_000.0;
-    let effects = tasks_loaded(&mut state, "ses_1", vec![resumed]);
-    assert!(effects.contains(&fetch_tasks("ses_original")));
-    assert!(
-        state
-            .sessions
-            .get("ses_child")
-            .is_some_and(|s| s.resumed_parent_id.is_none())
-    );
-    update(&mut state, Msg::SessionsLoaded(vec![info]));
-    let effects = update(&mut state, select());
-    assert!(effects.contains(&fetch_tasks("ses_original")));
-    assert!(!effects.contains(&fetch_tasks("ses_1")));
     Ok(())
 }
 

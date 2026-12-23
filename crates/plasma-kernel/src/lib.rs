@@ -134,7 +134,7 @@ pub use resources::{
     CommandBudget, CpuBudget, EnvBudget, Environment, Governor, MachineCapacity, MemBudget,
     Priority, ResourceConfig,
 };
-pub use task::{AgentResult, AgentSpec, Task, attached as attached_tasks, git_stdout};
+pub use task::{AgentResult, AgentSpec, Task, git_stdout};
 
 pub mod kind {
     pub use plasma_store::kind::{

@@ -287,20 +287,20 @@ fn new_sessions_leave_model_resolution_to_the_server() -> Test {
 }
 
 #[test]
-fn session_tree_groups_children_and_active_attachments_before_resuming_them() -> Test {
+fn session_tree_nests_children_under_their_parents() -> Test {
     use plasma_tui_core::overlay::rows;
 
     let mut state = ready();
     let root = session_in("ses_root", "Root", 1000.0, "/work/a", false)?;
     let mut child = session_in("ses_child", "Child", 4000.0, "/work/a", false)?;
     child.parent_id = Some(root.id.clone());
-    let mut resumed = session_in("ses_resumed", "Inherited", 3000.0, "/work/b", false)?;
-    resumed.resumed_parent_id = Some(child.id.clone());
+    let mut nested = session_in("ses_nested", "Nested", 3000.0, "/work/b", false)?;
+    nested.parent_id = Some(child.id.clone());
     let mut sibling = session_in("ses_sibling", "Sibling", 2000.0, "/work/a", false)?;
     sibling.parent_id = Some(root.id.clone());
     update(
         &mut state,
-        Msg::SessionsLoaded(vec![root, child, resumed.clone(), sibling]),
+        Msg::SessionsLoaded(vec![root, child, nested, sibling]),
     );
 
     let tree = rows(&state, Overlay::Sessions, "").items().to_vec();
@@ -313,20 +313,14 @@ fn session_tree_groups_children_and_active_attachments_before_resuming_them() ->
         vec![
             ("ses_root", [].as_slice()),
             ("ses_child", [true].as_slice()),
-            ("ses_resumed", [true, false].as_slice()),
+            ("ses_nested", [true, false].as_slice()),
             ("ses_sibling", [false].as_slice()),
         ]
     );
-    assert!(tree[2].resumed && tree[2].subagent);
-    let filtered = rows(&state, Overlay::Sessions, "inherited");
+    assert!(tree[2].subagent);
+    let filtered = rows(&state, Overlay::Sessions, "nested");
     assert_eq!(filtered.items().len(), 1);
-    assert_eq!(filtered.items()[0].id, "ses_resumed");
+    assert_eq!(filtered.items()[0].id, "ses_nested");
     assert!(filtered.items()[0].branches.is_empty());
-
-    resumed.resumed_parent_id = None;
-    update(&mut state, Msg::SessionsLoaded(vec![resumed]));
-    let detached = rows(&state, Overlay::Sessions, "").items().to_vec();
-    assert_eq!(detached[0].id, "ses_resumed");
-    assert!(!detached[0].resumed);
     Ok(())
 }

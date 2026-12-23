@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use plasma_provider::{Effort, Usage};
-use plasma_store::{Event, Reader};
+use plasma_store::Event;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::OwnedSemaphorePermit;
@@ -376,17 +376,6 @@ pub fn fold(evs: &[Event]) -> Vec<Task> {
         }
     }
     out
-}
-
-pub fn attached(r: &Reader) -> plasma_store::Result<Vec<Task>> {
-    let evs = r.events_where(kind::TASK_UPDATED, "$.task.kind", "resumed")?;
-    let mut out = Vec::new();
-    for t in fold(&evs) {
-        if !t.done() && r.session(&t.parent_id)?.val.is_some() {
-            out.push(t);
-        }
-    }
-    Ok(out)
 }
 
 pub(crate) fn agent_completion_note(t: &Task) -> Note {
