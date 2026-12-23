@@ -1,5 +1,6 @@
 mod common;
 
+use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -65,6 +66,35 @@ impl Env {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         c
+    }
+
+    fn git(&self, args: &[&str]) -> R<String> {
+        let o = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(self.test.home().join("w"))
+            .env("HOME", self.test.home())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()?;
+        if !o.status.success() {
+            return Err(err(&o).into());
+        }
+        Ok(out(&o))
+    }
+
+    fn event_ids(&self) -> R<HashSet<String>> {
+        let mut ids = HashSet::new();
+        for f in std::fs::read_dir(self.data_dir().join("store/sessions"))? {
+            let path = f?.path();
+            if path.extension().is_some_and(|e| e == "jsonl") {
+                for line in std::fs::read_to_string(path)?.lines() {
+                    let ev: Value = serde_json::from_str(line)?;
+                    ids.extend(ev["id"].as_str().map(str::to_owned));
+                }
+            }
+        }
+        ids.retain(|id| id.starts_with("ev_"));
+        Ok(ids)
     }
 
     fn run(&self, args: &[&str]) -> R<Output> {
@@ -360,23 +390,9 @@ fn continue_with_archived_resumes_an_archived_session() -> R {
 fn a_worktree_missing_the_dir_subdirectory_is_removed() -> R {
     let fake = provider(vec![Step::Text("unused")])?;
     let env = Env::new(&fake)?;
-    let w = env.test.home().join("w");
-    let git = |args: &[&str]| -> R<String> {
-        let o = Command::new("git")
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args)
-            .current_dir(&w)
-            .env("HOME", env.test.home())
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .output()?;
-        if !o.status.success() {
-            return Err(String::from_utf8_lossy(&o.stderr).into_owned().into());
-        }
-        Ok(String::from_utf8_lossy(&o.stdout).into_owned())
-    };
-    git(&["init", "-q"])?;
-    git(&["commit", "-q", "--allow-empty", "-m", "init"])?;
-    std::fs::create_dir(w.join("sub"))?;
+    env.git(&["init", "-q"])?;
+    env.git(&["commit", "-q", "--allow-empty", "-m", "init"])?;
+    std::fs::create_dir(env.test.home().join("w/sub"))?;
     let o = env.run(&["-w=t", "--dir", "sub", "go"])?;
     assert!(!o.status.success());
     assert!(
@@ -384,9 +400,60 @@ fn a_worktree_missing_the_dir_subdirectory_is_removed() -> R {
         "{}",
         err(&o)
     );
-    assert_eq!(git(&["worktree", "list"])?.lines().count(), 1);
+    assert_eq!(env.git(&["worktree", "list"])?.lines().count(), 1);
     assert!(!env.test.home().join("w-t").exists());
     assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[test]
+fn a_second_run_keeps_the_first_runs_worktree_and_makes_its_own_ids() -> R {
+    let spawn = json!({
+        "name": "writer",
+        "description": "do the work",
+        "prompt": "write it",
+        "workspace": "worktree",
+    });
+    let steps = [
+        Step::Tool("agent", spawn.to_string()),
+        Step::Tool(
+            "write",
+            json!({ "path": "work.txt", "content": "work\n" }).to_string(),
+        ),
+        Step::Text("written"),
+        Step::Text("done"),
+    ];
+    let fake = provider([steps.clone(), steps].concat())?;
+    let env = Env::new(&fake)?;
+    env.git(&["init", "-q"])?;
+    env.git(&["commit", "-q", "--allow-empty", "-m", "init"])?;
+
+    let o = env.run(&["go"])?;
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let first = env.event_ids()?;
+    let o = env.run(&["go"])?;
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let both = env.event_ids()?;
+
+    let roots = std::fs::read_dir(env.data_dir().join("worktrees"))?
+        .map(|e| Ok(e?.path()))
+        .collect::<R<Vec<_>>>()?;
+    assert_eq!(roots.len(), 2, "{roots:?}");
+    for root in &roots {
+        assert_eq!(std::fs::read_to_string(root.join("work.txt"))?, "work\n");
+    }
+    assert_eq!(env.git(&["worktree", "list"])?.lines().count(), 3);
+    let branches = env.git(&["branch", "--list", "plasma/writer-*"])?;
+    assert_eq!(branches.lines().count(), 2, "{branches}");
+
+    let after_time = |id: &String| id["ev_".len() + 11..].to_owned();
+    let used: HashSet<String> = first.iter().map(after_time).collect();
+    let shared: Vec<&String> = both
+        .difference(&first)
+        .filter(|id| used.contains(&after_time(id)))
+        .collect();
+    assert!(!first.is_empty() && both.len() > first.len());
+    assert!(shared.is_empty(), "{shared:?}");
     Ok(())
 }
 

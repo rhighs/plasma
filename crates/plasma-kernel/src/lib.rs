@@ -30,7 +30,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -2410,11 +2410,13 @@ pub fn session_id() -> Result<String> {
 
 fn id(prefix: &str) -> String {
     static N: AtomicU64 = AtomicU64::new(0);
+    static SALT: OnceLock<u32> = OnceLock::new();
+    let salt = SALT.get_or_init(|| getrandom::u32().unwrap_or_else(|_| std::process::id()));
     let ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
     format!(
-        "{prefix}_{ms:011x}{:06x}",
+        "{prefix}_{ms:011x}{salt:08x}{:06x}",
         N.fetch_add(1, Ordering::Relaxed) & 0xff_ffff
     )
 }
