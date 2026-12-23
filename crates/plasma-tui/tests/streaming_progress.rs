@@ -456,6 +456,75 @@ fn inline_streaming_commits_long_markdown_lists_and_open_code_fences_progressive
 }
 
 #[test]
+fn inline_scrollback_keeps_streamed_explanations_under_their_list_item() {
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
+    let mut renderer = Renderer::new(theme);
+    let mut text = String::new();
+    let mut committed = Vec::new();
+    let mut version = 0;
+    let mut advance = |text: &str, complete: bool| {
+        version += 1;
+        let block = std::sync::Arc::new(plasma_tui_core::Block {
+            id: plasma_tui_core::BlockId::new("steps", 0),
+            kind: plasma_tui_core::BlockKind::Text {
+                text: text.to_string(),
+                streaming: !complete,
+            },
+            complete,
+            version,
+        });
+        let plan = renderer.plan_inline(&[block], &[], false, 100.0, 80, 2);
+        committed.extend(
+            transcript::commit_lines(&plan)
+                .iter()
+                .map(ToString::to_string)
+                .filter(|row| !row.trim().is_empty()),
+        );
+        renderer.mark_committed(&plan.commit_ids());
+        renderer.mark_streamed(&plan.stream_advances);
+        renderer.mark_streamed_rows(&plan.stream_row_advances);
+    };
+
+    for n in 1..=9 {
+        let (number, title) = (format!("{n}."), format!(" {n}**"));
+        for delta in [
+            number.as_str(),
+            " **Step",
+            title.as_str(),
+            "\n\n",
+            "  ",
+            " Explain",
+            " why",
+            " this",
+            " step",
+            " matters.",
+            "\n\n",
+            "  ",
+            " -",
+            " check",
+            " the",
+            " result",
+            "\n\n",
+        ] {
+            text.push_str(delta);
+            advance(&text, false);
+        }
+    }
+    advance(&text, true);
+
+    let expected = (1..=9)
+        .flat_map(|n| {
+            [
+                format!("   {n}. Step {n}"),
+                "      Explain why this step matters.".to_string(),
+                "      • check the result".to_string(),
+            ]
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(committed, expected);
+}
+
+#[test]
 fn inline_streaming_overflow_commits_to_keep_budget_and_ignores_incomplete_subagent() {
     let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
     let mut renderer = Renderer::new(theme);

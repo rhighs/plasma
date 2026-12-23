@@ -1685,7 +1685,7 @@ fn paragraph_boundaries(text: &str) -> (usize, Option<usize>) {
         update_fence_state(&mut fence, content);
         offset = offset.saturating_add(line.len());
         if content.trim().is_empty() {
-            if fence.is_none() {
+            if fence.is_none() && line.ends_with('\n') {
                 pending = Some(offset);
             }
         } else if let Some(pos) = pending.take()
@@ -1719,6 +1719,14 @@ fn looks_like_table_delimiter(line: &str) -> bool {
             .all(|ch| matches!(ch, '|' | '-' | ':' | ' ' | '\t'))
 }
 
+fn is_partial_marker(line: &str) -> bool {
+    let mark = quote_prefix(line).1.trim();
+    let after_digits = mark.trim_start_matches(|ch: char| ch.is_ascii_digit());
+    matches!(mark, "-" | "+" | "--" | "=" | "==")
+        || (!mark.is_empty() && mark.chars().all(|ch| ch == '#'))
+        || (after_digits.len() < mark.len() && matches!(after_digits, "" | "." | ")"))
+}
+
 fn held_tail(text: &str) -> &str {
     if text.is_empty() {
         return text;
@@ -1736,6 +1744,10 @@ fn held_tail(text: &str) -> &str {
     }
     if fence.is_some() {
         return text;
+    }
+    let last_line = text.rfind('\n').map_or(0, |i| i + 1);
+    if is_partial_marker(&text[last_line..]) {
+        return held_tail(&text[..last_line]);
     }
     let candidate = &text[block_start..];
     let mut non_empty = candidate

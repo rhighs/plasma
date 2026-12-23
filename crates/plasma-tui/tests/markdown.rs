@@ -333,6 +333,91 @@ fn streaming_indented_continuation_reopens_the_last_frozen_list_item() {
 }
 
 #[test]
+fn streamed_multi_paragraph_lists_match_the_closed_rows_at_every_character() {
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
+    let block = BlockId::new("list_stream", 0);
+    let stream = (1..=3)
+        .map(|n| {
+            format!(
+                "{n}. **Step {n}**\n\n   Explain why this step matters.\n\n   - check the result\n\n"
+            )
+        })
+        .collect::<String>();
+    let shown = |lines: Vec<_>| {
+        plain_rows(&lines)
+            .into_iter()
+            .filter(|row| !row.trim().is_empty())
+            .collect::<Vec<_>>()
+    };
+    for width in [24, 60] {
+        let mut markdown = Markdown::new();
+        for end in 1..=stream.len() {
+            let text = &stream[..end];
+            let (before, last) = text.split_at(text.rfind('\n').map_or(0, |i| i + 1));
+            let held = !last.is_empty() && last.chars().all(|c| c.is_ascii_digit());
+            let expected = if held { before } else { text };
+            assert_eq!(
+                shown(markdown.render(&block, text, false, width, theme, true)),
+                shown(Markdown::new().render(&block, expected, true, width, theme, true)),
+                "after {text:?}, width {width}"
+            );
+        }
+    }
+}
+
+#[test]
+fn streamed_list_markers_never_turn_the_intro_into_a_heading_or_drop_rows() {
+    let block = BlockId::new("marker_stream", 0);
+    for color in [ColorTier::TrueColor, ColorTier::Mono] {
+        for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(color, glyph);
+            for stream in [
+                "Things to do:\n- first\n- second\n",
+                "Steps:\n\n1. **One** a\n\n2. **Two** b\n",
+            ] {
+                let mut markdown = Markdown::new();
+                let mut prev = 0;
+                for end in 1..=stream.len() {
+                    let text = &stream[..end];
+                    let intro = text.lines().next().unwrap_or_default();
+                    let rows = plain_rows(&markdown.render(&block, text, false, 40, theme, true));
+                    assert_eq!(
+                        rows.first().map(|row| row.trim_end()),
+                        Some(intro.trim_end()),
+                        "after {text:?}, theme {theme:?}"
+                    );
+                    assert!(
+                        rows.len() >= prev,
+                        "rows dropped from {prev} after {text:?}, theme {theme:?}: {rows:?}"
+                    );
+                    prev = rows.len();
+                }
+                assert_eq!(
+                    markdown.render(&block, stream, false, 40, theme, true),
+                    Markdown::new().render(&block, stream, true, 40, theme, true)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn marker_like_last_lines_show_once_closed_or_inside_an_open_fence() {
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
+    let block = BlockId::new("marker_end", 0);
+    let rows =
+        |text, closed| plain_rows(&Markdown::new().render(&block, text, closed, 40, theme, true));
+
+    assert_eq!(rows("Total:\n\n2", true), ["Total:", "", "2"]);
+    assert_eq!(
+        rows("Things to do:\n-", true),
+        rows("## Things to do:", true)
+    );
+    let fenced = rows("```\nanswer\n42", false);
+    assert!(fenced.iter().any(|row| row.contains("42")), "{fenced:?}");
+}
+
+#[test]
 fn bare_url_marks_balanced_delimiters_but_not_surrounding_punctuation() {
     use plasma_tui::link;
     use unicode_segmentation::UnicodeSegmentation;
