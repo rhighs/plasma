@@ -331,6 +331,12 @@ async fn worktree_is_unmodified(w: &TaskWorktree) -> bool {
     count.trim() == "0"
 }
 
+fn worktree_note(root: &str, branch: &str, base: &str) -> String {
+    format!(
+        "[worktree {root} on branch {branch}; review with `git -C {root} add -AN && git -C {root} diff {base}`; uncommitted work is not on the branch, so commit it there and merge, or apply that diff, before `git worktree remove`]"
+    )
+}
+
 fn canonicalize_loose(path: &Path) -> PathBuf {
     let mut tail = Vec::new();
     let mut cur = path;
@@ -395,10 +401,7 @@ pub(crate) fn agent_completion_note(t: &Task) -> Note {
     if t.status == "completed"
         && let Some(ref w) = t.worktree
     {
-        body = format!(
-            "[worktree {} on branch {}; review with `git -C {} diff {}...{}`, then merge or `git worktree remove` it]\n\n{}",
-            w.root, w.branch, w.root, w.base, w.branch, body
-        );
+        body = format!("{}\n\n{body}", worktree_note(&w.root, &w.branch, &w.base));
     }
     Note {
         id: t.id.clone(),
@@ -1136,10 +1139,7 @@ impl Kernel {
         let fail = |e: Error| plasma_tools::Error::Failed(e.to_string());
         let with_wt = |mut text: String, wt: Option<&Worktree>| {
             if let Some(w) = wt {
-                text = format!(
-                    "[worktree {} on branch {}; review with `git -C {} diff {}...{}`, then merge or `git worktree remove` it]\n\n{}",
-                    w.root, w.branch, w.root, w.base, w.branch, text
-                );
+                text = format!("{}\n\n{text}", worktree_note(&w.root, &w.branch, &w.base));
             }
             plasma_tools::Output {
                 text,
