@@ -30,6 +30,7 @@ const JOURNAL_FILE: &str = "index.log";
 const JOURNAL_COMPACT_BYTES: u64 = 1 << 20;
 const META_FILE: &str = "meta.jsonl";
 const WRITE_LOCK: &str = ".write.lock";
+const UNCLEAN: u64 = 1;
 const LEGACY_SQLITE: &str = "kernel.db";
 const INDEX_VERSION: u32 = 2;
 const LOCK_WAIT: Duration = Duration::from_secs(5);
@@ -42,7 +43,17 @@ pub enum Error {
     Duplicate(String),
     Io(std::io::Error),
     Json(serde_json::Error),
+    Damaged(PathBuf, serde_json::Error),
     LegacySqlite(PathBuf),
+}
+
+impl Error {
+    fn in_file(self, path: &Path) -> Self {
+        match self {
+            Self::Json(e) => Self::Damaged(path.to_owned(), e),
+            err => err,
+        }
+    }
 }
 
 impl fmt::Display for Error {
@@ -57,6 +68,7 @@ impl fmt::Display for Error {
             ),
             Self::Io(e) => e.fmt(f),
             Self::Json(e) => e.fmt(f),
+            Self::Damaged(path, e) => write!(f, "{} is damaged: {e}", path.display()),
         }
     }
 }
@@ -66,7 +78,7 @@ impl std::error::Error for Error {
         match self {
             Self::Locked(_) | Self::Duplicate(_) | Self::LegacySqlite(_) => None,
             Self::Io(e) => Some(e),
-            Self::Json(e) => Some(e),
+            Self::Json(e) | Self::Damaged(_, e) => Some(e),
         }
     }
 }
@@ -250,6 +262,7 @@ pub(crate) struct State {
     pub(crate) store_dir: PathBuf,
     pub(crate) index_version: u32,
     index_stamp: Option<FileStamp>,
+    index_replaced: bool,
     index_head: i64,
     journal_offset: u64,
     pub(crate) head: i64,
@@ -276,6 +289,7 @@ pub(crate) struct State {
     pub(crate) orphan_parts: HashMap<String, HashMap<String, Vec<Part>>>,
     pub(crate) transcript: HashMap<String, Vec<TranscriptRow>>,
     pub(crate) files: HashMap<String, BTreeMap<PathBuf, u64>>,
+    warnings: Vec<String>,
 }
 
 impl State {
@@ -284,6 +298,7 @@ impl State {
             store_dir,
             index_version: 0,
             index_stamp: None,
+            index_replaced: false,
             index_head: 0,
             journal_offset: 0,
             head: 0,
@@ -310,6 +325,19 @@ impl State {
             orphan_parts: HashMap::new(),
             transcript: HashMap::new(),
             files: HashMap::new(),
+            warnings: Vec::new(),
+        }
+    }
+
+    fn reset(&mut self) {
+        let warnings = std::mem::take(&mut self.warnings);
+        *self = Self::new(self.store_dir.clone());
+        self.warnings = warnings;
+    }
+
+    fn warn(&mut self, msg: String) {
+        if !self.warnings.contains(&msg) {
+            self.warnings.push(msg);
         }
     }
 
@@ -567,32 +595,55 @@ impl State {
     }
 
     fn sync_index(&mut self, truncate_partial: bool) -> Result<()> {
+        match self.sync_catalog(truncate_partial) {
+            Err(err @ Error::Damaged(..)) => {
+                self.warn(format!("rebuilt the session index: {err}"));
+                self.load_without_catalog()?;
+            }
+            res => res?,
+        }
+        self.sync_meta(false)
+    }
+
+    fn sync_catalog(&mut self, truncate_partial: bool) -> Result<()> {
         let path = self.store_dir.join(INDEX_FILE);
         let stamp = file_stamp(&path);
-        let journal_len = fs::metadata(self.store_dir.join(JOURNAL_FILE)).map_or(0, |m| m.len());
-        if stamp != self.index_stamp || journal_len < self.journal_offset {
+        if stamp != self.index_stamp || self.file_len(JOURNAL_FILE) < self.journal_offset {
             self.index_stamp = stamp;
+            self.index_replaced = true;
             self.index_head = 0;
             self.journal_offset = 0;
             if path.is_file() {
-                let text = fs::read_to_string(&path)?;
-                if !text.trim().is_empty() {
-                    let idx: DiskIndex = serde_json::from_str(&text)?;
+                let raw = fs::read(&path)?;
+                if !raw.iter().all(u8::is_ascii_whitespace) {
+                    let idx: DiskIndex = serde_json::from_slice(&raw)
+                        .map_err(|e| Error::Damaged(path.clone(), e))?;
                     self.index_head = idx.head;
                     self.apply_index(idx);
                 }
             }
         }
-        self.sync_journal(truncate_partial)?;
-        self.sync_meta(false)?;
+        self.sync_journal(truncate_partial)
+    }
+
+    fn load_without_catalog(&mut self) -> Result<()> {
+        self.reset();
+        let stamp = file_stamp(&self.store_dir.join(INDEX_FILE));
+        let journal_len = self.file_len(JOURNAL_FILE);
+        self.ensure_all_loaded()?;
+        self.index_stamp = stamp;
+        self.journal_offset = journal_len;
         Ok(())
     }
 
+    fn file_len(&self, name: &str) -> u64 {
+        fs::metadata(self.store_dir.join(name)).map_or(0, |m| m.len())
+    }
+
     fn disk_changed(&self) -> bool {
-        let len = |name: &str| fs::metadata(self.store_dir.join(name)).map_or(0, |m| m.len());
         file_stamp(&self.store_dir.join(INDEX_FILE)) != self.index_stamp
-            || len(JOURNAL_FILE) != self.journal_offset
-            || len(META_FILE) > self.meta_offset
+            || self.file_len(JOURNAL_FILE) != self.journal_offset
+            || self.file_len(META_FILE) > self.meta_offset
     }
 
     fn sync_journal(&mut self, truncate_partial: bool) -> Result<()> {
@@ -600,10 +651,7 @@ impl State {
         if !path.is_file() {
             return Ok(());
         }
-        let file = OpenOptions::new()
-            .read(true)
-            .write(truncate_partial)
-            .open(&path)?;
+        let file = File::open(&path)?;
         if file.metadata()?.len() <= self.journal_offset {
             return Ok(());
         }
@@ -619,11 +667,12 @@ impl State {
             }
             if !raw.ends_with(b"\n") {
                 if truncate_partial {
-                    file.set_len(pos)?;
+                    OpenOptions::new().write(true).open(&path)?.set_len(pos)?;
                 }
                 break;
             }
-            let entry: JournalEntry = serde_json::from_slice(&raw)?;
+            let entry: JournalEntry =
+                serde_json::from_slice(&raw).map_err(|e| Error::Damaged(path.clone(), e))?;
             if entry.head > self.index_head {
                 self.apply_journal(entry);
             }
@@ -639,10 +688,30 @@ impl State {
         line.push(b'\n');
         append_bytes(&path, &line)?;
         self.journal_offset = fs::metadata(&path)?.len();
-        if self.journal_offset > JOURNAL_COMPACT_BYTES {
-            self.compact()?;
+        if self.journal_offset > JOURNAL_COMPACT_BYTES
+            && let Err(err) = self.compact()
+        {
+            self.warn_unsaved_index(&err);
         }
         Ok(())
+    }
+
+    fn warn_unsaved_index(&mut self, err: &Error) {
+        self.warn(format!(
+            "could not save the session index in {}: {err}",
+            self.store_dir.display()
+        ));
+    }
+
+    fn finish_write(&mut self, lock: &File, saved: Result<()>) {
+        let marker = match saved {
+            Ok(()) => 0,
+            Err(err) => {
+                self.warn_unsaved_index(&err);
+                UNCLEAN
+            }
+        };
+        let _ = lock.set_len(marker);
     }
 
     fn compact(&mut self) -> Result<()> {
@@ -667,7 +736,8 @@ impl State {
         } else {
             File::open(&path)?
         };
-        let new_offset = load_file_lines(&mut file, self.meta_offset, self, truncate_partial)?;
+        let new_offset =
+            load_file_lines(&mut file, &path, self.meta_offset, self, truncate_partial)?;
         self.meta_offset = new_offset;
         Ok(())
     }
@@ -693,7 +763,11 @@ impl State {
             return self.sync_aggregate(agg, truncate_partial);
         }
         if len > offset {
-            let new_offset = load_file_lines(&mut file, offset, self, truncate_partial)?;
+            let loaded = load_file_lines(&mut file, &path, offset, self, truncate_partial);
+            if matches!(loaded, Err(Error::Damaged(..))) {
+                self.evict_session(agg);
+            }
+            let new_offset = loaded?;
             self.file_offsets.insert(agg.to_owned(), new_offset);
             self.indexed_sizes.insert(agg.to_owned(), new_offset);
         } else {
@@ -701,6 +775,16 @@ impl State {
         }
         self.loaded_aggs.insert(agg.to_owned());
         Ok(())
+    }
+
+    fn load_or_skip(&mut self, agg: &str, truncate_partial: bool) -> Result<bool> {
+        match self.sync_aggregate(agg, truncate_partial) {
+            Err(err @ Error::Damaged(..)) => {
+                self.warn(format!("skipped session {agg}: {err}"));
+                Ok(false)
+            }
+            res => res.map(|()| true),
+        }
     }
 
     fn reconcile_unindexed_sessions(&mut self, truncate_partial: bool) -> Result<bool> {
@@ -732,8 +816,8 @@ impl State {
             .collect();
         stale.sort();
         for agg in stale {
-            self.sync_aggregate(&agg, truncate_partial)?;
-            reconciled = true;
+            let listed = self.indexed_sizes.contains_key(&agg);
+            reconciled |= self.load_or_skip(&agg, truncate_partial)? || listed;
         }
         let missing: Vec<String> = self
             .indexed_sizes
@@ -745,6 +829,7 @@ impl State {
             self.evict_session(&agg);
             reconciled = true;
         }
+        self.index_replaced = false;
         Ok(reconciled)
     }
 
@@ -756,10 +841,11 @@ impl State {
     }
 
     fn scan_unloaded(&self, agg: &str, kinds: &[&str]) -> Result<Vec<Event>> {
-        if is_meta_aggregate(agg) || self.loaded_all || self.loaded_aggs.contains(agg) {
+        if is_meta_aggregate(agg) || self.loaded_aggs.contains(agg) {
             return Ok(Vec::new());
         }
-        let mut file = match File::open(session_file_path(&self.store_dir, agg)) {
+        let path = session_file_path(&self.store_dir, agg);
+        let mut file = match File::open(&path) {
             Ok(f) => f,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(err) => return Err(err.into()),
@@ -781,12 +867,12 @@ impl State {
             if reader.read_until(b'\n', &mut raw)? == 0 || !raw.ends_with(b"\n") {
                 break;
             }
-            let line = std::str::from_utf8(&raw)
-                .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
+            let line = String::from_utf8_lossy(&raw);
             if !needles.iter().any(|n| line.contains(n.as_str())) {
                 continue;
             }
-            let ev: Event = serde_json::from_str(line.trim())?;
+            let ev: Event =
+                serde_json::from_slice(&raw).map_err(|e| Error::Damaged(path.clone(), e))?;
             if kinds.contains(&ev.kind.as_str())
                 && !self.has_event(agg, &ev.id)
                 && seen.insert(ev.id.clone())
@@ -808,7 +894,7 @@ impl State {
             .map(|(agg, _)| agg.clone())
             .collect();
         for agg in aggs {
-            self.sync_aggregate(&agg, false)?;
+            self.load_or_skip(&agg, false)?;
         }
         Ok(())
     }
@@ -824,7 +910,7 @@ impl State {
             .map(|(agg, _)| agg.clone())
             .collect();
         for agg in aggs {
-            self.sync_aggregate(&agg, false)?;
+            self.load_or_skip(&agg, false)?;
         }
         Ok(())
     }
@@ -854,7 +940,7 @@ impl State {
             files.sort();
             for agg in files {
                 if !self.loaded_aggs.contains(&agg) {
-                    self.sync_aggregate(&agg, truncate_partial)?;
+                    self.load_or_skip(&agg, truncate_partial)?;
                 }
             }
         }
@@ -871,7 +957,7 @@ impl State {
         }
         let loaded: Vec<String> = self.loaded_aggs.iter().cloned().collect();
         for agg in loaded {
-            self.sync_aggregate(&agg, false)?;
+            self.load_or_skip(&agg, false)?;
         }
         if self.loaded_all {
             self.loaded_all = false;
@@ -888,8 +974,7 @@ impl State {
     }
 
     fn reset_from_disk(&mut self) -> Result<()> {
-        let dir = self.store_dir.clone();
-        *self = State::new(dir);
+        self.reset();
         self.sync_index(false)?;
         self.reconcile_unindexed_sessions(false)?;
         Ok(())
@@ -1116,21 +1201,27 @@ fn open_private_append(path: &Path) -> std::io::Result<File> {
 fn write_index_atomic(store_dir: &Path, index: &DiskIndex) -> Result<()> {
     let tmp = store_dir.join(format!(".index.{}.tmp", std::process::id()));
     let data = serde_json::to_vec(index)?;
-    {
-        let mut opts = OpenOptions::new();
-        opts.create(true).truncate(true).write(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-        let mut f = opts.open(&tmp)?;
-        f.write_all(&data)?;
-        f.flush()?;
+    let res =
+        write_private(&tmp, &data).and_then(|()| fs::rename(&tmp, store_dir.join(INDEX_FILE)));
+    if res.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
-    fs::rename(&tmp, store_dir.join(INDEX_FILE))?;
-    Ok(())
+    Ok(res?)
+}
+
+fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut opts = OpenOptions::new();
+    opts.create(true).truncate(true).write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let mut f = opts.open(path)?;
+    f.write_all(data)?;
+    f.flush()
 }
 
 fn load_file_lines(
     file: &mut File,
+    path: &Path,
     from: u64,
     state: &mut State,
     truncate_partial: bool,
@@ -1160,10 +1251,10 @@ fn load_file_lines(
             }
             break;
         }
-        let line = std::str::from_utf8(&raw)
-            .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
-        let ev: Event = serde_json::from_str(line.trim())?;
-        state.push_event(ev)?;
+        serde_json::from_slice(&raw)
+            .map_err(Error::from)
+            .and_then(|ev| state.push_event(ev))
+            .map_err(|err| err.in_file(path))?;
         pos += n as u64;
     }
     Ok(pos)
@@ -1191,27 +1282,36 @@ impl Store {
         private_dir(&store_dir)?;
         private_dir(&store_dir.join(SESSIONS_DIR))?;
 
-        let _lock = acquire_write_lock(&store_dir)?;
+        let lock = acquire_write_lock(&store_dir)?;
 
         let mut state = State::new(store_dir.clone());
-        let index_path = store_dir.join(INDEX_FILE);
-        if index_path.is_file() {
+        let mut stale = lock.metadata()?.len() > 0;
+        if store_dir.join(INDEX_FILE).is_file() {
             state.sync_index(true)?;
             if state.index_version < INDEX_VERSION {
                 state.rebuild()?;
-                state.compact()?;
-            } else if state.reconcile_unindexed_sessions(true)? || state.journal_offset > 0 {
-                state.compact()?;
+                stale = true;
+            } else {
+                stale |= state.reconcile_unindexed_sessions(true)? || state.journal_offset > 0;
             }
         } else {
             state.ensure_all_loaded()?;
             state.index_version = INDEX_VERSION;
-            state.compact()?;
+            stale = true;
+        }
+        if stale {
+            let saved = state.compact();
+            state.finish_write(&lock, saved);
         }
         Ok(Self {
             state: Arc::new(RwLock::new(state)),
             store_dir,
         })
+    }
+
+    pub fn take_warnings(&self) -> Vec<String> {
+        let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut state.warnings)
     }
 
     #[doc(hidden)]
@@ -1251,14 +1351,20 @@ impl Store {
             return Ok(Vec::new());
         }
         let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
-        let _lock = acquire_write_lock(&self.store_dir)?;
+        let lock = acquire_write_lock(&self.store_dir)?;
 
+        let mut full = lock.metadata()?.len() > 0;
         state.sync_index(true)?;
-        let mut full = state.index_version < INDEX_VERSION;
-        if full {
+        if state.index_version < INDEX_VERSION {
             state.rebuild()?;
+            full = true;
         }
-        full |= state.reconcile_unindexed_sessions(true)?;
+        if full || state.index_replaced {
+            full |= state.reconcile_unindexed_sessions(true)?;
+        }
+        if full {
+            lock.set_len(UNCLEAN)?;
+        }
         let touched_aggs: HashSet<String> = evs.iter().map(|e| e.aggregate_id.clone()).collect();
         for agg in &touched_aggs {
             state.sync_aggregate(agg, true)?;
@@ -1316,6 +1422,7 @@ impl Store {
             prepared.push(built);
         }
 
+        lock.set_len(UNCLEAN)?;
         let mut written: Vec<(&Path, Option<u64>)> = Vec::with_capacity(per_file.len());
         for (path, buf) in &per_file {
             written.push((path, fs::metadata(path).ok().map(|m| m.len())));
@@ -1357,20 +1464,24 @@ impl Store {
             state.recovery_trackers.remove(sid);
         }
 
-        if full {
-            state.compact()?;
+        let saved = if full {
+            state.compact()
         } else {
             let entry = state.journal_entry(&touched_aggs, &deleted_sessions);
-            state.append_journal(&entry)?;
-        }
+            state.append_journal(&entry)
+        };
+        state.finish_write(&lock, saved);
         Ok(prepared)
     }
 
     pub fn rebuild(&mut self) -> Result<()> {
         let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
-        let _lock = acquire_write_lock(&self.store_dir)?;
+        let lock = acquire_write_lock(&self.store_dir)?;
+        state.sync_index(true)?;
+        state.reconcile_unindexed_sessions(true)?;
         state.rebuild()?;
         state.compact()?;
+        lock.set_len(0)?;
         Ok(())
     }
 }
@@ -1507,6 +1618,14 @@ impl Reader {
 
     pub fn session(&self, id: &str) -> Result<Snapshot<Option<Session>>> {
         self.snapshot(|s| Ok(s.sessions.get(id).cloned()))
+    }
+
+    pub fn readable(&self, sid: &str) -> Result<bool> {
+        self.read_with(
+            |s| !s.loaded_aggs.contains(sid),
+            |s| s.load_or_skip(sid, false).map(|_| ()),
+            |s| Ok(s.loaded_aggs.contains(sid)),
+        )
     }
 
     pub fn recovery(&self) -> Result<HashMap<String, SessionRecovery>> {
@@ -1790,7 +1909,7 @@ impl Reader {
                     .map(|sess| sess.id.clone())
                     .collect();
                 for id in ids {
-                    s.ensure_aggregate(&id)?;
+                    s.load_or_skip(&id, false)?;
                 }
                 Ok(())
             },
@@ -1850,7 +1969,10 @@ impl Reader {
             let mut out: Vec<Event> = s.kind_events(kind).filter(|ev| hit(ev)).cloned().collect();
             for (agg, kinds) in &s.agg_kinds {
                 if kinds.contains(kind) {
-                    out.extend(s.scan_unloaded(agg, &[kind])?.into_iter().filter(hit));
+                    match s.scan_unloaded(agg, &[kind]) {
+                        Err(Error::Damaged(..)) => {}
+                        evs => out.extend(evs?.into_iter().filter(hit)),
+                    }
                 }
             }
             out.sort_by_key(|ev| ev.stream_seq);
