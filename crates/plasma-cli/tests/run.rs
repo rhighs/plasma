@@ -527,3 +527,22 @@ fn a_project_layer_cannot_define_providers() -> R {
     assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
     Ok(())
 }
+
+#[test]
+fn a_damaged_index_is_named_on_stderr_and_the_session_continues() -> R {
+    let fake = provider(vec![Step::Text("one"), Step::Text("two")])?;
+    let env = Env::new(&fake)?;
+    let first = env.run(&["x"])?;
+    assert_eq!(first.status.code(), Some(0), "{}", err(&first));
+    let index = env.data_dir().join("store/index.json");
+    std::fs::write(&index, [0; 64])?;
+    let next = env.run(&["-c", "y"])?;
+    assert_eq!(next.status.code(), Some(0), "{}", err(&next));
+    assert!(
+        err(&next).contains(&format!("{} is damaged", index.display())),
+        "{}",
+        err(&next)
+    );
+    assert_eq!(resume_line(&next)?, resume_line(&first)?);
+    Ok(())
+}

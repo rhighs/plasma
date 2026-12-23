@@ -791,8 +791,15 @@ fn measure_append_catalog_cost_at_many_sessions() -> R {
     let n: usize = std::env::var("PLASMA_MEASURE_SESSIONS")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(1500);
-    let appends = 50;
+        .unwrap_or(2000);
+    let one = append_p50(1)?;
+    let many = append_p50(n)?;
+    assert!(many <= one * 2, "p50 at 1 session {one:?}, at {n} {many:?}");
+    Ok(())
+}
+
+fn append_p50(n: usize) -> R<std::time::Duration> {
+    let appends = 200u32;
     let dir = tempfile::tempdir()?;
     let mut store = Store::open(dir.path())?;
     let seed: Vec<NewEvent> = (0..n)
@@ -802,15 +809,17 @@ fn measure_append_catalog_cost_at_many_sessions() -> R {
     let mut idx_bytes = 0u64;
     let mut idx_rewrites = 0u32;
     let mut log_bytes = 0u64;
-    let started = std::time::Instant::now();
+    let mut took = Vec::new();
     for i in 0..appends {
         let before = catalog_bytes(dir.path());
+        let started = std::time::Instant::now();
         store.append(vec![ev(
             &format!("m{i}"),
             "s0",
             kind::MESSAGE_CREATED,
             json!({ "id": format!("m{i}"), "role": "user" }),
         )])?;
+        took.push(started.elapsed());
         let after = catalog_bytes(dir.path());
         if after.0 != before.0 || after.1 != before.1 {
             idx_rewrites += 1;
@@ -818,13 +827,14 @@ fn measure_append_catalog_cost_at_many_sessions() -> R {
         }
         log_bytes += after.2.saturating_sub(before.2);
     }
-    let per = started.elapsed() / appends;
+    took.sort_unstable();
+    let p50 = took[took.len() / 2];
     println!(
-        "sessions={n} appends={appends} latency_per_append={per:?} index_json_rewrites={idx_rewrites} index_json_bytes_per_append={} journal_bytes_per_append={}",
+        "sessions={n} appends={appends} append_p50={p50:?} index_json_rewrites={idx_rewrites} index_json_bytes_per_append={} journal_bytes_per_append={}",
         idx_bytes / u64::from(appends),
         log_bytes / u64::from(appends)
     );
-    Ok(())
+    Ok(p50)
 }
 
 fn journal_len(dir: &std::path::Path) -> u64 {
@@ -1026,5 +1036,200 @@ fn events_where_scans_unloaded_sessions_without_loading_them() -> R {
     let ids: Vec<&str> = hits.iter().map(|e| e.id.as_str()).collect();
     assert_eq!(ids, ["t1", "t3"]);
     assert_eq!(r.scan_of("s1", &["task.updated"])?.len(), 2);
+    Ok(())
+}
+
+fn append_raw(path: &std::path::Path, bytes: &[u8]) -> R {
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(path)?
+        .write_all(bytes)?;
+    Ok(())
+}
+
+fn listed(store: &Store) -> R<Vec<String>> {
+    let sessions = store.reader()?.sessions()?.val;
+    Ok(sessions.into_iter().map(|s| s.id).collect())
+}
+
+#[test]
+fn only_an_unclean_write_makes_the_next_append_scan_the_sessions_folder() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    let mut other = Store::open(dir.path())?;
+    store.append(vec![created("e1", "a")])?;
+    let line = std::fs::read_to_string(plasma_store::aggregate_path(dir.path(), "a"))?;
+    let mut orphan: Value = serde_json::from_str(&line)?;
+    orphan["stream_seq"] = json!(10);
+    orphan["id"] = json!("orphan");
+    orphan["aggregate_id"] = json!("lost");
+    std::fs::write(
+        plasma_store::aggregate_path(dir.path(), "lost"),
+        format!("{orphan}\n"),
+    )?;
+
+    assert_eq!(store.append(vec![created("e2", "b")])?[0].stream_seq, 2);
+    assert_eq!(listed(&store)?, ["a", "b"]);
+
+    let lock = dir.path().join("store/.write.lock");
+    assert_eq!(std::fs::metadata(&lock)?.len(), 0);
+    std::fs::write(&lock, "1")?;
+    assert_eq!(store.append(vec![created("e3", "c")])?[0].stream_seq, 11);
+    assert_eq!(std::fs::metadata(&lock)?.len(), 0);
+    assert_eq!(other.append(vec![created("e4", "d")])?[0].stream_seq, 12);
+    for store in [&store, &other] {
+        let mut ids = listed(store)?;
+        ids.sort();
+        assert_eq!(ids, ["a", "b", "c", "d", "lost"]);
+    }
+    Ok(())
+}
+
+#[test]
+fn an_append_is_saved_when_the_index_cannot_be_rewritten() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    store.append(vec![created("c1", "s1")])?;
+    let blocker = dir
+        .path()
+        .join(format!("store/.index.{}.tmp", std::process::id()));
+    std::fs::create_dir(&blocker)?;
+
+    let title = "t".repeat(200_000);
+    let rename = |i: usize| {
+        vec![ev(
+            &format!("u{i}"),
+            "s1",
+            kind::SESSION_UPDATED,
+            json!({ "title": format!("{i}{title}") }),
+        )]
+    };
+    for i in 0..7 {
+        store.append(rename(i))?;
+    }
+    assert!(journal_len(dir.path()) > 1 << 20);
+    assert!(store.take_warnings()[0].contains("could not save the session index"));
+    assert!(matches!(store.append(rename(6)), Err(Error::Duplicate(_))));
+
+    let second = Store::open(dir.path())?;
+    assert_eq!(second.reader()?.aggregate("s1")?.len(), 8);
+    assert_eq!(second.take_warnings().len(), 1);
+
+    std::fs::remove_dir(&blocker)?;
+    store.append(rename(7))?;
+    assert_eq!(journal_len(dir.path()), 0);
+    assert!(store.take_warnings().is_empty());
+    assert_eq!(second.reader()?.aggregate("s1")?.len(), 9);
+    Ok(())
+}
+
+#[test]
+fn an_append_is_saved_when_the_journal_cannot_be_written() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut a = Store::open(dir.path())?;
+    a.append(vec![created("e1", "s1")])?;
+    let mut b = Store::open(dir.path())?;
+    b.append(vec![created("e2", "s2")])?;
+
+    let journal = dir.path().join("store/index.log");
+    let writable = std::fs::metadata(&journal)?.permissions();
+    let mut read_only = writable.clone();
+    read_only.set_readonly(true);
+    std::fs::set_permissions(&journal, read_only)?;
+    let first = a.append(vec![created("e3", "s3")])?;
+    let next = b.append(vec![created("e4", "s4")])?;
+    std::fs::set_permissions(&journal, writable)?;
+
+    assert_eq!((first[0].stream_seq, next[0].stream_seq), (3, 4));
+    assert!(a.take_warnings()[0].contains("could not save the session index"));
+    assert_eq!(listed(&b)?, ["s1", "s2", "s3", "s4"]);
+    a.append(vec![created("e5", "s5")])?;
+    assert_eq!(listed(&a)?, ["s1", "s2", "s3", "s4", "s5"]);
+    assert!(a.take_warnings().is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_damaged_index_file_is_rebuilt_from_the_session_files() -> R {
+    for name in ["index.json", "index.log"] {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(dir.path())?;
+        store.append(vec![created("e1", "s1")])?;
+        let mut store = Store::open(dir.path())?;
+        store.append(vec![created("e2", "s2")])?;
+        let running = Reader::open_read_only(dir.path())?;
+        drop(store);
+
+        let path = dir.path().join("store").join(name);
+        if name == "index.json" {
+            std::fs::write(&path, vec![0; std::fs::read(&path)?.len()])?;
+        } else {
+            append_raw(&path, b"{broken}\n")?;
+        }
+        let damaged = std::fs::read(&path)?;
+        assert_eq!(ids(&running.sessions()?.val), ["s1", "s2"], "{name}");
+        let fresh = Reader::open_read_only(dir.path())?;
+        assert_eq!(ids(&fresh.sessions()?.val), ["s1", "s2"], "{name}");
+        assert_eq!(std::fs::read(&path)?, damaged, "{name}");
+
+        let store = Store::open(dir.path())?;
+        assert_eq!(listed(&store)?, ["s1", "s2"], "{name}");
+        let warnings = store.take_warnings();
+        assert_eq!(warnings.len(), 1, "{name}");
+        assert!(warnings[0].contains(&path.display().to_string()), "{name}");
+
+        let mut again = Store::open(dir.path())?;
+        assert!(again.take_warnings().is_empty(), "{name}");
+        assert_eq!(listed(&again)?, ["s1", "s2"], "{name}");
+        assert_eq!(again.append(vec![created("e3", "s3")])?[0].stream_seq, 3);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_damaged_session_is_skipped_and_its_file_is_left_alone() -> R {
+    for bad in [&b"{broken}\n"[..], b"\xff\n"] {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(dir.path())?;
+        store.append(vec![created("e1", "s1"), created("e2", "s2")])?;
+        let before = Reader::open_read_only(dir.path())?;
+        drop(store);
+        let path = plasma_store::aggregate_path(dir.path(), "s1");
+        append_raw(&path, bad)?;
+        let bytes = std::fs::read(&path)?;
+
+        assert!(matches!(before.aggregate("s1"), Err(Error::Damaged(p, _)) if p == path));
+        assert_eq!(before.aggregate("s2")?.len(), 1);
+        let mut store = Store::open(dir.path())?;
+        assert_eq!(listed(&store)?, ["s2"]);
+        let warnings = store.take_warnings();
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains(&path.display().to_string()));
+
+        let update = |id: &str, sid: &str| vec![ev(id, sid, kind::SESSION_UPDATED, json!({}))];
+        assert!(matches!(
+            store.append(update("e3", "s1")),
+            Err(Error::Damaged(p, _)) if p == path
+        ));
+        assert_eq!(store.append(update("e4", "s2"))?[0].stream_seq, 3);
+        assert!(matches!(
+            store.reader()?.aggregate("s1"),
+            Err(Error::Damaged(..))
+        ));
+        assert!(!store.reader()?.readable("s1")?);
+        let fresh = Reader::open_read_only(dir.path())?;
+        assert_eq!(ids(&fresh.sessions()?.val), ["s2"]);
+        drop(store);
+
+        drop(Store::open(dir.path())?);
+        let index = std::fs::metadata(dir.path().join("store/index.json"))?.modified()?;
+        let again = Store::open(dir.path())?;
+        assert_eq!(again.take_warnings(), warnings);
+        assert_eq!(
+            std::fs::metadata(dir.path().join("store/index.json"))?.modified()?,
+            index
+        );
+        assert_eq!(std::fs::read(&path)?, bytes);
+    }
     Ok(())
 }

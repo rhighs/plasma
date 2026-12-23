@@ -336,6 +336,7 @@ struct Inner {
     http: reqwest::Client,
     tx: mpsc::Sender<Cmd>,
     reader: Reader,
+    store_warnings: Vec<String>,
     model_selection: tokio::sync::Mutex<()>,
     bus: broadcast::Sender<Signal>,
     head: Arc<AtomicI64>,
@@ -518,6 +519,10 @@ impl Kernel {
             .unwrap_or_else(|| self.inner.dir.join(DISCOVERY))
     }
 
+    pub fn store_warnings(&self) -> &[String] {
+        &self.inner.store_warnings
+    }
+
     pub fn cred_dir(&self) -> &Path {
         &self.inner.cfg.cred_dir
     }
@@ -609,6 +614,7 @@ impl Kernel {
         };
         let read = store.reader()?;
         let head = Arc::new(AtomicI64::new(read.head()?));
+        let store_warnings = store.take_warnings();
         let (bus, _) = broadcast::channel(cfg.bus.max(1));
         let (tx, rx) = mpsc::channel();
         let ends = Arc::new(ends::Ends::default());
@@ -696,6 +702,7 @@ impl Kernel {
                 dir: dir.to_owned(),
                 tx,
                 reader: read,
+                store_warnings,
                 model_selection: tokio::sync::Mutex::new(()),
                 bus,
                 head,
@@ -2033,6 +2040,9 @@ fn write_loop(
                     }
                 }
                 let _ = reply.send(res);
+                for warning in store.take_warnings() {
+                    log::warn!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "store.warning", "warning": warning}));
+                }
             }
             Cmd::Reader(reply) => {
                 let _ = reply.send(store.reader());
@@ -2065,6 +2075,9 @@ fn recover(
             && (replay || !rec.has_pending_inputs)
             && !(s.parent_id.is_none() && rec.has_pending_queue)
         {
+            continue;
+        }
+        if !read.readable(&s.id)? {
             continue;
         }
         let mut carried = carried_inputs(&read, &s, rec);
