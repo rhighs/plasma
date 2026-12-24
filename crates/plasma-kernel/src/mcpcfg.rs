@@ -455,7 +455,7 @@ pub fn remove(cwd: &Path, creds: &Path, name: &str) -> Result<Option<PathBuf>, S
             let _ = std::fs::remove_file(legacy);
         }
     }
-    plasma_mcp::forget_login(creds, name);
+    let _ = plasma_mcp::forget_login(creds, name);
     Ok(Some(f.file.clone()))
 }
 

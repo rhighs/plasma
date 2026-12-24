@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::io::{IsTerminal, Read, Write};
+use std::io::{ErrorKind, IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::flags::{no_val, split_flag, val};
+use crate::out::{self, errln};
 use crate::paint::Paint;
 
 mod schema;
@@ -20,6 +21,7 @@ pub const USAGE: &str = "usage: plasma run [options] [<prompt>... | -]";
 const START_WAIT: Duration = Duration::from_secs(30);
 const SETTLE: Duration = Duration::from_millis(1500);
 const TICK: Duration = Duration::from_millis(500);
+const READER_GONE: u8 = 141;
 
 #[derive(Default)]
 struct Opts {
@@ -262,6 +264,8 @@ struct Run {
     quiet: bool,
     reply: String,
     shown: Shown,
+    failure: Option<String>,
+    lost: Option<std::io::Error>,
 }
 
 fn clip(s: &str, n: usize) -> String {
@@ -283,7 +287,7 @@ fn detail(input: &Value) -> String {
 impl Run {
     fn note(&self, line: &str) {
         if !self.quiet {
-            eprintln!("{}", self.paint.dim(line));
+            errln!("{}", self.paint.dim(line));
         }
     }
 
@@ -295,10 +299,21 @@ impl Run {
             self.reply.push_str(s);
             return;
         }
-        let mut o = std::io::stdout().lock();
-        let _ = o.write_all(s.as_bytes());
-        let _ = o.flush();
+        self.out(s);
         self.at_line_start = s.ends_with('\n');
+    }
+
+    fn out(&mut self, s: &str) {
+        if let Err(e) = out::write(s.as_bytes()) {
+            self.lost = Some(e);
+        }
+    }
+
+    fn reader_gone(&mut self) -> Result<bool, String> {
+        match self.lost.take() {
+            Some(e) if e.kind() != ErrorKind::BrokenPipe => Err(out::failed(&e)),
+            lost => Ok(lost.is_some()),
+        }
     }
 
     async fn busy(&self) -> Result<bool, String> {
@@ -392,15 +407,18 @@ impl Run {
             ""
         };
         if !self.quiet {
-            eprintln!("question {id} {status}{reason}; open /questions in Plasma to answer");
+            errln!("question {id} {status}{reason}; open /questions in Plasma to answer");
         }
         if self.json {
-            println!(
-                "{}",
-                json!({"type": "run.question", "sessionID": form.session_id, "id": id, "status": status, "inbox": "/questions"})
-            );
+            let line = json!({"type": "run.question", "sessionID": form.session_id, "id": id, "status": status, "inbox": "/questions"});
+            self.out(&format!("{line}\n"));
         }
         Ok(())
+    }
+
+    fn json_event(&mut self, e: &Event) {
+        let line = json!({ "type": e.event_type, "created": e.created, "data": e.data });
+        self.out(&format!("{line}\n"));
     }
 
     async fn event(&mut self, e: Event) {
@@ -413,10 +431,7 @@ impl Run {
                 return;
             }
             if self.json {
-                println!(
-                    "{}",
-                    json!({ "type": e.event_type, "created": e.created, "data": e.data })
-                );
+                self.json_event(&e);
                 return;
             }
             if let (Some(id), Some(status)) = (
@@ -444,10 +459,7 @@ impl Run {
             return;
         }
         if self.json {
-            println!(
-                "{}",
-                json!({ "type": e.event_type, "created": e.created, "data": e.data })
-            );
+            self.json_event(&e);
         }
         match e.event_type.as_str() {
             "session.execution.started" => self.started = true,
@@ -503,7 +515,7 @@ impl Run {
                         .pointer("/error/message")
                         .and_then(Value::as_str)
                         .unwrap_or("failed");
-                    eprintln!("{} {name}: {}", self.paint.red("tool failed"), clip(m, 160));
+                    errln!("{} {name}: {}", self.paint.red("tool failed"), clip(m, 160));
                 }
             }
             "session.step.failed" => {
@@ -512,8 +524,11 @@ impl Run {
                         .pointer("/error/message")
                         .and_then(Value::as_str)
                         .unwrap_or("the step failed");
-                    eprintln!("{} {m}", self.paint.red("error:"));
+                    errln!("{} {m}", self.paint.red("error:"));
                 }
+            }
+            "session.execution.failed" => {
+                self.failure = d.get("error").and_then(Value::as_str).map(str::to_owned);
             }
             _ => {}
         }
@@ -568,7 +583,7 @@ fn runtime(o: &Opts) -> Result<crate::Running, String> {
     if let Some(name) = &o.worktree {
         let _ = crate::load_in(&dir)?;
         dir = worktree(&dir, name.as_deref())?;
-        eprintln!("plasma: worktree {}", dir.display());
+        errln!("plasma: worktree {}", dir.display());
     }
     std::env::set_current_dir(&dir).map_err(|e| format!("cannot enter {}: {e}", dir.display()))?;
     let mut l = crate::load()?;
@@ -636,6 +651,8 @@ async fn open(
         quiet,
         reply: String::new(),
         shown: Shown::default(),
+        failure: None,
+        lost: None,
     };
     if o.cont || o.session.is_some() {
         for form in st.client.questions().await.map_err(err)? {
@@ -664,6 +681,7 @@ async fn drive(
     tokio::pin!(sig);
     st.started = false;
     st.reply.clear();
+    st.failure = None;
     st.client
         .prompt(
             &sid,
@@ -691,6 +709,9 @@ async fn drive(
                 None => return Err("the event stream was lost".into()),
             },
             _ = tick.tick() => {
+                if out::reader_gone() {
+                    break Some(READER_GONE);
+                }
                 let busy = st.busy().await?;
                 st.started |= busy;
                 if busy || !rx.is_empty() {
@@ -706,6 +727,9 @@ async fn drive(
                 }
             }
             code = &mut sig => break Some(code),
+        }
+        if st.reader_gone()? {
+            break Some(READER_GONE);
         }
     };
     if code.is_some() {
@@ -733,7 +757,7 @@ async fn run_exec(runtime: &crate::Running, o: &Opts, text: String) -> Result<u8
     let (mut st, mut rx) = open(runtime, o, false).await?;
     let sid = st.sid.clone();
     let res = drive(&runtime.kernel, &mut st, &mut rx, text).await;
-    eprintln!("plasma -s {sid}");
+    errln!("plasma -s {sid}");
     if let Some(code) = res? {
         return Ok(code);
     }
@@ -748,12 +772,10 @@ async fn run_exec(runtime: &crate::Running, o: &Opts, text: String) -> Result<u8
         None => return Err(format!("no recorded outcome; check plasma -s {sid}")),
     };
     if o.json {
-        println!(
-            "{}",
-            json!({ "type": "run.finished", "sessionID": sid, "outcome": label })
-        );
+        let line = json!({ "type": "run.finished", "sessionID": sid, "outcome": label });
+        st.out(&format!("{line}\n"));
     }
-    Ok(code)
+    Ok(if st.reader_gone()? { READER_GONE } else { code })
 }
 
 pub const ASK_USAGE: &str = "usage: plasma ask [--model <m>] [--max-chars <n>] [--json-schema <json|path>] [--mcp] <prompt>";
@@ -796,7 +818,8 @@ async fn run_ask(
         }
         let outcome = st.client.session(&st.sid).await.map_err(err)?.outcome;
         if outcome == Some(SessionOutcome::Failed) {
-            return Err(format!("the turn failed; see plasma -s {}", st.sid));
+            let why = st.failure.map(|e| format!(": {e}")).unwrap_or_default();
+            return Err(format!("the turn failed{why}; see plasma -s {}", st.sid));
         }
         if outcome.is_none() {
             return Err(format!("no recorded outcome; check plasma -s {}", st.sid));
@@ -806,8 +829,8 @@ async fn run_ask(
         }
         let problem = match check(st.reply.trim(), o.max_chars, schema) {
             Ok(out) => {
-                println!("{out}");
-                return Ok(0);
+                st.out(&format!("{out}\n"));
+                return Ok(if st.reader_gone()? { READER_GONE } else { 0 });
             }
             Err(e) => e,
         };
@@ -1087,6 +1110,8 @@ mod tests {
             quiet: true,
             reply: String::new(),
             shown: Shown::default(),
+            failure: None,
+            lost: None,
         };
         let ev = |event_type: &str, data: Value| Event {
             id: "e1".to_owned(),

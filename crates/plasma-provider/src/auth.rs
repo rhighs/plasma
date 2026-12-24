@@ -12,9 +12,10 @@ pub fn save_key(cred_dir: &Path, provider: &str, key: &str) -> Result<(), Error>
     write_atomic_private(&cred_dir.join(provider), key.trim().as_bytes())
 }
 
-pub fn logout_provider(cred_dir: &Path, provider: &str) -> Result<(), Error> {
-    remove_if_exists(&cred_dir.join(provider))?;
-    remove_if_exists(&cred_dir.join(format!("{provider}.toml")))
+pub fn logout_provider(cred_dir: &Path, provider: &str) -> Result<bool, Error> {
+    let key = remove_if_exists(&cred_dir.join(provider))?;
+    let login = remove_if_exists(&cred_dir.join(format!("{provider}.toml")))?;
+    Ok(key || login)
 }
 
 pub fn key(provider: &Provider, cred_dir: &Path) -> Result<Option<Key>, Error> {
@@ -45,10 +46,11 @@ pub fn key(provider: &Provider, cred_dir: &Path) -> Result<Option<Key>, Error> {
         })
 }
 
-fn remove_if_exists(p: &Path) -> Result<(), Error> {
+fn remove_if_exists(p: &Path) -> Result<bool, Error> {
     match std::fs::remove_file(p) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(io(p, e)),
-        _ => Ok(()),
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(io(p, e)),
     }
 }
 

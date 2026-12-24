@@ -9,12 +9,15 @@ use plasma_kernel::{Buffer, Kernel, Provider as SearchProvider, Search, Web};
 use plasma_provider::{Effort, Provider};
 use serde::Deserialize;
 
+use crate::out::{errln, outln};
+
 mod acp;
 mod diagnostics;
 mod flags;
 mod help;
 mod keys;
 mod mcp;
+mod out;
 mod paint;
 mod run;
 mod sandbox;
@@ -28,7 +31,7 @@ fn main() -> ExitCode {
     if let Some(result) = help::request(&args, VERSION) {
         return match result {
             Ok(text) => {
-                print!("{text}");
+                out::emit(text.as_bytes());
                 ExitCode::SUCCESS
             }
             Err(e) => fail(&e),
@@ -48,7 +51,7 @@ fn main() -> ExitCode {
                 if let Some(extra) = args.get(1) {
                     return Err(format!("unknown argument `{extra}`; see plasma --help"));
                 }
-                println!("plasma {VERSION}");
+                outln!("plasma {VERSION}");
                 Ok(0)
             }
             Some("sandbox") => sandbox::exec(&args[1..]).await,
@@ -95,7 +98,7 @@ fn main() -> ExitCode {
 }
 
 fn fail(msg: &str) -> ExitCode {
-    eprintln!("{} {msg}", paint::Paint::stderr().red("plasma:"));
+    errln!("{} {msg}", paint::Paint::stderr().red("plasma:"));
     ExitCode::FAILURE
 }
 
@@ -787,8 +790,8 @@ fn init() -> Result<u8, String> {
     }
     std::fs::create_dir_all(".plasma").map_err(|e| e.to_string())?;
     std::fs::write(file, INIT).map_err(|e| format!("{}: {e}", file.display()))?;
-    println!("created {}", file.display());
-    println!("add SYSTEM.md or APPEND.md next to it to change the system prompt");
+    outln!("created {}", file.display());
+    outln!("add SYSTEM.md or APPEND.md next to it to change the system prompt");
     Ok(0)
 }
 
@@ -821,12 +824,12 @@ fn config(args: &[String]) -> Result<u8, String> {
     let env = plasma_kernel::prompt::Env::detect(Path::new(&l.dir))?;
     let system = plasma_kernel::prompt::build(&env);
     if show_prompt {
-        println!("{system}");
+        outln!("{system}");
         return Ok(0);
     }
     let root = plasma_kernel::prompt::root(Path::new(&l.dir));
     let p = paint::Paint::stdout();
-    let row = |label: &str, val: String| println!("{} {val}", p.bold(&format!("{label:<10}")));
+    let row = |label: &str, val: String| outln!("{} {val}", p.bold(&format!("{label:<10}")));
     row("project", root.display().to_string());
     row(
         "model",
@@ -859,9 +862,9 @@ fn config(args: &[String]) -> Result<u8, String> {
             plasma_kernel::prompt::estimate(&plasma_kernel::prompt::prefix(&system, &l.web))
         ),
     );
-    println!("{}", p.bold("layers (outermost first):"));
+    outln!("{}", p.bold("layers (outermost first):"));
     if l.layers.is_empty() {
-        println!(
+        outln!(
             "  {}",
             p.dim("none: run `plasma init` here or in ~ to create one")
         );
@@ -872,15 +875,15 @@ fn config(args: &[String]) -> Result<u8, String> {
             .filter(|f| d.join(f).exists())
             .collect();
         if found.is_empty() {
-            println!("  {}", d.display());
+            outln!("  {}", d.display());
         } else {
-            println!("  {}  {}", d.display(), p.dim(&found.join(" ")));
+            outln!("  {}  {}", d.display(), p.dim(&found.join(" ")));
         }
     }
     let agents = root.join("AGENTS.md");
     let agents = agents.is_file().then_some(agents);
     if let Some(path) = agents {
-        println!("{} {}", p.bold("instructions"), path.display());
+        outln!("{} {}", p.bold("instructions"), path.display());
     }
     for path in &env.skipped {
         row("warning", p.yellow(&skipped_text(path)));
@@ -941,7 +944,7 @@ fn start_with_recovery(l: &Loaded, recover: bool) -> Result<Running, String> {
     diagnostics::init(plasma_tui::logging::Logger::init());
     let kernel = Kernel::open(&l.paths.data, cfg).map_err(|e| e.to_string())?;
     for warning in kernel.store_warnings() {
-        eprintln!("{} {warning}", paint::Paint::stderr().yellow("warning:"));
+        errln!("{} {warning}", paint::Paint::stderr().yellow("warning:"));
     }
     let local = Local::new(
         kernel.clone(),
@@ -954,19 +957,24 @@ fn start_with_recovery(l: &Loaded, recover: bool) -> Result<Running, String> {
     Ok(Running { kernel, local })
 }
 
-async fn run(args: &[String]) -> Result<u8, String> {
+fn launch_args(args: &[String]) -> Result<plasma_tui::wiring::LaunchArgs, String> {
     let mut launch = plasma_tui::wiring::LaunchArgs::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
-        match a.as_str() {
-            "-c" | "--continue" => launch.continue_session = true,
-            "-s" | "--session" => {
-                launch.session_id = Some(it.next().ok_or("--session needs an id")?.clone());
+        match flags::split_flag(a, &[]) {
+            ("-c" | "--continue", None) => launch.continue_session = true,
+            (k @ ("-s" | "--session"), inline) => {
+                launch.session_id = Some(flags::val(k, inline, &mut it, None)?);
             }
-            "--inline" => launch.screen = Some("inline".into()),
-            other => return Err(format!("unknown argument `{other}`; see plasma --help")),
+            ("--inline", None) => launch.screen = Some("inline".into()),
+            _ => return Err(format!("unknown argument `{a}`; see plasma --help")),
         }
     }
+    Ok(launch)
+}
+
+async fn run(args: &[String]) -> Result<u8, String> {
+    let mut launch = launch_args(args)?;
     let l = load()?;
     launch.directory = Some(l.dir.clone());
     launch.data_dir = Some(l.paths.data.clone());
@@ -1006,7 +1014,7 @@ fn login(args: &[String]) -> Result<u8, String> {
         return Err("no key given".into());
     }
     plasma_provider::save_key(&l.paths.creds(), provider, &key).map_err(|e| e.to_string())?;
-    println!("logged in to {provider}");
+    outln!("logged in to {provider}");
     Ok(0)
 }
 
@@ -1024,15 +1032,17 @@ fn logout(args: &[String]) -> Result<u8, String> {
     {
         return Err(format!("no provider named {provider}"));
     }
-    plasma_provider::logout_provider(&creds, provider).map_err(|e| e.to_string())?;
-    println!("logged out of {provider}");
+    if !plasma_provider::logout_provider(&creds, provider).map_err(|e| e.to_string())? {
+        return Err(format!("no saved login for {provider}"));
+    }
+    outln!("logged out of {provider}");
     Ok(0)
 }
 
 async fn doctor() -> Result<u8, String> {
     let l = load()?;
     let p = paint::Paint::stdout();
-    let row = |label: &str, val: String| println!("{} {val}", p.bold(&format!("{label:<10}")));
+    let row = |label: &str, val: String| outln!("{} {val}", p.bold(&format!("{label:<10}")));
     row("plasma", VERSION.to_owned());
     row("data", l.paths.data.display().to_string());
     row("config", l.paths.file().display().to_string());
@@ -1078,7 +1088,7 @@ async fn doctor() -> Result<u8, String> {
         row("warning", p.yellow(&skipped_text(path)));
     }
     let mcp_ok = mcp_status(&l).await?;
-    println!("{}", p.bold("providers:"));
+    outln!("{}", p.bold("providers:"));
     for c in &l.providers {
         let source = if l.configured_providers.contains(&c.name) {
             "config"
@@ -1090,7 +1100,7 @@ async fn doctor() -> Result<u8, String> {
             Ok(None) => p.dim("no key needed"),
             Err(_) => p.yellow("no key"),
         };
-        println!(
+        outln!(
             "  {} {} {} {} {auth} {}",
             p.bold(&format!("{:<18}", c.name)),
             p.dim(&format!("{:<7}", source)),
@@ -1126,7 +1136,7 @@ async fn effort_status(l: &Loaded, model: Option<&str>) {
         .await;
     }
     let lv = provider.levels(id);
-    println!("{}", p.bold("effort:"));
+    outln!("{}", p.bold("effort:"));
     let text = if lv.efforts.is_empty() {
         p.yellow(
             "none; declare [[providers.<name>.models]] efforts in config.toml or set discovery",
@@ -1144,7 +1154,7 @@ async fn effort_status(l: &Loaded, model: Option<&str>) {
             .collect::<Vec<_>>()
             .join(", ")
     };
-    println!(
+    outln!(
         "  {} {} {}",
         p.bold(&format!("{name}/{id}")),
         text,
@@ -1164,11 +1174,13 @@ async fn mcp_status(l: &Loaded) -> Result<bool, String> {
         Some(l.paths.creds()),
     );
     servers.settled(Duration::from_secs(30)).await;
+    let status = servers.status();
+    servers.shutdown().await;
     let p = paint::Paint::stdout();
-    println!("{}", p.bold("mcp:"));
+    outln!("{}", p.bold("mcp:"));
     let mut total = 0;
     let mut ok = true;
-    for s in servers.status() {
+    for s in status {
         total += s.tokens;
         let name = p.bold(&format!("{:<18}", s.name));
         let err = s.error.as_deref().or(match s.state {
@@ -1180,7 +1192,7 @@ async fn mcp_status(l: &Loaded) -> Result<bool, String> {
         match err {
             Some(e) => {
                 ok = false;
-                println!("  {name} {}", p.red(&format!("failed: {e}")));
+                outln!("  {name} {}", p.red(&format!("failed: {e}")));
             }
             None => {
                 let rev = if s.protocol.is_empty() {
@@ -1188,7 +1200,7 @@ async fn mcp_status(l: &Loaded) -> Result<bool, String> {
                 } else {
                     format!(", MCP {}", s.protocol)
                 };
-                println!(
+                outln!(
                     "  {name} {} tools, {}",
                     s.tools,
                     p.dim(&format!("~{} tokens in every request{rev}", s.tokens))
@@ -1196,12 +1208,11 @@ async fn mcp_status(l: &Loaded) -> Result<bool, String> {
             }
         }
     }
-    println!(
+    outln!(
         "  {} {}",
         p.bold(&format!("{:<18}", "total")),
         p.dim(&format!("~{total} tokens added to the prefix"))
     );
-    servers.shutdown().await;
     Ok(ok)
 }
 
@@ -1367,5 +1378,34 @@ mod config_tests {
         assert!(validate("[web.search]\nunknown = true\n").is_err());
         assert!(validate("[web.search]\nprovider = 123\n").is_err());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use super::launch_args;
+
+    fn session(args: &[&str]) -> Result<Option<String>, String> {
+        let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        launch_args(&args).map(|l| l.session_id)
+    }
+
+    #[test]
+    fn the_session_flag_takes_an_inline_or_a_separate_value() {
+        for args in [
+            &["--session=ses_1"][..],
+            &["--session", "ses_1"],
+            &["-s", "ses_1"],
+        ] {
+            assert_eq!(session(args), Ok(Some("ses_1".to_owned())), "{args:?}");
+        }
+        assert_eq!(
+            session(&["--session="]),
+            Err("--session needs a non-empty value".to_owned())
+        );
+        assert_eq!(
+            session(&["--inline=x"]),
+            Err("unknown argument `--inline=x`; see plasma --help".to_owned())
+        );
     }
 }

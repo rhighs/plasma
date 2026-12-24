@@ -5,6 +5,7 @@ use std::fs::{self, File};
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
+use crate::out::{self, outln};
 use crate::paint::Paint;
 use interrupt::Interrupt;
 use plasma_kernel::local::{Local, Opts};
@@ -505,7 +506,7 @@ fn forget(dir: &Path, notice: &str, yes: bool, done: &str) -> Result<u8> {
         return Ok(code);
     }
     remove_record(dir)?;
-    println!("{done}");
+    outln!("{done}");
     Ok(0)
 }
 
@@ -822,7 +823,7 @@ async fn manage(op: &str, id: &str, yes: bool, registry: &Path) -> Result<u8> {
     let Some(runner) = rec.runner.clone() else {
         let notice = recover(&rec);
         if op == "status" {
-            println!("{notice}");
+            outln!("{notice}");
             return Ok(0);
         }
         if op != "discard" {
@@ -851,7 +852,7 @@ async fn manage(op: &str, id: &str, yes: bool, registry: &Path) -> Result<u8> {
             return Ok(code);
         }
         discard(&dir, id, r)?;
-        println!("Discarded sandbox {id}.");
+        outln!("Discarded sandbox {id}.");
         return Ok(0);
     }
     if op == "resume" {
@@ -859,10 +860,7 @@ async fn manage(op: &str, id: &str, yes: bool, registry: &Path) -> Result<u8> {
     }
     r.validate_for(id)?;
     if op == "status" {
-        print!(
-            "{}",
-            format_status(id, &rec, r, r.running()?, Paint::stdout())
-        );
+        out::emit(format_status(id, &rec, r, r.running()?, Paint::stdout()).as_bytes());
         return Ok(0);
     }
     let interrupt = Interrupt::arm()?;
@@ -906,11 +904,13 @@ async fn manage(op: &str, id: &str, yes: bool, registry: &Path) -> Result<u8> {
     drop(status);
     interrupt.wait(false)?;
     if op == "diff" {
-        show_patch(&patch, io::stdout().lock(), io::stdout().is_terminal())?;
+        let mut buf = Vec::new();
+        show_patch(&patch, &mut buf, io::stdout().is_terminal())?;
+        out::emit(&buf);
         return Ok(0);
     }
     if patch.is_empty() {
-        println!("No changes.");
+        outln!("No changes.");
         return Ok(0);
     }
     if !yes && io::stderr().is_terminal() {
@@ -927,7 +927,7 @@ async fn manage(op: &str, id: &str, yes: bool, registry: &Path) -> Result<u8> {
         return Ok(code);
     }
     workspace::apply(verify_target(&rec)?, &patch)?;
-    println!("Applied.");
+    outln!("Applied.");
     Ok(0)
 }
 
@@ -943,7 +943,7 @@ pub(super) async fn exec(args: &[String]) -> Result<u8> {
             let tty = io::stdout().is_terminal();
             if !data.join("sandboxes").try_exists().map_err(err)? {
                 if tty {
-                    println!(
+                    outln!(
                         "{}",
                         p.dim("No sandboxes. Start one with `plasma sandbox`.")
                     );
@@ -961,7 +961,7 @@ pub(super) async fn exec(args: &[String]) -> Result<u8> {
             ids.sort();
             if ids.is_empty() {
                 if tty {
-                    println!(
+                    outln!(
                         "{}",
                         p.dim("No sandboxes. Start one with `plasma sandbox`.")
                     );
@@ -983,9 +983,9 @@ pub(super) async fn exec(args: &[String]) -> Result<u8> {
                     } else {
                         source
                     };
-                    println!("{}  {phase}  {source}", p.bold(&r.id));
+                    outln!("{}  {phase}  {source}", p.bold(&r.id));
                 } else {
-                    println!("{}\t{}\t{}", r.id, r.phase.as_str(), source);
+                    outln!("{}\t{}\t{}", r.id, r.phase.as_str(), source);
                 }
             }
             Ok(0)

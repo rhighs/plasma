@@ -248,6 +248,14 @@ fn page(name: &str) -> Option<Page> {
                 (
                     "Options",
                     &[
+                        ("--url <url>", "Address of a remote server"),
+                        (
+                            "--header 'Name: value'",
+                            "HTTP header for --url; repeatable",
+                        ),
+                        ("--command <cmd>", "Program that runs a local server"),
+                        ("--arg <arg>", "Argument for --command; repeatable"),
+                        ("--env NAME=value", "Variable for --command; repeatable"),
                         ("--global, --project", "Config layer to write"),
                         ("--tools a,b", "Allowed tools"),
                         ("--timeout-s <n>", "Call timeout in seconds"),
@@ -342,14 +350,7 @@ fn takes_value(cmd: Option<&str>, flag: &str) -> bool {
         ),
         Some("mcp") => matches!(
             flag,
-            "--url"
-                | "--command"
-                | "--arg"
-                | "--tools"
-                | "--timeout-s"
-                | "--header"
-                | "--env"
-                | "--from"
+            "--url" | "--command" | "--arg" | "--tools" | "--timeout-s" | "--header" | "--env"
         ),
         None => matches!(flag, "-s" | "--session"),
         _ => false,

@@ -70,6 +70,14 @@ fn all_help_pages_satisfy_layout_sections_and_clean_state() -> R {
         .map(|(_, s)| s.as_str())
         .ok_or("missing mcp help")?;
     assert_eq!(text(&env, &["help", "mcp"])?, mcp_help);
+    for flag in ["--url", "--header", "--command", "--arg", "--env"] {
+        assert!(
+            mcp_help
+                .lines()
+                .any(|l| l.split_whitespace().next() == Some(flag)),
+            "mcp --help: missing {flag}"
+        );
+    }
     let run_help = pages
         .iter()
         .find(|(c, _)| *c == "run")

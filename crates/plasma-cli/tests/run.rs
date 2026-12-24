@@ -31,6 +31,7 @@ enum Step {
     Text(&'static str),
     Burst(Vec<String>),
     Tool(&'static str, String),
+    Stall(&'static str),
     Fail,
     FailMidStream,
 }
@@ -255,6 +256,13 @@ fn answer(mut conn: TcpStream, steps: &Mutex<Vec<Step>>, calls: &AtomicUsize) ->
                 chunk(json!({"choices":[{"index":0,"delta":{"content":t}}]})).as_bytes(),
             )?;
             conn.write_all(finish("stop").as_bytes())?;
+        }
+        Step::Stall(t) => {
+            conn.write_all(
+                chunk(json!({"choices":[{"index":0,"delta":{"content":t}}]})).as_bytes(),
+            )?;
+            conn.read_to_end(&mut buf)?;
+            return Ok(());
         }
         Step::Burst(parts) => {
             let body: String = parts
@@ -653,5 +661,123 @@ fn a_damaged_index_is_named_on_stderr_and_the_session_continues() -> R {
         err(&next)
     );
     assert_eq!(resume_line(&next)?, resume_line(&first)?);
+    Ok(())
+}
+
+#[cfg(unix)]
+fn pid_alive(pid: &str) -> bool {
+    Command::new("kill")
+        .args(["-0", pid])
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+#[cfg(unix)]
+fn assert_stops_when_the_reader_leaves(child: Child, reader: impl Read, case: &str) -> R<Output> {
+    let mut p = Proc(child);
+    let left = Instant::now();
+    drop(reader);
+    while p.0.try_wait()?.is_none() {
+        assert!(
+            left.elapsed() < Duration::from_secs(5),
+            "{case} kept running"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let o = collect(&mut p.0)?;
+    assert_eq!(o.status.code(), Some(141), "{case}: {}", err(&o));
+    assert!(!err(&o).contains("panicked"), "{case}: {}", err(&o));
+    Ok(o)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_closed_reader_stops_a_turn_whose_provider_is_silent() -> R {
+    for (command, args) in [
+        ("run", &["go"][..]),
+        ("run", &["--json", "go"]),
+        ("ask", &["go"]),
+    ] {
+        let case = format!("{command} {args:?}");
+        let fake = provider(vec![Step::Stall("partial")])?;
+        let env = Env::new(&fake)?;
+        let mut child = env.cmd(command, args).spawn()?;
+        let mut stdout = child.stdout.take().ok_or("no stdout")?;
+        if command == "run" {
+            let mut seen = Vec::new();
+            while !String::from_utf8_lossy(&seen).contains("partial") {
+                let mut buf = [0; 4096];
+                let n = stdout.read(&mut buf)?;
+                assert!(n > 0, "{case} ended early");
+                seen.extend_from_slice(&buf[..n]);
+            }
+        } else {
+            let end = Instant::now() + Duration::from_secs(90);
+            while fake.calls.load(Ordering::SeqCst) == 0 && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        assert_stops_when_the_reader_leaves(child, stdout, &case)?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_closed_reader_stops_the_running_shell_tool() -> R {
+    for (args, merged) in [
+        (&["go"][..], false),
+        (&["--json", "go"], false),
+        (&["go"], true),
+    ] {
+        let case = format!("run {args:?} merged={merged}");
+        let shell = json!({ "command": "echo $$ > pid.tmp; mv pid.tmp pid; exec sleep 60" });
+        let fake = provider(vec![Step::Tool("shell", shell.to_string())])?;
+        let env = Env::new(&fake)?;
+        let (reader, writer) = std::io::pipe()?;
+        let mut cmd = env.cmd("run", args);
+        if merged {
+            cmd.stderr(writer.try_clone()?);
+        }
+        let child = cmd.stdout(writer).spawn()?;
+        drop(cmd);
+        let pidfile = env.test.home().join("w/pid");
+        let end = Instant::now() + Duration::from_secs(90);
+        while !pidfile.exists() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let pid = std::fs::read_to_string(&pidfile)?.trim().to_owned();
+        assert_stops_when_the_reader_leaves(child, reader, &case)?;
+        assert!(!pid_alive(&pid), "{case}: shell {pid} leaked");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_discarded_stdout_does_not_stop_the_turn() -> R {
+    let fake = provider(vec![Step::Text("hello")])?;
+    let env = Env::new(&fake)?;
+    for args in [&["go"][..], &["--json", "go"]] {
+        let o = env.cmd("run", args).stdout(Stdio::null()).output()?;
+        assert_eq!(o.status.code(), Some(0), "{args:?}: {}", err(&o));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_failed_ask_prints_the_providers_error_and_the_resume_hint() -> R {
+    let fake = provider(vec![Step::Fail])?;
+    let env = Env::new(&fake)?;
+    let o = env.invoke("ask", &["go"])?;
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+    assert!(o.stdout.is_empty(), "{}", out(&o));
+    assert!(
+        err(&o).contains(
+            "the turn failed: provider returned HTTP 400 (invalid_request_error); see plasma -s "
+        ),
+        "{}",
+        err(&o)
+    );
     Ok(())
 }
