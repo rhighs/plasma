@@ -18,6 +18,7 @@ use agent_client_protocol_schema::v2::{
     SessionListCursor, SessionUpdate, SetSessionConfigOptionRequest,
     SetSessionConfigOptionResponse, StateUpdate, UserMessage,
 };
+use plasma_kernel::local::is_archived;
 use plasma_kernel::todo::TodoItem;
 use plasma_kernel::{Admission, Error as KernelError, Kernel, NewSession, kind};
 use serde::de::DeserializeOwned;
@@ -504,7 +505,7 @@ impl<W: AsyncWrite + Unpin + Send + 'static> Server<W> {
         let reader = self.kernel.reader().await.map_err(map_kernel_error)?;
         let mut sessions = reader.sessions().map_err(map_store_error)?.val;
 
-        sessions.retain(|s| s.parent_id.is_none());
+        sessions.retain(|s| s.parent_id.is_none() && !is_archived(s));
         if let Some(filter_cwd) = &req.cwd {
             sessions.retain(|s| same_dir(&filter_cwd.0, Path::new(&s.directory)));
         }

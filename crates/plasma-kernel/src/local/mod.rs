@@ -1184,7 +1184,7 @@ fn has_request(e: &plasma_store::Event, rid: &str) -> bool {
     e.data.get("request_id").and_then(Value::as_str) == Some(rid)
 }
 
-fn is_archived(s: &plasma_store::Session) -> bool {
+pub fn is_archived(s: &plasma_store::Session) -> bool {
     s.metadata
         .as_ref()
         .and_then(|m| m.get("archived"))

@@ -1679,3 +1679,31 @@ async fn an_image_prompt_block_reaches_the_provider_as_an_image() -> TestResult 
     h.shutdown().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn an_archived_session_is_unlisted_and_still_resumes_by_id() -> TestResult {
+    let mut h = AcpHarness::start(Vec::new()).await?;
+    let archived = new_session(&mut h).await?;
+    let cwd = h.cwd();
+    let (resp, _) = h.call(3, "session/new", json!({ "cwd": cwd })).await?;
+    let open: NewSessionResponse = serde_json::from_value(resp["result"].clone())?;
+    h.kernel
+        .set_metadata(&archived, json!({ "archived": true }))
+        .await?;
+
+    let (resp, _) = h.call(4, "session/list", json!({ "cwd": cwd })).await?;
+    let listed: ListSessionsResponse = serde_json::from_value(resp["result"].clone())?;
+    let ids: Vec<_> = listed.sessions.iter().map(|s| &s.session_id).collect();
+    assert_eq!(ids, [&open.session_id]);
+
+    let (resp, _) = h
+        .call(
+            5,
+            "session/resume",
+            json!({ "sessionId": archived, "cwd": cwd }),
+        )
+        .await?;
+    assert!(resp.get("error").is_none(), "{resp}");
+    h.shutdown().await;
+    Ok(())
+}
