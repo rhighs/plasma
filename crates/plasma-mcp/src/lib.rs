@@ -12,10 +12,11 @@ mod tools;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use tokio::sync::futures::Notified;
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -262,9 +263,28 @@ impl fmt::Display for CallError {
 
 impl std::error::Error for CallError {}
 
+#[derive(Default)]
+struct Changed {
+    waiters: Notify,
+    hook: OnceLock<Box<dyn Fn() + Send + Sync>>,
+}
+
+impl Changed {
+    fn notify_waiters(&self) {
+        self.waiters.notify_waiters();
+        if let Some(hook) = self.hook.get() {
+            hook();
+        }
+    }
+
+    fn notified(&self) -> Notified<'_> {
+        self.waiters.notified()
+    }
+}
+
 pub struct Servers {
     entries: RwLock<Vec<Arc<Entry>>>,
-    changed: Arc<Notify>,
+    changed: Arc<Changed>,
     http: reqwest::Client,
     cwd: PathBuf,
     creds: Option<PathBuf>,
@@ -310,7 +330,7 @@ impl Servers {
         let entries = cfgs.into_iter().map(entry).collect();
         let this = Self {
             entries: RwLock::new(entries),
-            changed: Arc::new(Notify::new()),
+            changed: Arc::default(),
             http: http.clone(),
             cwd,
             creds,
@@ -323,6 +343,10 @@ impl Servers {
             }
         }
         this
+    }
+
+    pub fn on_change(&self, hook: impl Fn() + Send + Sync + 'static) {
+        let _ = self.changed.hook.set(Box::new(hook));
     }
 
     pub fn ensure_started(&self) {
@@ -984,7 +1008,7 @@ fn clear_link(e: &Entry, link: &Arc<Link>) -> bool {
 fn transition_if_current(
     e: &Entry,
     link: &Arc<Link>,
-    changed: &Notify,
+    changed: &Changed,
     next: State,
 ) -> Option<Option<JoinHandle<()>>> {
     let mut task_slot = e.task.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1020,7 +1044,7 @@ fn reconnect(
     e: &Arc<Entry>,
     http: reqwest::Client,
     cwd: PathBuf,
-    changed: Arc<Notify>,
+    changed: Arc<Changed>,
     wait: Duration,
 ) {
     let task = tokio::spawn({
@@ -1047,7 +1071,7 @@ fn stop_login(e: &Entry) {
     }
 }
 
-fn denied(e: &Entry, changed: &Notify, f: Fail) {
+fn denied(e: &Entry, changed: &Changed, f: Fail) {
     match f {
         Fail::Auth(challenge) => {
             *e.state() = State::NeedsAuth {
@@ -1060,12 +1084,12 @@ fn denied(e: &Entry, changed: &Notify, f: Fail) {
     }
 }
 
-fn fail(e: &Entry, changed: &Notify, why: String) {
+fn fail(e: &Entry, changed: &Changed, why: String) {
     *e.state() = State::Failed(why);
     changed.notify_waiters();
 }
 
-async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Arc<Notify>) {
+async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Arc<Changed>) {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let wire = match &e.cfg.transport {
         Transport::Stdio {
@@ -1182,7 +1206,7 @@ async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Ar
 async fn relist(
     e: &Entry,
     link: &Arc<Link>,
-    changed: &Notify,
+    changed: &Changed,
     cancel: &CancellationToken,
 ) -> Result<(), Fail> {
     let raw = list(link, e.cfg.timeout, cancel).await?;

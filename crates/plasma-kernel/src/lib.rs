@@ -155,6 +155,7 @@ pub mod kind {
     pub const REQUEST_RESOLVED: &str = "request.resolved";
     pub const PART_DELTA: &str = "part.delta";
     pub const MCP_FAILED: &str = "mcp.failed";
+    pub const MCP_CHANGED: &str = "mcp.changed";
     pub const TASK_UPDATED: &str = "task.updated";
     pub const TASK_NOTIFIED: &str = "task.notified";
     pub const BOARD_POSTED: &str = "board.posted";
@@ -650,6 +651,18 @@ impl Kernel {
         } else {
             plasma_mcp::Servers::start_with(cfg.mcp.clone(), &http, cwd, creds)
         };
+        {
+            let bus = bus.clone();
+            let head = Arc::clone(&head);
+            mcp.on_change(move || {
+                let _ = bus.send(Signal::Live {
+                    after: head.load(Ordering::Acquire),
+                    session_id: String::new(),
+                    kind: kind::MCP_CHANGED,
+                    data: json!({}),
+                });
+            });
+        }
         let env_cap = sandbox
             .as_ref()
             .and_then(|sb| sb.daemon_cap)

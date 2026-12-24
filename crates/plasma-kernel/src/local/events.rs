@@ -444,7 +444,10 @@ impl Translator {
     }
 
     fn live(&mut self, sid: &str, k: &str, d: &Value) -> Vec<Out> {
-        if k == crate::ACTIVITY || k == kind::RESOURCES_UPDATED {
+        if matches!(
+            k,
+            crate::ACTIVITY | kind::RESOURCES_UPDATED | kind::MCP_CHANGED
+        ) {
             return vec![Out {
                 seq: None,
                 event: envelope(&unique("live"), k, now(), d.clone(), None),

@@ -1854,15 +1854,23 @@ async fn anthropic_and_google_offer_only_an_api_key() -> Test {
 }
 
 async fn mcp_fake() -> Result<String, Box<dyn std::error::Error>> {
+    let open = CancellationToken::new();
+    open.cancel();
+    gated_mcp_fake(open).await
+}
+
+async fn gated_mcp_fake(open: CancellationToken) -> Result<String, Box<dyn std::error::Error>> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}/mcp", listener.local_addr()?);
     tokio::spawn(async move {
         while let Ok((mut sock, _)) = listener.accept().await {
+            let open = open.clone();
             tokio::spawn(async move {
                 let Some(body) = read_request(&mut sock).await else {
                     return;
                 };
                 let req: Value = serde_json::from_str(&body).unwrap_or_default();
+                open.cancelled().await;
                 let result = match req["method"].as_str().unwrap_or("") {
                     "initialize" => Some(json!({
                         "protocolVersion": "2025-11-25",
@@ -1893,6 +1901,35 @@ async fn mcp_fake() -> Result<String, Box<dyn std::error::Error>> {
         }
     });
     Ok(url)
+}
+
+#[tokio::test]
+async fn an_mcp_server_that_connects_later_is_announced() -> Test {
+    let open = CancellationToken::new();
+    let url = gated_mcp_fake(open.clone()).await?;
+    let h = Harness::start_with(vec![], |c| {
+        c.mcp.push(plasma_mcp::ServerCfg {
+            name: "ping".into(),
+            transport: plasma_mcp::Transport::Http {
+                url,
+                headers: Vec::new(),
+                oauth: None,
+            },
+            tools: None,
+            timeout: Duration::from_secs(10),
+            instructions: false,
+        });
+    })
+    .await?;
+    let mut ev = h.events().await?;
+    let rows = h.client.mcp_servers(None).await?;
+    assert_eq!(rows[0].status.status, "pending");
+    open.cancel();
+    until(&mut ev, "mcp.changed").await?;
+    let rows = h.client.mcp_servers(None).await?;
+    assert_eq!(rows[0].status.status, "connected");
+    h.shutdown().await;
+    Ok(())
 }
 
 async fn mcp_rows(

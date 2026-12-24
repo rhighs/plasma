@@ -182,6 +182,7 @@ Inside the TUI, `/mcp` manages servers live:
 - `enter` connects or disconnects a server immediately (disconnecting stops its stdio process and removes its tools on the next turn).
 - `a` adds a server, `e` edits, `d` deletes (`y` confirms), `l` starts OAuth login, `x` logs out, and `r` reloads config.
 - When no servers are configured, `/mcp` offers the add action directly.
+- While the list is open, rows update on their own when a server connects, fails or finishes a login.
 
 ### Memory via MCP
 
