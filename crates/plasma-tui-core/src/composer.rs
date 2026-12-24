@@ -609,6 +609,7 @@ pub struct Snapshot {
 pub struct Composer {
     editor: Editor,
     drafts: BTreeMap<String, (Snapshot, Option<String>)>,
+    home_draft: Option<Snapshot>,
     revision: u64,
     rollback: Option<(String, u64)>,
     histories: BTreeMap<String, Vec<Draft>>,
@@ -798,7 +799,7 @@ impl Composer {
         if self.session.as_deref() == Some(session_id) {
             return;
         }
-        self.deselect();
+        self.stash_draft();
         self.revision += 1;
         self.session = Some(session_id.to_string());
         self.editor.history = self.histories.remove(session_id).unwrap_or_default();
@@ -812,6 +813,17 @@ impl Composer {
     }
 
     pub fn deselect(&mut self) {
+        self.stash_draft();
+        if let Some(draft) = self.home_draft.take() {
+            self.restore_snapshot(draft);
+        }
+    }
+
+    pub(crate) fn set_home_draft(&mut self, draft: Snapshot) {
+        self.home_draft = Some(draft);
+    }
+
+    fn stash_draft(&mut self) {
         let Some(current) = self.session.take() else {
             return;
         };
@@ -868,9 +880,14 @@ impl Composer {
         Some(text)
     }
 
-    pub fn submit_text(&mut self, session_id: &str, text: String) -> Submitted {
-        let files = mentioned(&self.picked, &text);
-        if !files.is_empty() {
+    pub fn submit_text(
+        &mut self,
+        session_id: &str,
+        text: String,
+        picked: &[(String, String)],
+    ) -> Submitted {
+        let files = mentioned(picked, &text);
+        if !files.is_empty() && self.session.as_deref() == Some(session_id) {
             self.revision += 1;
             self.rollback = None;
             self.picked

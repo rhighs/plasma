@@ -1,6 +1,6 @@
-use crate::app::{AppState, Notice};
+use crate::app::{AppState, Creating, Notice};
 use crate::commands::{self, CommandSpec, Scope};
-use crate::composer::{is_known_command, is_known_skill, slash_command};
+use crate::composer::{Editor, is_known_command, is_known_skill, slash_command};
 use crate::goal::{self, GoalCommand};
 use crate::msg::Effect;
 use crate::overlay::Overlay;
@@ -126,7 +126,13 @@ fn server_command(state: &mut AppState, name: String, text: String) -> Vec<Effec
     } else {
         format!("/{name} {text}")
     };
-    state.creating = Some(line.clone());
+    let mut editor = Editor::default();
+    editor.set_text(line.as_str());
+    state.creating = Some(Creating {
+        intent: state.composer.delivery(),
+        since: state.connection.now(),
+        draft: editor.draft().into(),
+    });
     vec![Effect::CreateSession {
         text: line,
         agent: None,
