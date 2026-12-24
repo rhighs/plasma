@@ -548,7 +548,7 @@ pub(crate) struct Runtime {
     renderer: Renderer,
     terminal: TerminalSession,
     theme: Theme,
-    client: Arc<Client>,
+    client: Client,
     location: Option<LocationQuery>,
     inbox: UnboundedReceiver<Msg>,
     inputs: UnboundedReceiver<Input>,
@@ -686,7 +686,6 @@ impl Runtime {
         let input_thread = Some(spawn_input(input_tx, Arc::clone(&input_stop), wake_rx));
         #[cfg(not(unix))]
         let input_thread = Some(spawn_input(input_tx, Arc::clone(&input_stop)));
-        let client = Arc::new(client);
         let mut effect_tasks = tokio::task::JoinSet::new();
         let queues = Queues::spawn(&client, &inbox_tx, &mut effect_tasks);
         let mut state = AppState {
@@ -3431,7 +3430,7 @@ struct Queues {
 
 impl Queues {
     fn spawn(
-        client: &Arc<Client>,
+        client: &Client,
         tx: &UnboundedSender<Msg>,
         tasks: &mut tokio::task::JoinSet<()>,
     ) -> Self {
@@ -3452,7 +3451,7 @@ impl Queues {
 }
 
 fn spawn_ordered(
-    client: Arc<Client>,
+    client: Client,
     tx: UnboundedSender<Msg>,
     tasks: &mut tokio::task::JoinSet<()>,
 ) -> OrderedSender {

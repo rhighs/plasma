@@ -40,7 +40,7 @@ impl RecordingBackend {
             calls: Vec::new(),
             responses: responses.into_iter().collect(),
         })));
-        (plasma_protocol::Client::new(backend.clone()), backend)
+        (Arc::new(backend.clone()), backend)
     }
 
     pub fn finish(self) -> Vec<Call> {

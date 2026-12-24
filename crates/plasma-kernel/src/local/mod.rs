@@ -66,7 +66,7 @@ impl Local {
     }
 
     pub fn client(&self) -> Client {
-        Client::new(self.clone())
+        Arc::new(self.clone())
     }
 
     pub fn events(&self) -> EventClient {

@@ -123,7 +123,7 @@ fn start(root: &Path) -> R<(Kernel, Local)> {
 struct Live {
     state: AppState,
     session: String,
-    client: Arc<Client>,
+    client: Client,
     events: EventClient,
     tx: UnboundedSender<Msg>,
     rx: UnboundedReceiver<Msg>,
@@ -131,7 +131,7 @@ struct Live {
 
 impl Live {
     async fn open(local: &Local) -> R<Self> {
-        let client = Arc::new(local.client());
+        let client = local.client();
         let session = client
             .create_session(&SessionCreateRequest::default())
             .await?
