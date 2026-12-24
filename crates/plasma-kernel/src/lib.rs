@@ -2061,6 +2061,14 @@ fn recover(
     let recovery = read.recovery()?;
     let mut queued = Vec::new();
     for s in read.sessions()?.val {
+        let rec = recovery.get(&s.id).copied().unwrap_or_default();
+        let idle = s.status != "running"
+            && !rec.last_turn_restarted
+            && (replay || !rec.has_pending_inputs)
+            && !(s.parent_id.is_none() && rec.has_pending_queue);
+        if idle && replay {
+            continue;
+        }
         if store.is_session_active(&s.id) {
             if !replay {
                 return Err(Error::Unavailable(
@@ -2069,12 +2077,7 @@ fn recover(
             }
             continue;
         }
-        let rec = recovery.get(&s.id).copied().unwrap_or_default();
-        if s.status != "running"
-            && !rec.last_turn_restarted
-            && (replay || !rec.has_pending_inputs)
-            && !(s.parent_id.is_none() && rec.has_pending_queue)
-        {
+        if idle {
             continue;
         }
         if !read.readable(&s.id)? {
