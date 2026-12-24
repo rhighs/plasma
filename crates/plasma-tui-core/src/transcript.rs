@@ -1,7 +1,6 @@
 use plasma_protocol::{
     AssistantMessage, CompactionMessage, CompactionState, FinishReason, ModelRef, RetryInfo,
-    SessionMessage, SessionOutcome, StructuredError, TaskStatus, TokenUsage, ToolContent,
-    ToolState,
+    SessionMessage, StructuredError, TaskStatus, TokenUsage, ToolContent, ToolState,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
@@ -249,10 +248,6 @@ pub enum MessageKind {
         text: String,
     },
     Assistant(Box<Assistant>),
-    System {
-        text: String,
-        description: Option<String>,
-    },
     Synthetic {
         text: String,
         description: Option<String>,
@@ -277,9 +272,6 @@ pub enum MessageKind {
         files: Vec<crate::AttachedFile>,
         prompt_id: String,
     },
-    Idle {
-        outcome: SessionOutcome,
-    },
     Compaction {
         status: CompactionState,
         summary: Option<String>,
@@ -287,9 +279,6 @@ pub enum MessageKind {
     McpFailed {
         server: String,
         reason: String,
-    },
-    Other {
-        kind: String,
     },
 }
 
@@ -323,16 +312,6 @@ impl TranscriptMessage {
                 revision: 0,
             },
             SessionMessage::Assistant(assistant) => Self::from_assistant(assistant),
-            SessionMessage::System(system) => Self {
-                id: system.id.clone(),
-                created: system.time.created,
-                kind: MessageKind::System {
-                    text: system.text.clone(),
-                    description: system.description.clone(),
-                },
-                local: false,
-                revision: 0,
-            },
             SessionMessage::Synthetic(synthetic)
                 if synthetic
                     .metadata
@@ -373,52 +352,7 @@ impl TranscriptMessage {
                 local: false,
                 revision: 0,
             },
-            SessionMessage::Skill(skill) => Self {
-                id: skill.id.clone(),
-                created: skill.time.created,
-                kind: MessageKind::Notice {
-                    text: format!("skill {}: {}", skill.name, skill.text),
-                },
-                local: false,
-                revision: 0,
-            },
-            SessionMessage::Shell(shell) => Self {
-                id: shell.id.clone(),
-                created: shell.time.created,
-                kind: MessageKind::Notice {
-                    text: format!("$ {}", shell.command),
-                },
-                local: false,
-                revision: 0,
-            },
-            SessionMessage::ModelSwitched(message) => Self {
-                id: message.id.clone(),
-                created: message.time.created,
-                kind: MessageKind::Other {
-                    kind: "model-switched".to_string(),
-                },
-                local: false,
-                revision: 0,
-            },
-            SessionMessage::LocationSwitched(message) => Self {
-                id: message.id.clone(),
-                created: message.time.created,
-                kind: MessageKind::Other {
-                    kind: "location-switched".to_string(),
-                },
-                local: false,
-                revision: 0,
-            },
             SessionMessage::Compaction(message) => Self::from_compaction(message),
-            SessionMessage::Idle(idle) => Self {
-                id: idle.id.clone(),
-                created: idle.time.created,
-                kind: MessageKind::Idle {
-                    outcome: idle.outcome,
-                },
-                local: false,
-                revision: 0,
-            },
         }
     }
 
@@ -698,9 +632,6 @@ pub enum BlockKind {
     McpFailed {
         server: String,
         reason: String,
-    },
-    Other {
-        kind: String,
     },
 }
 
@@ -1618,14 +1549,6 @@ fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<B
             source: Some(source),
             ..
         } if source == "subagent" => {}
-        MessageKind::System { text, .. } => {
-            blocks.push(Block {
-                id: BlockId::new(message.id.clone(), 0),
-                kind: BlockKind::System { text: text.clone() },
-                complete: !message.local,
-                version: message.revision,
-            });
-        }
         MessageKind::Synthetic {
             text,
             description,
@@ -1751,13 +1674,6 @@ fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<B
             complete: true,
             version: message.revision,
         }),
-        MessageKind::Other { kind } => blocks.push(Block {
-            id: BlockId::new(message.id.clone(), 0),
-            kind: BlockKind::Other { kind: kind.clone() },
-            complete: true,
-            version: message.revision,
-        }),
-        MessageKind::Idle { .. } => {}
         MessageKind::Assistant(assistant) => {
             blocks.extend(assistant_blocks(message, assistant, reasoning_visible));
         }

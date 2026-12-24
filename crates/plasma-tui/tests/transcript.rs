@@ -3022,20 +3022,6 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                     );
                 }
 
-                let other_block = Block {
-                    id: BlockId::new("oth", 0),
-                    kind: BlockKind::Other {
-                        kind: "custom-event-with-a-very-long-identifier-exceeding-forty-cols"
-                            .to_string(),
-                    },
-                    complete: true,
-                    version: 1,
-                };
-                let other_lines = render_one(&mut renderer, transcript::Item::Block(&other_block));
-                check_bounds(&other_lines, usize::from(width), "Other");
-                let oth0 = line_text(&other_lines[0]);
-                assert!(oth0.starts_with("   custom"), "Other col 3: {oth0:?}");
-
                 let task_note = Block {
                     id: BlockId::new("tn", 0),
                     kind: BlockKind::TaskNote {
@@ -3639,14 +3625,6 @@ fn narrow_overflow_mixed_tool_stack_and_tab_sanitisation() -> Test {
                     version: 1,
                 },
                 Block {
-                    id: BlockId::new("tb_oth", 0),
-                    kind: BlockKind::Other {
-                        kind: "other\tkind".into(),
-                    },
-                    complete: true,
-                    version: 1,
-                },
-                Block {
                     id: BlockId::new("tb_run", 0),
                     kind: BlockKind::ToolRun(ToolRunBlock {
                         calls: vec![ToolCall {
@@ -4035,18 +4013,7 @@ fn shell_rows_always_show_command_or_wait_across_streaming_running_wait_and_user
         990.0,
         vec![wait_done_part, fixture::text("continuing after wait")],
     );
-    let echo_shell = plasma_protocol::SessionMessage::Shell(plasma_protocol::ShellMessage {
-        id: "msg_shell_echo".to_string(),
-        time: plasma_protocol::ShellTime {
-            created: 900.0,
-            completed: None,
-        },
-        command: "ls -la".to_string(),
-        status: plasma_protocol::ShellStatus::Exited,
-        exit: Some(plasma_protocol::ShellExit::Finite(0.0)),
-        output: None,
-    });
-    fixture::load(&mut state, vec![echo_shell, settled_wait_msg, open_msg]);
+    fixture::load(&mut state, vec![settled_wait_msg, open_msg]);
     let blocks = state.blocks();
     let items = transcript::sequence(&blocks, &[]);
 
@@ -4069,7 +4036,6 @@ fn shell_rows_always_show_command_or_wait_across_streaming_running_wait_and_user
                     lines.iter().all(|l| measured(l) <= 100),
                     "{color:?} {glyphs:?} compact={compact}: width overflow\n{rendered}"
                 );
-                assert!(rendered.contains("$ ls -la"), "{rendered}");
                 assert!(
                     rendered.contains("shell $ cargo test -p pla && echo \"hi\""),
                     "{color:?} {glyphs:?} compact={compact}:\n{rendered}"

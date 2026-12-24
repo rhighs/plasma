@@ -81,9 +81,6 @@ pub fn user(id: &str, text: &str, created: f64) -> SessionMessage {
             completed: None,
         },
         text: text.to_string(),
-        files: Vec::new(),
-        agents: Vec::new(),
-        skills: Vec::new(),
     })
 }
 

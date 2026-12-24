@@ -23,14 +23,8 @@ fn msg_id(m: &SessionMessage) -> &str {
     match m {
         SessionMessage::User(u) => &u.id,
         SessionMessage::Assistant(a) => &a.id,
-        SessionMessage::System(s) => &s.id,
         SessionMessage::Synthetic(s) => &s.id,
-        SessionMessage::Skill(s) => &s.id,
-        SessionMessage::Shell(s) => &s.id,
-        SessionMessage::ModelSwitched(s) => &s.id,
-        SessionMessage::LocationSwitched(s) => &s.id,
         SessionMessage::Compaction(s) => &s.id,
-        SessionMessage::Idle(s) => &s.id,
     }
 }
 
