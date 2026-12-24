@@ -722,7 +722,7 @@ async fn silent_upstream_gets_keepalives_in_every_dialect() -> Res {
 async fn upstream_auth_failures_map_to_bad_gateway_in_every_dialect() -> Res {
     for status in [401u16, 403] {
         let base =
-            upstream_status(status, "{\"error\":{\"message\":\"bad upstream key\"}}").await?;
+            upstream_status(status, "", "{\"error\":{\"message\":\"bad upstream key\"}}").await?;
         for api in [Api::OpenaiChat, Api::Anthropic, Api::OpenaiResponses] {
             let gw = gateway(api, &base, None).await?;
             for stream in [false, true] {
@@ -753,6 +753,120 @@ async fn upstream_auth_failures_map_to_bad_gateway_in_every_dialect() -> Res {
                     "{ctx}: {msg}"
                 );
                 assert!(msg.contains("bad upstream key"), "{ctx}: {msg}");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn greeting(api: Api, gw: &str, stream: bool) -> (String, Value) {
+    let messages = json!([{ "role": "user", "content": "hi" }]);
+    match api {
+        Api::OpenaiChat => (
+            format!("{gw}/v1/chat/completions"),
+            json!({ "model": "mock/m", "stream": stream, "messages": messages }),
+        ),
+        Api::Anthropic => (
+            format!("{gw}/v1/messages"),
+            json!({ "model": "mock/m", "max_tokens": 16, "stream": stream, "messages": messages }),
+        ),
+        Api::OpenaiResponses => (
+            format!("{gw}/v1/responses"),
+            json!({ "model": "mock/m", "stream": stream, "input": "hi" }),
+        ),
+    }
+}
+
+#[tokio::test]
+async fn upstream_retry_after_reaches_the_client_in_whole_seconds() -> Res {
+    let http = plasma_provider::http_client()?;
+    for (header, want) in [("retry-after: 7\r\n", "7"), ("retry-after: 1.5\r\n", "2")] {
+        let base = upstream_status(429, header, "{}").await?;
+        for api in [Api::OpenaiChat, Api::Anthropic, Api::OpenaiResponses] {
+            let gw = gateway(api, &base, None).await?;
+            for stream in [false, true] {
+                let (url, payload) = greeting(api, &gw, stream);
+                let res = http
+                    .post(url)
+                    .header("content-type", "application/json")
+                    .body(payload.to_string())
+                    .send()
+                    .await?;
+                let ctx = format!("{} stream={stream} {header:?}", api.as_str());
+                assert_eq!(res.status().as_u16(), 429, "{ctx}");
+                let got = res.headers().get("retry-after").map(|v| v.as_bytes());
+                assert_eq!(got, Some(want.as_bytes()), "{ctx}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn stop_sequence_split_across_chunks_ends_the_reply_and_the_upstream_call() -> Res {
+    for (api, field, stop) in [
+        (Api::OpenaiChat, "stop", json!("STOP")),
+        (Api::OpenaiChat, "stop", json!(["nope", "STOP"])),
+        (Api::Anthropic, "stop_sequences", json!(["nope", "STOP"])),
+    ] {
+        for stream in [false, true] {
+            let ctx = format!("{} {field}={stop} stream={stream}", api.as_str());
+            let listener = TcpListener::bind("127.0.0.1:0").await?;
+            let base = format!("http://{}", listener.local_addr()?);
+            let upstream_closed = tokio::spawn(async move {
+                let (mut s, _) = listener.accept().await.ok()?;
+                read_request(&mut s).await.ok()?;
+                let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n";
+                s.write_all(head.as_bytes()).await.ok()?;
+                for text in ["Hello ", "ST", "OP after"] {
+                    let v = json!({ "choices": [{ "index": 0, "delta": { "content": text } }] });
+                    s.write_all(format!("data: {v}\n\n").as_bytes())
+                        .await
+                        .ok()?;
+                }
+                let _ = s.read(&mut [0u8; 64]).await;
+                Some(())
+            });
+
+            let gw = gateway(api, &base, None).await?;
+            let (url, mut payload) = greeting(api, &gw, stream);
+            payload[field] = stop.clone();
+            let (status, body) =
+                tokio::time::timeout(Duration::from_secs(5), post(&url, payload)).await??;
+            assert_eq!(status, 200, "{ctx}: {body}");
+            let closed = tokio::time::timeout(Duration::from_secs(5), upstream_closed).await??;
+            assert!(closed.is_some(), "{ctx}: upstream failed early");
+
+            let replies = if stream {
+                events(&body).into_iter().map(|(_, v)| v).collect()
+            } else {
+                vec![serde_json::from_str(&body)?]
+            };
+            let find = |paths: &[&str]| -> Vec<String> {
+                replies
+                    .iter()
+                    .flat_map(|v: &Value| paths.iter().filter_map(|p| v.pointer(p)?.as_str()))
+                    .map(str::to_owned)
+                    .collect()
+            };
+            let text = find(&[
+                "/choices/0/message/content",
+                "/choices/0/delta/content",
+                "/content/0/text",
+                "/delta/text",
+            ]);
+            assert_eq!(text.concat(), "Hello ", "{ctx}: {body}");
+            let reason = find(&[
+                "/choices/0/finish_reason",
+                "/stop_reason",
+                "/delta/stop_reason",
+            ]);
+            let seq = find(&["/stop_sequence", "/delta/stop_sequence"]);
+            if api == Api::Anthropic {
+                assert_eq!(reason, ["stop_sequence"], "{ctx}: {body}");
+                assert_eq!(seq, ["STOP"], "{ctx}: {body}");
+            } else {
+                assert_eq!(reason, ["stop"], "{ctx}: {body}");
             }
         }
     }

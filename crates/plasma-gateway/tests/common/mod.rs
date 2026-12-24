@@ -82,7 +82,11 @@ pub async fn upstream(sse: impl Into<String>) -> Res<Upstream> {
     Ok(Upstream { base, bodies })
 }
 
-pub async fn upstream_status(status: u16, body: &'static str) -> Res<String> {
+pub async fn upstream_status(
+    status: u16,
+    headers: &'static str,
+    body: &'static str,
+) -> Res<String> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let base = format!("http://{}", listener.local_addr()?);
     tokio::spawn(async move {
@@ -93,7 +97,7 @@ pub async fn upstream_status(status: u16, body: &'static str) -> Res<String> {
             tokio::spawn(async move {
                 let _ = read_request(&mut s).await;
                 let head = format!(
-                    "HTTP/1.1 {status} Upstream\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    "HTTP/1.1 {status} Upstream\r\n{headers}content-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
                     body.len()
                 );
                 let _ = s.write_all(head.as_bytes()).await;

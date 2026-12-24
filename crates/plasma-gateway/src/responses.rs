@@ -19,6 +19,11 @@ pub(crate) fn decode(b: &Value) -> Result<Inbound, String> {
     if b.get("conversation").is_some_and(|v| !v.is_null()) {
         return Err("conversation is not supported: this gateway keeps no state".into());
     }
+    if b.get("background")
+        .is_some_and(|v| !v.is_null() && *v != false)
+    {
+        return Err("background is not supported: this gateway keeps no state".into());
+    }
     if let Some(fmt) = b.pointer("/text/format").filter(|v| !v.is_null())
         && fmt.get("type").and_then(Value::as_str) != Some("text")
     {
@@ -127,6 +132,7 @@ pub(crate) fn decode(b: &Value) -> Result<Inbound, String> {
         messages,
         tools,
         max_tokens: tokens(b.get("max_output_tokens"), "max_output_tokens")?,
+        stop: Vec::new(),
         effort: opt_str(b.pointer("/reasoning/effort"), "reasoning.effort")?.map(str::to_owned),
         stream: stream_of(b)?,
         include_usage: true,

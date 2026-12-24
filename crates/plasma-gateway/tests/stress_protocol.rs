@@ -790,3 +790,97 @@ async fn error_before_any_output_is_an_http_error_not_a_200_stream() -> Res {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn text_that_only_starts_a_stop_sequence_is_released_in_order() -> Res {
+    let texts = || ["ol", "é!", "ST"].map(|t| delta(json!({ "content": t })));
+    let mut with_tool = texts().to_vec();
+    with_tool.push(tool_chunk(0, Some("c1"), Some("f"), "{}"));
+    with_tool.push(finish("tool_calls"));
+    let mut plain = texts().to_vec();
+    plain.push(finish("stop"));
+    for (parts, kinds, reason) in [
+        (with_tool, vec!["text", "tool_use"], "tool_use"),
+        (plain, vec!["text"], "end_turn"),
+    ] {
+        let up = upstream(sse(&parts)).await?;
+        let gw = gateway(Api::Anthropic, &up.base).await?;
+        let (status, body) = post(
+            &format!("{gw}/v1/messages"),
+            json!({ "model": "mock/m", "max_tokens": 50, "stream": true, "stop_sequences": ["é!STOP"], "messages": [{ "role": "user", "content": "go" }] }),
+        )
+        .await?;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(check_anthropic(&body)?, kinds, "{body}");
+        let evs = events(&body);
+        let text: String = evs
+            .iter()
+            .filter_map(|(_, v)| v["delta"]["text"].as_str())
+            .collect();
+        assert_eq!(text, "olé!ST", "{body}");
+        let end = evs
+            .iter()
+            .find(|(e, _)| e == "message_delta")
+            .map(|(_, v)| &v["delta"]);
+        assert_eq!(
+            end,
+            Some(&json!({ "stop_reason": reason, "stop_sequence": null })),
+            "{body}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn stop_match_does_not_depend_on_chunking() -> Res {
+    for pieces in [vec!["xaaab tail"], vec!["x", "a", "a", "a", "b", " tail"]] {
+        let mut parts: Vec<String> = pieces
+            .iter()
+            .map(|t| delta(json!({ "content": t })))
+            .collect();
+        parts.push(finish("stop"));
+        let up = upstream(sse(&parts)).await?;
+        let gw = gateway(Api::OpenaiChat, &up.base).await?;
+        let (_, body) = post(
+            &format!("{gw}/v1/chat/completions"),
+            json!({ "model": "mock/m", "stop": ["b tail", "aab"], "messages": [{ "role": "user", "content": "go" }] }),
+        )
+        .await?;
+        let v: Value = serde_json::from_str(&body)?;
+        assert_eq!(
+            v["choices"][0]["message"]["content"], "xa",
+            "{pieces:?}: {body}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn background_and_malformed_stop_sequences_are_a_400() -> Res {
+    let up = upstream(text_stream()).await?;
+    let chat = format!(
+        "{}/v1/chat/completions",
+        gateway(Api::OpenaiChat, &up.base).await?
+    );
+    let anth = format!("{}/v1/messages", gateway(Api::Anthropic, &up.base).await?);
+    let resp = format!(
+        "{}/v1/responses",
+        gateway(Api::OpenaiResponses, &up.base).await?
+    );
+    let messages = json!([{ "role": "user", "content": "x" }]);
+    for (url, field, val, want) in [
+        (&chat, "stop", json!(5), 400),
+        (&chat, "stop", json!([""]), 400),
+        (&anth, "stop_sequences", json!([""]), 400),
+        (&resp, "background", json!(true), 400),
+        (&resp, "background", json!(false), 200),
+    ] {
+        let mut req =
+            json!({ "model": "mock/m", "max_tokens": 5, "messages": messages, "input": "x" });
+        req[field] = val.clone();
+        let (status, body) = post(url, req).await?;
+        assert_eq!(status, want, "{field}={val}: {body}");
+        assert!(want == 200 || body.contains(field), "{body}");
+    }
+    Ok(())
+}
