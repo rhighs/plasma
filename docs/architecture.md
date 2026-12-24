@@ -6,7 +6,7 @@
 flowchart LR
     CLI[plasma] --> TUI[Terminal UI]
     CLI --> Run[run / ask]
-    CLI --> ACP[ACP v2 stdio]
+    CLI --> ACP[ACP stdio]
     CLI --> Serve[serve gateway]
     TUI --> Kernel
     Run --> Kernel
@@ -23,7 +23,7 @@ flowchart LR
 | `plasma-mcp` | Native MCP client for stdio and streamable HTTP servers (MCP `2026-07-28`, falling back to `initialize` revisions `2025-11-25` through `2024-11-05`), exposing tools as `mcp__<server>__<tool>`. |
 | `plasma-tools` | Built-in `read`, `write`, `edit`, `glob`, `grep`, `shell` (with optional `cwd`), `question`, `web_fetch`, and `web_search` (keyless Exa unless `[web.search]` sets another provider or `none`). |
 | `plasma-kernel` | Sessions, prompt admission, step execution, crash/restart recovery, system prompt assembly, skills, compaction, subagents, and background task orchestration. |
-| `plasma-acp` | Foreground Agent Client Protocol (ACP v2) stdio server bridging ACP v2 session lifecycle and updates onto `plasma-kernel`. See [ACP](acp.md). |
+| `plasma-acp` | Foreground Agent Client Protocol (ACP) stdio server bridging ACP v2 session lifecycle and updates onto `plasma-kernel`, with a v1 mapping at the edge. See [ACP](acp.md). |
 | `plasma-gateway` | Foreground local HTTP gateway behind `plasma serve`: decodes OpenAI chat completions, Anthropic messages, or OpenAI responses requests into provider requests and streams replies back in the same dialect. See [Gateway](serve.md). |
 | `plasma-cli` | The `plasma` entrypoint: config loading, interactive launch, `run`/`ask`/`acp`/`serve`, `doctor`, `mcp`, `login`, `update`, and utility subcommands. |
 | `plasma-protocol` | Shared request, response, and event types across the in-process kernel boundary. |

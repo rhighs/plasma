@@ -34,10 +34,7 @@ const TOP: &[(&str, Rows)] = &[
             ("run", "Run one prompt without the TUI"),
             ("sandbox", "Open a private Docker workspace"),
             ("ask", "Print only the final reply to one prompt"),
-            (
-                "acp",
-                "Run an Agent Client Protocol (ACP v2) server on stdio",
-            ),
+            ("acp", "Run an Agent Client Protocol (ACP) server on stdio"),
             ("serve", "Serve your model providers over a local HTTP API"),
         ],
     ),
@@ -152,7 +149,7 @@ fn page(name: &str) -> Option<Page> {
         },
         "acp" => Page {
             usage: vec![acp::USAGE],
-            about: "Run a foreground Agent Client Protocol (ACP v2) server over stdin/stdout for editors such as Zed. Runs the kernel in-process and stops when the client closes stdio.",
+            about: "Run a foreground Agent Client Protocol (ACP v1 and v2) server over stdin/stdout for editors such as Zed. Runs the kernel in-process and stops when the client closes stdio.",
             sections: &[(
                 "Options",
                 &[

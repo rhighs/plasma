@@ -1,6 +1,6 @@
-# Agent Client Protocol (ACP v2)
+# Agent Client Protocol (ACP)
 
-Plasma ships a built-in foreground [Agent Client Protocol](https://agentclientprotocol.com/) **version 2** server under `plasma acp`. It speaks newline-delimited JSON-RPC 2.0 over `stdin`/`stdout` with the kernel running in-process, keeping all diagnostics and errors on `stderr`. Exiting or closing stdio stops active work cleanly.
+Plasma ships a built-in foreground [Agent Client Protocol](https://agentclientprotocol.com/) server under `plasma acp`. It answers clients that ask for **version 1** or **version 2**. It speaks newline-delimited JSON-RPC 2.0 over `stdin`/`stdout` with the kernel running in-process, keeping all diagnostics and errors on `stderr`. Exiting or closing stdio stops active work cleanly.
 
 ## Usage
 
@@ -25,6 +25,7 @@ Add Plasma as a custom ACP agent in Zed's `settings.json`:
 {
   "agent_servers": {
     "Plasma": {
+      "type": "custom",
       "command": "plasma",
       "args": ["acp"]
     }
@@ -32,9 +33,32 @@ Add Plasma as a custom ACP agent in Zed's `settings.json`:
 }
 ```
 
+Zed connects over ACP v1, so its ACP beta feature flag is not needed. Zed also sends the MCP servers from its own settings. Plasma does not start them; add the ones you need to Plasma's [MCP configuration](settings.md#mcp-servers).
+
+## Version negotiation
+
+Plasma answers `protocolVersion: 1` with v1 and `2` or higher with v2. It rejects anything lower with `-32022` (`Unsupported protocol version`) and `{ "requested": 0, "supported": [1, 2] }`.
+
+## Protocol v1 support
+
+Plasma advertises `loadSession`, image and embedded-context prompts, and `session/list`, `session/close` and `session/delete`.
+
+- **Prompts:** `session/prompt` returns a `stopReason` when the turn ends, after all of the turn's updates. A failed turn returns a JSON-RPC error. A prompt sent while a turn runs joins that turn and is answered with it, or runs next. `session/cancel` answers the running prompt and every queued one with `cancelled`.
+- **Loading:** `session/load` replays the saved history before it responds.
+- **Tool calls:** the first report of a call is `tool_call` and later ones are `tool_call_update`. File edits are `path`/`oldText`/`newText` diffs, one per changed section.
+- **Config and commands:** `model` and `thought_level` are set with `session/set_config_option`. Commands arrive in `available_commands_update` after `session/new` and `session/load`.
+- **Notices and compaction** are sent only to clients that advertise `session.notices` and `session.compaction`.
+
+Limits compared with v2:
+
+- Shell output appears when the command finishes, not while it runs.
+- Subagents run, but the client sees only their final result. Output of background shells is not sent, and a single tool call cannot be cancelled.
+- v1 cannot replace text that was already streamed. After a retried model call or a client that reads too slowly, a message can show partial text followed by the full text.
+- Client-supplied MCP servers are accepted but not started. `session/resume` is not supported; use `session/load`.
+
 ## Protocol v2 support
 
-Plasma negotiates `protocolVersion: 2` and rejects v1 clients with `-32022` (`Unsupported protocol version`) carrying `{ "requested": 1, "supported": [2] }`. In accordance with ACP v2, JSON-RPC batch arrays and `null` request IDs are rejected with `-32600`.
+In accordance with ACP v2, JSON-RPC batch arrays and `null` request IDs are rejected with `-32600`.
 
 ### Capabilities advertised
 

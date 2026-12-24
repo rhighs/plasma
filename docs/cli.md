@@ -1,6 +1,6 @@
 # CLI reference
 
-Running `plasma` opens the terminal UI in your current directory. `plasma run` and `plasma ask` execute a single prompt from the shell without launching the UI, `plasma acp` serves Agent Client Protocol (ACP v2) over stdio, and `plasma serve` runs a foreground local HTTP model gateway. All modes execute inside one foreground process; agent modes write session logs locally (`plasma serve` forwards provider calls only and keeps no sessions). Run `plasma --help` or `plasma <command> --help` for full option lists.
+Running `plasma` opens the terminal UI in your current directory. `plasma run` and `plasma ask` execute a single prompt from the shell without launching the UI, `plasma acp` serves the Agent Client Protocol (ACP v1 and v2) over stdio, and `plasma serve` runs a foreground local HTTP model gateway. All modes execute inside one foreground process; agent modes write session logs locally (`plasma serve` forwards provider calls only and keeps no sessions). Run `plasma --help` or `plasma <command> --help` for full option lists.
 
 `plasma sandbox` works in any directory. From home or outside a Git worktree, it starts empty and does not import host files. Use `plasma sandbox diff <id>` to export work from it. Inside a Git worktree it imports tracked files under the current directory and can apply changes back there. The sandbox input has a blue outline and the status bar shows its image.
 
@@ -41,7 +41,7 @@ Open `/resume` inside the TUI to browse past conversations. `-c` (`--continue`) 
 | --- | --- |
 | `plasma run <prompt>` | Streams the answer to stdout and writes reasoning, tool progress, background task transitions (`task <title>: <status>`), and a `plasma -s <id>` resume line to stderr after opening the session. An error may appear after the resume line. Pass `--json` to emit newline-delimited JSON events (including owned `task.updated` events); once the turn settles and its session outcome is read, it emits a final `run.finished` frame. Under load, `--json` can skip `session.text.delta` events, but `session.text.ended` always has the full text. Startup failure, interruption, or event-stream loss can end the process before that frame, so callers must also handle process exit without a terminal JSON event. |
 | `plasma ask <prompt>` | Prints only the final reply to stdout in an archived session. Supports `--max-chars <n>` to cap reply length, `--json-schema <json-or-file>` to validate structured output, and `--mcp` to enable configured MCP servers. |
-| `plasma acp` | Runs a foreground Agent Client Protocol (ACP v2) server over stdin/stdout for editors such as Zed. See [ACP](acp.md). |
+| `plasma acp` | Runs a foreground Agent Client Protocol (ACP v1 and v2) server over stdin/stdout for editors such as Zed. See [ACP](acp.md). |
 
 Both `run` and `ask` read from stdin when `<prompt>` is omitted or `-`. Both accept `--dir <path>` to set the working directory and `--model <provider>/<model>` (optionally `#<effort>`) to override the default model.
 
