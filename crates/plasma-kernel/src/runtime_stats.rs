@@ -283,38 +283,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn proc_parsers_extract_load_and_ram() {
-        assert_eq!(
-            host_metrics::parse_proc_loadavg("1.42 0.98 0.77 2/512 12345"),
-            Some(1.42)
-        );
-        let meminfo = "MemTotal:       16000000 kB\nMemFree:         2000000 kB\nMemAvailable:    4000000 kB\n";
-        assert_eq!(host_metrics::parse_proc_meminfo_pct(meminfo), Some(75));
-    }
-
-    #[test]
-    fn macos_parsers_extract_load_and_ram() {
-        assert_eq!(
-            host_metrics::parse_macos_loadavg("{ 2.35 1.90 1.50 }\n"),
-            Some(2.35)
-        );
-
-        let vm = "\
-Mach Virtual Memory Statistics: (page size of 16384 bytes)
-Pages free:                               10000.
-Anonymous pages:                         350000.
-Pages purgeable:                          50000.
-Pages inactive:                          100000.
-Pages wired down:                        150000.
-Pages occupied by compressor:            100000.
-";
-        assert_eq!(
-            host_metrics::parse_macos_vm_stat_pct(vm, 17_179_869_184),
-            Some(52)
-        );
-    }
-
-    #[test]
     fn attach_and_detach_preserve_messages_for_both_text_and_tool_result_tails() {
         let mut text_msgs = vec![Message {
             role: Role::User,

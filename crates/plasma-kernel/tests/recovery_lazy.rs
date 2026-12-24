@@ -4,6 +4,7 @@ use plasma_protocol::SessionListQuery;
 use plasma_provider::{Auth, Discovery, Model, Provider, Reasoning, Wire};
 use plasma_store::{NewEvent, Store, input};
 use serde_json::{Value, json};
+use std::time::Duration;
 use tempfile::TempDir;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -598,6 +599,43 @@ async fn sessions_damaged_in_place_do_not_stop_the_kernel_from_opening() -> Test
         assert_eq!(std::fs::read(&path)?, bytes);
     }
     k.shutdown().await;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn kernel_open_does_not_probe_the_lock_of_an_idle_session() -> Test {
+    let dir = TempDir::new()?;
+    let db = dir.path().join("store");
+    let mut store = Store::open(&db)?;
+    store.append(seed_session("idle", &dir))?;
+    drop(store);
+    let lock = plasma_store::aggregate_path(&db, "idle").with_extension("lock");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&lock)
+            .status()?
+            .success()
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    let pipe = lock.clone();
+    let waiting = std::thread::spawn(move || {
+        let _ = tx.send(());
+        let _ = std::fs::File::open(&pipe);
+        let _ = tx.send(());
+    });
+    rx.recv()?;
+    std::thread::sleep(Duration::from_millis(100));
+
+    let k = Kernel::open(&db, cfg(&dir))?;
+    let probed = rx.recv_timeout(Duration::from_millis(100)).is_ok();
+    let _ = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&lock)?;
+    let _ = waiting.join();
+    k.shutdown().await;
+    assert!(!probed);
     Ok(())
 }
 

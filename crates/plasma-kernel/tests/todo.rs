@@ -198,6 +198,70 @@ async fn a_subagent_set_keeps_the_lead_list_and_its_open_steps_reset_when_it_end
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_subagent_clear_removes_only_its_own_steps() -> Test {
+    let tmp = tempfile::tempdir()?;
+    let (data, work) = (tmp.path().join("data"), tmp.path().join("work"));
+    std::fs::create_dir_all(&work)?;
+    let (srv, _seen) = common::Server::spawn_json(|body, mut sock| async move {
+        let out = match (common::is_lead(&body), tool_results(&body)) {
+            (true, 0) => common::sse_calls(&[(
+                "call_plan",
+                "todo",
+                json!({"steps": [{"title": "Lead step", "status": "in_progress", "owner": "lead"}]}),
+            )]),
+            (true, 1) => common::sse_calls(&[(
+                "call_scout",
+                "agent",
+                json!({"description": "scout", "name": "scout", "prompt": "plan your slice"}),
+            )]),
+            (true, _) => common::sse_text("lead done"),
+            (false, 0) => common::sse_calls(&[(
+                "call_own",
+                "todo",
+                json!({"steps": [{"title": "Scout step", "status": "in_progress"}]}),
+            )]),
+            (false, 1) => {
+                common::sse_calls(&[("call_clear", "todo", json!({"action": "clear"}))])
+            }
+            (false, _) => common::sse_text("scout done"),
+        };
+        let _ = common::write_sse(&mut sock, &out).await;
+    })
+    .await?;
+    let mut cfg = common::cfg(&data, &srv.url);
+    cfg.skill_load = common::no_skills;
+    let k = Kernel::open(&data, cfg)?;
+    let sid = k
+        .create(NewSession {
+            title: "lead".into(),
+            directory: work.display().to_string(),
+            ..NewSession::default()
+        })
+        .await?;
+    k.prompt(&sid, "r1", "plan and delegate").await?;
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let log = loop {
+        let log = k
+            .reader()
+            .await?
+            .aggregate_of(&sid, &[kind::TODO_UPDATED])?;
+        if log.len() == 3 || Instant::now() > deadline {
+            break log;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    k.shutdown().await;
+
+    let titles =
+        |upto: usize| -> Vec<String> { items(&log[..upto]).into_iter().map(|i| i.title).collect() };
+    assert_eq!(log.len(), 3, "{log:?}");
+    assert_eq!(titles(2), ["Lead step", "Scout step"]);
+    assert_eq!(titles(3), ["Lead step"]);
+    Ok(())
+}
+
 fn first_user(body: &Value) -> String {
     body["messages"]
         .as_array()

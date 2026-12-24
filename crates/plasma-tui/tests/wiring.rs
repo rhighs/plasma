@@ -724,3 +724,18 @@ async fn a_plain_launch_opens_a_fresh_prompt_and_an_explicit_session_wins() -> T
     assert!(recording.finish().is_empty());
     Ok(())
 }
+
+#[tokio::test]
+async fn system_stats_join_the_backend_cpu_and_ram_with_real_disk_space() -> Test {
+    let (client, recording) = backend(vec![json!({ "host_cpu_pct": 12, "host_mem_pct": 34 })]);
+    let dir = tempfile::tempdir()?;
+    let stats = plasma_tui::system_stats::sample(&client, dir.path()).await;
+    assert_eq!(stats.cpu_percent, Some(12));
+    assert_eq!(stats.memory_percent, Some(34));
+    if cfg!(unix) {
+        assert!(stats.disk_available.is_some());
+        assert!(stats.disk_available <= stats.disk_total);
+    }
+    assert_eq!(recording.finish()[0].operation, "resources.status.get");
+    Ok(())
+}

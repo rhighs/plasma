@@ -2885,6 +2885,24 @@ async fn resource_settings_persist_validate_and_emit_live_updates() -> Test {
     Ok(())
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn resource_status_reports_host_memory_with_limits_off() -> Test {
+    let h = Harness::start(vec![]).await?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let status = loop {
+        let status = h.client.resource_status().await?;
+        if status.host_mem_pct.is_some() || std::time::Instant::now() > deadline {
+            break status;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    };
+    assert!(!status.enabled);
+    assert!(status.host_mem_pct.is_some_and(|p| p > 0), "{status:?}");
+    h.shutdown().await;
+    Ok(())
+}
+
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn background_shells_queue_under_governor_and_complete_when_slot_frees() -> Test {
