@@ -594,7 +594,7 @@ async fn launch(
         checked_dir(&store, true)?;
     }
     interrupt.wait(false)?;
-    crate::diagnostics::init();
+    crate::diagnostics::init(plasma_tui::logging::Logger::disabled());
     let kernel =
         Kernel::open_interactive_sandbox(&store, config, r.clone(), record.mcp).map_err(err)?;
     let stage = kernel

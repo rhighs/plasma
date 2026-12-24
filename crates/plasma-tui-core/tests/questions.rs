@@ -395,7 +395,7 @@ fn a_refused_reply_reloads_the_inbox() -> Test {
         &mut state,
         Msg::ActionFailed {
             session_id: Some("ses_2".to_string()),
-            message: "conflict: the question was already answered".to_string(),
+            message: "the question was already answered".to_string(),
         },
     );
     assert!(

@@ -15,10 +15,7 @@ fn backend(bodies: Vec<Value>) -> (Client, RecordingBackend) {
 }
 
 fn rejected(message: &str) -> plasma_protocol::Error {
-    plasma_protocol::Error::Rejected {
-        status: 400,
-        message: message.into(),
-    }
+    plasma_protocol::Error::Invalid(message.into())
 }
 
 fn session(directory: &str) -> Value {
@@ -195,21 +192,22 @@ async fn failed_admission_rejects_instead_of_hanging() -> Test {
     for (error, expected) in [
         (
             plasma_protocol::Error::Conflict("prompt queue is full".into()),
-            "conflict: prompt queue is full",
+            "prompt queue is full",
         ),
         (
             plasma_protocol::Error::Retryable("kernel busy".into()),
-            "retryable: kernel busy",
+            "kernel busy",
         ),
         (
             plasma_protocol::Error::Malformed("bad ack".into()),
             "bad ack",
         ),
+        (rejected("no such model"), "no such model"),
     ] {
         let (client, recording) = RecordingBackend::new([Err(error)]);
         let msg = execute(&client, None, admit_original()).await;
         assert!(
-            matches!(&msg, Msg::PromptRejected { client_id, reason } if client_id == "local_original" && reason.contains(expected)),
+            matches!(&msg, Msg::PromptRejected { client_id, reason } if client_id == "local_original" && reason == expected),
             "{msg:?}"
         );
         let requests = recording.finish();

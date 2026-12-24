@@ -848,7 +848,7 @@ async fn a_session_saved_with_the_removed_chatgpt_provider_opens_and_takes_anoth
         .err()
         .ok_or("expected a rejection")?;
     assert!(
-        matches!(refused.downcast_ref::<Error>(), Some(Error::Rejected { status: 400, message })
+        matches!(refused.downcast_ref::<Error>(), Some(Error::Invalid(message))
             if message.starts_with("unknown provider `chatgpt`")),
         "{refused:?}"
     );
@@ -939,7 +939,7 @@ async fn prompt_preflight_rejects_unknown_session_and_model_provider() -> Test {
         .prompt(SID, &prompt(UNKNOWN_PROVIDER_REQUEST))
         .await;
     assert!(
-        matches!(&unknown_provider, Err(Error::Rejected { status: 400, message })
+        matches!(&unknown_provider, Err(Error::Invalid(message))
             if message == "unknown provider `missing-fixture-provider`: add `[providers.missing-fixture-provider]` in config.toml or pick another model"),
         "unexpected prompt response: {unknown_provider:?}"
     );
@@ -1255,9 +1255,10 @@ async fn a_session_moves_relative_to_its_directory_and_a_missing_one_is_flagged(
     let here = h.session().await?;
     let there = h.session().await?;
     h.client.move_session(&there, "sub").await?;
+    let moved = std::fs::canonicalize(h.work.join("sub"))?;
     assert_eq!(
         h.client.session(&there).await?.location.directory,
-        std::fs::canonicalize(h.work.join("sub"))?.to_string_lossy()
+        moved.to_string_lossy()
     );
     let err = h
         .client
@@ -1265,7 +1266,10 @@ async fn a_session_moves_relative_to_its_directory_and_a_missing_one_is_flagged(
         .await
         .err()
         .ok_or("moved to a missing directory")?;
-    assert!(err.message().contains("not a directory"), "{err}");
+    assert_eq!(
+        err.to_string(),
+        format!("{} is not a directory", moved.join("missing").display())
+    );
     std::fs::remove_dir_all(h.work.join("sub"))?;
     let page = h.client.sessions(&Default::default()).await?;
     let missing = |id: &str| page.data.iter().find(|s| s.id == id).map(|s| s.missing);
@@ -1590,7 +1594,7 @@ async fn conflicting_and_invalid_operations_are_rejected() -> Test {
                 }
             )
             .await,
-        Err(Error::Rejected { status: 400, .. })
+        Err(Error::Invalid(_))
     ));
     assert!(matches!(
         h.client
@@ -1601,7 +1605,7 @@ async fn conflicting_and_invalid_operations_are_rejected() -> Test {
                 ..Default::default()
             })
             .await,
-        Err(Error::Rejected { status: 400, .. })
+        Err(Error::Invalid(_))
     ));
     h.shutdown().await;
     Ok(())
@@ -2124,10 +2128,7 @@ async fn shell_rejects_missing_ambiguous_and_invalid_commands() -> Test {
     let sid = h.session().await?;
     let result = h.client.user_shell(&sid, "  ", true).await;
     assert!(
-        matches!(
-            result,
-            Err(plasma_protocol::Error::Rejected { status: 400, .. })
-        ),
+        matches!(result, Err(plasma_protocol::Error::Invalid(_))),
         "{result:?}"
     );
     Ok(())
@@ -2642,7 +2643,7 @@ async fn message_list_rejects_a_zero_limit_and_caps_a_huge_one() -> Test {
     };
     assert!(matches!(
         h.client.messages("big", &zero).await,
-        Err(plasma_protocol::Error::Rejected { status: 400, .. })
+        Err(plasma_protocol::Error::Invalid(_))
     ));
     let huge = MessageListQuery {
         limit: Some(100000),
@@ -2763,7 +2764,7 @@ async fn a_posted_question_is_listed_answered_by_id_and_refused_when_late() -> T
     );
     assert!(matches!(
         h.client.reply_question(&id, pick("  ")).await,
-        Err(plasma_protocol::Error::Rejected { status: 400, .. })
+        Err(plasma_protocol::Error::Invalid(_))
     ));
 
     h.client.reply_question(&id, pick("pg")).await?;
@@ -2828,10 +2829,7 @@ async fn resource_settings_persist_validate_and_emit_live_updates() -> Test {
             ..Default::default()
         })
         .await;
-    assert!(matches!(
-        bad,
-        Err(plasma_protocol::Error::Rejected { status: 400, .. })
-    ));
+    assert!(matches!(bad, Err(plasma_protocol::Error::Invalid(_))));
 
     let saved = client
         .set_resource_settings(&plasma_protocol::ResourceSettingsPatch {

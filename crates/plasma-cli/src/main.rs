@@ -938,7 +938,7 @@ fn kernel_config(l: &Loaded, recover: bool) -> plasma_kernel::Config {
 fn start_with_recovery(l: &Loaded, recover: bool) -> Result<Running, String> {
     std::fs::create_dir_all(&l.paths.data).map_err(|e| e.to_string())?;
     let cfg = kernel_config(l, recover);
-    diagnostics::init();
+    diagnostics::init(plasma_tui::logging::Logger::init());
     let kernel = Kernel::open(&l.paths.data, cfg).map_err(|e| e.to_string())?;
     for warning in kernel.store_warnings() {
         eprintln!("{} {warning}", paint::Paint::stderr().yellow("warning:"));

@@ -2,6 +2,8 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use serde_json::Value;
+
 #[derive(Debug)]
 pub enum Error {
     Config {
@@ -68,6 +70,22 @@ impl Error {
         .any(|needle| lower.contains(needle))
     }
 
+    pub fn code(&self) -> Option<String> {
+        let Self::Http { body, .. } = self else {
+            return None;
+        };
+        let err = detail(body)?;
+        let field = |name| {
+            err.get(name)
+                .and_then(Value::as_str)
+                .filter(|s| identifier(s))
+        };
+        let kind = field("type").or_else(|| field("status"));
+        let code = field("code").filter(|c| Some(*c) != kind);
+        let parts: Vec<_> = kind.into_iter().chain(code).collect();
+        (!parts.is_empty()).then(|| parts.join(", "))
+    }
+
     pub fn thinking_mismatch(&self) -> bool {
         matches!(
             self,
@@ -75,6 +93,36 @@ impl Error {
                 if text.contains("bound to a different conversation")
         )
     }
+}
+
+fn identifier(s: &str) -> bool {
+    s.len() <= 40
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && !s.bytes().all(|b| b.is_ascii_digit())
+}
+
+pub(crate) fn detail(body: &str) -> Option<Value> {
+    let body = body.trim();
+    let json = if body.starts_with(['{', '[']) {
+        body
+    } else {
+        body.lines().find_map(|l| l.strip_prefix("data:"))?
+    };
+    let mut val: Value = serde_json::from_str(json).ok()?;
+    if let Value::Array(items) = val {
+        val = items.into_iter().next()?;
+    }
+    match val.get_mut("error").map(Value::take) {
+        None | Some(Value::Null) => Some(val),
+        err => err,
+    }
+}
+
+pub(crate) fn body_message(body: &str) -> Option<String> {
+    let err = detail(body)?;
+    err.as_str()
+        .or_else(|| err.get("message")?.as_str())
+        .map(str::to_owned)
 }
 
 pub(crate) fn retryable_status(status: u16) -> bool {
@@ -123,6 +171,44 @@ impl From<reqwest::Error> for Error {
             Self::Decode(err.to_string())
         } else {
             Self::Transport(err.to_string())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_bodies_give_a_short_code_and_the_message() {
+        let long = format!(r#"{{"error":{{"type":"{}"}}}}"#, "a".repeat(41));
+        for (body, code, msg) in [
+            (
+                r#"[{"error":{"code":400,"message":"bad","status":"INVALID_ARGUMENT"}}]"#,
+                Some("INVALID_ARGUMENT"),
+                Some("bad"),
+            ),
+            (
+                r#"{"error":{"type":"insufficient_quota","code":"insufficient_quota"}}"#,
+                Some("insufficient_quota"),
+                None,
+            ),
+            (r#"{"error":"no such model"}"#, None, Some("no such model")),
+            (
+                r#"{"object":"error","type":"BadRequestError","code":"400","message":"bad"}"#,
+                Some("BadRequestError"),
+                Some("bad"),
+            ),
+            (long.as_str(), None, None),
+            ("<html>bad gateway</html>", None, None),
+        ] {
+            let err = Error::Http {
+                status: 400,
+                body: body.into(),
+                retry_after: None,
+            };
+            assert_eq!(err.code().as_deref(), code, "{body}");
+            assert_eq!(body_message(body).as_deref(), msg, "{body}");
         }
     }
 }

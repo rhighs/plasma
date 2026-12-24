@@ -31,6 +31,7 @@ enum Step {
     Text(&'static str),
     Tool(&'static str, String),
     Fail,
+    FailMidStream,
 }
 
 struct Provider {
@@ -203,8 +204,20 @@ fn answer(mut conn: TcpStream, steps: &Mutex<Vec<Step>>, calls: &AtomicUsize) ->
         let at = i.min(steps.len().saturating_sub(1));
         steps[at].clone()
     };
+    let sent = |name: &str| {
+        head.lines()
+            .find_map(|l| l.strip_prefix(name))
+            .unwrap_or_default()
+            .trim()
+    };
+    let (auth, team) = (sent("authorization:"), sent("x-team:"));
+    let key = auth.trim_start_matches("Bearer ");
+    let failure = json!({"error":{
+        "message": format!("the model is not available\nto {key}, authorization: {auth}, {team}"),
+        "type": "invalid_request_error",
+    }});
     if matches!(step, Step::Fail) {
-        let body = json!({"error":{"message":"the model is not available","type":"invalid_request_error"}}).to_string();
+        let body = failure.to_string();
         write!(
             conn,
             "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -235,6 +248,7 @@ fn answer(mut conn: TcpStream, steps: &Mutex<Vec<Step>>, calls: &AtomicUsize) ->
             )?;
             conn.write_all(finish("tool_calls").as_bytes())?;
         }
+        Step::FailMidStream => conn.write_all(chunk(failure).as_bytes())?,
         Step::Fail => {}
     }
     conn.write_all(usage.as_bytes())?;
@@ -458,12 +472,41 @@ fn a_second_run_keeps_the_first_runs_worktree_and_makes_its_own_ids() -> R {
 }
 
 #[test]
-fn a_provider_failure_exits_nonzero() -> R {
-    let fake = provider(vec![Step::Fail])?;
-    let env = Env::new(&fake)?;
-    let o = env.run(&["go"])?;
-    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
-    assert!(err(&o).contains("error:"), "{}", err(&o));
+fn a_provider_failure_exits_nonzero_and_logs_the_providers_message_without_secrets() -> R {
+    const MESSAGE: &str = "the model is not available to [redacted]";
+    for (step, shown) in [
+        (
+            Step::Fail,
+            "error: provider returned HTTP 400 (invalid_request_error)",
+        ),
+        (Step::FailMidStream, "error: provider rejected the request"),
+    ] {
+        let fake = provider(vec![step])?;
+        let env = Env::new(&fake)?;
+        let cfg = env.test.home().join(".plasma/config.toml");
+        let auth = "[providers.fake]\nauth = { env = \"FAKE_KEY\" }\nheaders = { x-team = \"team-secret\" }";
+        std::fs::write(
+            &cfg,
+            std::fs::read_to_string(&cfg)?.replace("[providers.fake]", auth),
+        )?;
+        for level in ["", "info"] {
+            let o = env
+                .cmd("run", &["go"])
+                .env("FAKE_KEY", "key-secret")
+                .env("PLASMA_LOG", level)
+                .output()?;
+            let stderr = err(&o);
+            assert_eq!(o.status.code(), Some(1), "{stderr}");
+            assert!(stderr.contains(shown), "{stderr}");
+            assert_eq!(stderr.contains(MESSAGE), level == "info", "{stderr}");
+            let log = std::fs::read_to_string(env.data_dir().join("log/tui.log"))?;
+            assert!(log.contains(MESSAGE), "{log}");
+            for secret in ["key-secret", "team-secret"] {
+                assert!(!stderr.contains(secret), "{stderr}");
+                assert!(!log.contains(secret), "{log}");
+            }
+        }
+    }
     Ok(())
 }
 

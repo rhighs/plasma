@@ -17,12 +17,7 @@ use url::Url;
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 fn unimplemented<T: Send + 'static>(op: &'static str) -> BoxFuture<'static, Result<T>> {
-    Box::pin(async move {
-        Err(Error::Rejected {
-            status: 501,
-            message: format!("{op} is not implemented"),
-        })
-    })
+    Box::pin(async move { Err(Error::Invalid(format!("{op} is not implemented"))) })
 }
 
 pub trait Backend: Send + Sync {

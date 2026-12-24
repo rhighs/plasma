@@ -372,4 +372,4 @@ Its versioned envelope (`version = 1`) stores `preferences.settings`, updated by
 
 ## Logs
 
-Client diagnostics write to `$XDG_DATA_HOME/plasma/log/tui.log` (default `$HOME/.local/share/plasma/log/tui.log`, directory `0700`, file `0600`). Lines redact credentials (such as `Authorization` headers) before writing, rotate once at 2 MiB to `tui.log.1`, and omit transcript text unless `PLASMA_LOG_TRANSCRIPT=1` (or `true`). On a panic, Plasma restores terminal state before printing the log path.
+Client diagnostics write to `$XDG_DATA_HOME/plasma/log/tui.log` (default `$HOME/.local/share/plasma/log/tui.log`, directory `0700`, file `0600`). Lines redact credentials (such as `Authorization` headers) before writing, rotate once at 2 MiB to `tui.log.1`, and omit transcript text unless `PLASMA_LOG_TRANSCRIPT=1` (or `true`). The log also records the provider's message for a rejected request, redacted and capped at 500 characters. On a panic, Plasma restores terminal state before printing the log path.
