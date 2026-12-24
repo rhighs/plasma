@@ -81,6 +81,7 @@ fn local_lifecycle_and_record_binding() -> Result {
         r.remove()?;
         verify?;
         assert!(r.validate().is_err());
+        assert!(r.remove_recorded("lifecycle-test")?);
     }
     Ok(())
 }

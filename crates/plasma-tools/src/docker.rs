@@ -638,12 +638,23 @@ assert sys.version_info >= (3,8) and stat.S_ISDIR(s.st_mode) and (s.st_uid,s.st_
     }
 
     pub fn remove_recorded_worker(&self, id: &str) -> Result<bool, String> {
-        if !name(id) || self.network != "none" {
+        if self.network != "none" {
             return Err("invalid Docker worker record".into());
         }
+        self.remove_recorded(id)
+    }
+
+    pub fn on_recorded_daemon(&self) -> Result<bool, String> {
         self.check_options()?;
-        if self.daemon_id()? != self.daemon {
-            return Err("Docker daemon ID no longer matches worker record".into());
+        Ok(self.daemon_id()? == self.daemon)
+    }
+
+    pub fn remove_recorded(&self, id: &str) -> Result<bool, String> {
+        if !name(id) {
+            return Err("invalid Docker container record".into());
+        }
+        if !self.on_recorded_daemon()? {
+            return Err("Docker daemon ID no longer matches container record".into());
         }
         let pending = self.container.is_empty();
         let filter = if pending {
@@ -663,13 +674,13 @@ assert sys.version_info >= (3,8) and stat.S_ISDIR(s.st_mode) and (s.st_uid,s.st_
                 "--filter",
                 &filter,
             ]),
-            "locate worker",
+            "locate container",
         )?;
         if found.is_empty() {
             return Ok(!pending);
         }
         if !digest(&found) || (!pending && found != self.container) {
-            return Err("ambiguous or mismatched Docker worker identity".into());
+            return Err("ambiguous or mismatched Docker container identity".into());
         }
         let mut r = self.clone();
         r.container = found;

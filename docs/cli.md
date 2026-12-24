@@ -10,7 +10,9 @@ Shell and file tools run in the container, and child agents share that workspace
 - `--no-mcp` turns off all MCP servers without changing Docker networking. Use both flags to turn off both.
 - Stdio MCP commands run inside the container, so their executables must be installed in the image. Plasma starts them in `/workspace` with a clean environment (`PATH` and `HOME` only). Servers that require a host working directory or explicit `env` variables are listed but disabled.
 
-`plasma sandbox status <id>` shows the saved Docker network and MCP policy. `plasma sandbox resume <id>` reuses both, loading current server settings from the original directory for new sandboxes. Older records keep their saved network and their previous stdio-only MCP policy. Cancelling an active Docker tool can stop the shared container. Quitting keeps it for `resume` or `diff`; `discard` removes it.
+`plasma sandbox status <id>` shows the saved Docker network and MCP policy. `plasma sandbox resume <id>` reuses both, loading current server settings from the original directory for new sandboxes. Older records keep their saved network and their previous stdio-only MCP policy. Cancelling an active Docker tool can stop the shared container. Quitting keeps it for `resume` or `diff`; `discard` removes it. `discard` also clears the saved record when the container is already gone. If the Docker context now reaches a different daemon, it asks to forget only the local record and leaves the container on the original daemon.
+
+`diff` and `apply` skip linked folders and nested Git repositories that the workspace's ignore files exclude, such as those in `.venv` or `node_modules`. They refuse ones that are not ignored, and the error names the path.
 
 Use `plasma sandbox --temp` for a throwaway session with the same connectivity options. Leaving the TUI removes its container and local sandbox record without applying changes to the host. There is nothing to resume or diff afterward. If Plasma is forcibly killed or Docker is unavailable during cleanup, use `plasma sandbox list` and `plasma sandbox discard <id>` to recover.
 
