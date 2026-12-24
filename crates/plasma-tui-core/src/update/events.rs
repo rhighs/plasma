@@ -1,11 +1,11 @@
 use super::composer::{apply_receipt, shell_started};
 use super::connected;
 use super::session::{fetch_newest, learn_parent, live_status};
-use crate::app::{AppState, Notice, RetryClock, RetryStatus, TurnEnd};
+use crate::app::{AppState, RetryStatus, TurnEnd};
 use crate::msg::Effect;
 use crate::overlay::Overlay;
 use crate::session::SessionStatus;
-use crate::transcript::TranscriptMessage;
+use crate::transcript::{FailedTurn, TranscriptMessage};
 use crate::transcript::{MESSAGE_WINDOW, MessageKind, SkillLoadStatus, ToolInput, ToolStatus};
 use plasma_protocol::{
     Event, FinishReason, FormInfo, ModelRef, SessionMessage, StructuredError, TaskInfo, TaskStatus,
@@ -67,7 +67,7 @@ fn reduce_step_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         "session.step.streamed" => {
             if let Some(data) = decode::<StepStreamed>(state, event) {
                 state.record_progress(&data.session_id, event.created);
-                clear_retry_notice(state, &data.session_id, Some(&data.assistant_message_id));
+                state.clear_retry(&data.session_id, Some(&data.assistant_message_id));
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -81,7 +81,7 @@ fn reduce_step_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         "session.step.ended" => {
             if let Some(data) = decode::<StepEnded>(state, event) {
                 state.record_progress(&data.session_id, event.created);
-                clear_retry_notice(state, &data.session_id, Some(&data.assistant_message_id));
+                state.clear_retry(&data.session_id, Some(&data.assistant_message_id));
                 let billed = data.billed_tokens.as_ref().or(data.tokens.as_ref());
                 if let Some(tokens) = billed {
                     state
@@ -105,7 +105,7 @@ fn reduce_step_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         "session.step.failed" => {
             if let Some(data) = decode::<StepFailed>(state, event) {
                 state.record_progress(&data.session_id, event.created);
-                clear_retry_notice(state, &data.session_id, Some(&data.assistant_message_id));
+                state.clear_retry(&data.session_id, Some(&data.assistant_message_id));
                 let billed = data.billed_tokens.as_ref().or(data.tokens.as_ref());
                 if let Some(tokens) = billed {
                     state.sessions.add_usage(
@@ -123,7 +123,6 @@ fn reduce_step_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
                         assistant.finish = Some(data.finish.unwrap_or(FinishReason::Error));
                         assistant.settle_open_tools(event.created, &data.error);
                         assistant.error = Some(data.error);
-                        assistant.retry = None;
                         assistant.cost = data.cost;
                         assistant.tokens = data.tokens;
                     },
@@ -450,7 +449,7 @@ fn reduce_session_or_inbox_event(state: &mut AppState, event: &Event) -> Vec<Eff
                         });
                 }
                 let now = state.connection.now();
-                let was_retrying = state.retry_statuses.contains_key(&data.session_id);
+                let was_retrying = state.retry_status(&data.session_id).is_some();
                 live_status(
                     state,
                     &data.session_id,
@@ -462,17 +461,8 @@ fn reduce_session_or_inbox_event(state: &mut AppState, event: &Event) -> Vec<Eff
                 );
                 if let Some(status) = data.status.retry_status(now) {
                     state.set_retry_status(&data.session_id, status);
-                    state.sessions.set_retrying(&data.session_id, true);
-                    if let Some((notice, clock)) = data.status.retry(now) {
-                        state.set_retry_notice(
-                            &data.session_id,
-                            (data.status.message_id.clone(), notice, clock),
-                        );
-                    }
                 } else {
-                    clear_retry_notice(state, &data.session_id, data.status.message_id.as_deref());
-                    state.clear_retry_status(&data.session_id, None);
-                    state.sessions.set_retrying(&data.session_id, false);
+                    state.clear_retry(&data.session_id, None);
                     if data.status.running() && was_retrying {
                         state.record_progress(&data.session_id, event.created);
                     }
@@ -560,14 +550,13 @@ fn reduce_session_or_inbox_event(state: &mut AppState, event: &Event) -> Vec<Eff
         }
         "session.idle" => {
             if let Some(data) = decode::<SessionRef>(state, event) {
-                clear_retry_notice(state, &data.session_id, None);
                 live_status(state, &data.session_id, SessionStatus::Idle);
             }
             Vec::new()
         }
         "session.execution.started" => {
             if let Some(data) = decode::<SessionRef>(state, event) {
-                clear_retry_notice(state, &data.session_id, None);
+                state.clear_retry(&data.session_id, None);
                 live_status(state, &data.session_id, SessionStatus::Running);
                 state.record_progress(&data.session_id, event.created);
                 state.start_turn(&data.session_id, event.created);
@@ -665,7 +654,7 @@ fn inbox_enqueued(state: &mut AppState, created: f64, data: InboxEnqueued) {
 }
 
 fn turn_ended(state: &mut AppState, event: &Event, data: TurnEnded) {
-    clear_retry_notice(state, &data.session_id, None);
+    let since = state.turn_since(&data.session_id);
     if let Some(turn) = state.turns.get_mut(&data.session_id) {
         turn.end = Some(TurnEnd {
             at: event.created,
@@ -673,7 +662,6 @@ fn turn_ended(state: &mut AppState, event: &Event, data: TurnEnded) {
         });
     }
     live_status(state, &data.session_id, SessionStatus::Idle);
-    state.transcript.clear_active_retry(&data.session_id);
     let err_text = data
         .error
         .as_ref()
@@ -700,11 +688,14 @@ fn turn_ended(state: &mut AppState, event: &Event, data: TurnEnded) {
             .transcript
             .settle_open_tools(&data.session_id, event.created, &err);
     }
-    if let Some(err) = err_text {
-        state.transcript.append_notice(
+    if let Some(error) = err_text {
+        state.transcript.turn_failed(
             &data.session_id,
-            event.created,
-            &format!("turn failed: {err}"),
+            FailedTurn {
+                since,
+                at: event.created,
+                error,
+            },
         );
     }
 }
@@ -749,7 +740,7 @@ fn reduce_request_or_task_event(state: &mut AppState, event: &Event) -> Vec<Effe
                         state.record_progress(id, at);
                     } else if ended {
                         state.clear_progress(id);
-                        state.clear_retry(id);
+                        state.clear_retry(id, None);
                     }
                 }
                 state.tasks.apply_task(&data.task);
@@ -767,20 +758,6 @@ fn reduce_request_or_task_event(state: &mut AppState, event: &Event) -> Vec<Effe
             None => Vec::new(),
         },
         _ => Vec::new(),
-    }
-}
-
-fn clear_retry_notice(state: &mut AppState, session_id: &str, message_id: Option<&str>) {
-    state.clear_retry_status(session_id, message_id);
-    if state.active_session() == Some(session_id)
-        && state.retry_notice.as_ref().is_none_or(|(retry_id, _, _)| {
-            message_id.is_none()
-                || retry_id.as_deref().is_none()
-                || retry_id.as_deref() == message_id
-        })
-    {
-        state.retry_notice = None;
-        state.retry_feedback = None;
     }
 }
 
@@ -805,7 +782,6 @@ fn step_started(state: &mut AppState, event: &Event, data: &StepStarted) -> Vec<
             assistant.completed = None;
             assistant.finish = None;
             assistant.error = None;
-            assistant.retry = None;
         },
     );
     Vec::new()
@@ -996,36 +972,8 @@ impl SessionStatusBody {
             of: self.of,
             next_at: self.retry_deadline(now),
             message_id: self.message_id.clone(),
+            reason: self.message.clone().filter(|reason| !reason.is_empty()),
         })
-    }
-
-    fn retry(&self, now: f64) -> Option<(Notice, RetryClock)> {
-        if self.kind != "retry" {
-            return None;
-        }
-        let why = self
-            .message
-            .as_deref()
-            .filter(|message| !message.is_empty());
-        let mut tail = String::new();
-        if let Some(attempt) = self.attempt {
-            tail.push_str(&format!(" · attempt {attempt}"));
-            if let Some(total) = self.of {
-                tail.push_str(&format!(" of {total}"));
-            }
-        }
-        if let Some(why) = why {
-            tail.push_str(&format!(": {why}"));
-        }
-        let deadline = self.retry_deadline(now);
-        let clock = RetryClock { deadline, tail };
-        let text = clock.text(now);
-        let notice = if why.is_some() {
-            Notice::error(text)
-        } else {
-            Notice::info(text)
-        };
-        Some((notice, clock))
     }
 }
 

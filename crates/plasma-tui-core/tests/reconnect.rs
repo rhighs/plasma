@@ -569,6 +569,48 @@ fn a_snapshot_read_before_execution_started_does_not_idle_the_turn() -> Test {
 }
 
 #[test]
+fn a_retry_survives_a_stream_reset() -> Test {
+    let mut state = ready();
+    send(
+        &mut state,
+        event(
+            "evt_retry",
+            "session.status",
+            1001.0,
+            json!({ "sessionID": "ses_1", "status": {
+                "type": "retry", "messageID": "msg_a", "attempt": 3, "of": 8,
+                "message": "429 slow down", "next": 61_000.0
+            } }),
+        )?,
+    );
+    let shown = |state: &AppState| {
+        let label = plasma_tui_core::home::home(state)
+            .now
+            .rows
+            .first()
+            .map(|row| row.label.clone());
+        (state.retry_notice().map(|notice| notice.text), label)
+    };
+    let generation = resync_active(&mut state, 1)?;
+    assert_eq!(
+        shown(&state),
+        (
+            Some("retrying in 59s · attempt 3 of 8: 429 slow down".to_owned()),
+            Some("retrying".to_owned())
+        )
+    );
+    update(
+        &mut state,
+        Msg::ActiveLoaded {
+            sessions: Vec::new(),
+            generation,
+        },
+    );
+    assert_eq!(shown(&state), (None, None));
+    Ok(())
+}
+
+#[test]
 fn a_refetch_keeps_client_notices_in_time_order() -> Test {
     let mut state = ready();
     let page = || -> Result<Vec<plasma_protocol::SessionMessage>, Box<dyn std::error::Error>> {

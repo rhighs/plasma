@@ -911,7 +911,8 @@ impl TurnStatus {
 }
 
 fn turn_status(state: &AppState, session_id: &str, now: f64, theme: Theme) -> TurnStatus {
-    if let Some((_, notice, _)) = &state.retry_notice {
+    if let Some(retry) = state.retry_status(session_id) {
+        let notice = retry.notice(state.connection.now());
         return TurnStatus::new(theme.chrome_text(&notice.text), TextRole::Waiting);
     }
     let assistant = newest_assistant(state, session_id);

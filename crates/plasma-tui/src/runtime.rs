@@ -2099,9 +2099,9 @@ impl Runtime {
         }
         let now = now_ms();
         let notice_before = self.state.displayed_notice().cloned();
-        let retry = self.state.retry_notice().cloned();
+        let retry = self.state.retry_notice();
         let effects = self.reduce(Msg::Tick { now });
-        self.dirty |= retry.as_ref() != self.state.retry_notice();
+        self.dirty |= retry != self.state.retry_notice();
         self.effects.extend(effects);
         self.dirty |= notice_before.as_ref() != self.state.displayed_notice();
         self.poll_system_stats();
@@ -2927,6 +2927,10 @@ impl Runtime {
             })
             .unwrap_or_default();
         let pending_height = view.pending.height;
+        let live_shown = live
+            .as_ref()
+            .filter(|_| view.live.height > 0 && popup.is_empty());
+        let retry = retry_line(&self.state, live_shown, width, self.theme);
         (
             height,
             Screen {
@@ -2940,7 +2944,7 @@ impl Runtime {
                 pending: composer::pending_lines(&pending, width, pending_height, now, self.theme),
                 agents,
                 rule: Some(rule),
-                retry: self.retry_line(width),
+                retry,
                 notice: self.state.displayed_notice().and_then(|notice| {
                     layout::border_notice(notice, width.saturating_sub(4), self.theme)
                 }),
@@ -2975,11 +2979,6 @@ impl Runtime {
             height,
             self.theme,
         )
-    }
-
-    fn retry_line(&self, width: u16) -> Option<Line<'static>> {
-        let notice = self.state.retry_notice()?;
-        layout::border_notice(notice, width.saturating_sub(4) / 2, self.theme)
     }
 
     fn dialog_filter(&self) -> Option<&str> {
@@ -3605,6 +3604,24 @@ fn now_ms() -> f64 {
         .unwrap_or(0.0)
 }
 
+fn retry_line(
+    state: &AppState,
+    live: Option<&Line<'_>>,
+    width: u16,
+    theme: Theme,
+) -> Option<Line<'static>> {
+    let retrying = state.active_session().and_then(|id| state.retry_status(id));
+    if state.retry_feedback().is_none()
+        && let (Some(retry), Some(live)) = (retrying, live)
+        && live
+            .to_string()
+            .contains(&retry.countdown(state.connection.now()))
+    {
+        return None;
+    }
+    layout::border_notice(&state.retry_notice()?, width.saturating_sub(4) / 2, theme)
+}
+
 fn themed(theme: Theme, settings: &plasma_tui_core::Settings) -> Theme {
     let detected = Theme::detect(terminal::environment);
     let color = match settings.theme_name() {
@@ -3822,6 +3839,60 @@ mod runtime_tests {
         let toggle = tokio::time::timeout(WAIT, rx.recv()).await?;
         assert!(matches!(&toggle, Some(Msg::McpChanged)), "{toggle:?}");
         kernel.shutdown().await;
+        Ok(())
+    }
+
+    #[test]
+    fn a_retry_is_in_the_border_only_when_the_live_row_lacks_it()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::theme::GlyphTier;
+
+        let mut state = AppState {
+            active_session: Some("ses_1".into()),
+            ..AppState::default()
+        };
+        update(
+            &mut state,
+            Msg::Event(Box::new(serde_json::from_value(json!({
+                "id": "evt_retry", "type": "session.status", "created": 1.0,
+                "data": { "sessionID": "ses_1", "status": {
+                    "type": "retry", "attempt": 1, "of": 8, "wait": 5_000,
+                    "message": "provider returned HTTP 503"
+                } }
+            }))?)),
+        );
+        let mut answered = state.clone();
+        update(
+            &mut answered,
+            Msg::RetryFinished {
+                session_id: "ses_1".into(),
+                result: Ok(false),
+            },
+        );
+        for color in [
+            ColorTier::TrueColor,
+            ColorTier::Ansi256,
+            ColorTier::Ansi16,
+            ColorTier::Mono,
+        ] {
+            for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+                let theme = Theme::new(color, glyph);
+                let border = |state: &AppState, live: Option<&Line<'_>>, width: u16| {
+                    retry_line(state, live, width, theme)
+                        .map(|line| line.to_string())
+                        .unwrap_or_default()
+                };
+                let live = agents::working(&state, 0.0, "esc", 80, theme).ok_or("live row")?;
+                assert!(live.to_string().contains("retrying in 5s"), "{live}");
+                assert_eq!(border(&state, Some(&live), 80), "");
+                assert!(border(&state, None, 80).contains("retrying in 5s"));
+                assert!(border(&answered, Some(&live), 80).contains("nothing to retry"));
+
+                let narrow = agents::working(&state, 0.0, "esc", 24, theme).ok_or("live row")?;
+                assert!(!narrow.to_string().contains("retry"), "{narrow}");
+                assert!(border(&state, Some(&narrow), 24).contains("retrying"));
+            }
+        }
         Ok(())
     }
 

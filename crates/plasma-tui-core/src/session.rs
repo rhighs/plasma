@@ -19,7 +19,6 @@ pub struct SessionSummary {
     pub updated: f64,
     pub status: SessionStatus,
     pub running_since: Option<f64>,
-    pub retrying: bool,
     pub metadata: Option<serde_json::Value>,
     metadata_event_time: Option<f64>,
     pub model_ref: Option<ModelRef>,
@@ -40,7 +39,6 @@ impl SessionSummary {
             updated: 0.0,
             status: SessionStatus::Idle,
             running_since: None,
-            retrying: false,
             metadata: None,
             metadata_event_time: None,
             model_ref: None,
@@ -61,7 +59,6 @@ impl SessionSummary {
             updated: info.time.updated,
             status: SessionStatus::Idle,
             running_since: None,
-            retrying: false,
             metadata: info.metadata.clone(),
             metadata_event_time: None,
             model_ref: info.model.clone(),
@@ -161,7 +158,6 @@ impl Sessions {
             }
             summary.status = existing.status;
             summary.running_since = existing.running_since;
-            summary.retrying = existing.retrying;
             summary.metadata_event_time = existing.metadata_event_time;
             if existing
                 .metadata_event_time
@@ -205,14 +201,7 @@ impl Sessions {
             }
             SessionStatus::Idle => {
                 entry.running_since = None;
-                entry.retrying = false;
             }
-        }
-    }
-
-    pub fn set_retrying(&mut self, session_id: &str, retrying: bool) {
-        if let Some(entry) = self.entries.get_mut(session_id) {
-            entry.retrying = retrying;
         }
     }
 

@@ -296,7 +296,6 @@ fn follow_directory(state: &mut AppState, info: &SessionInfo) -> Vec<Effect> {
 }
 
 pub(crate) fn clear_active_session_state(state: &mut AppState) {
-    state.retry_notice = None;
     state.retry_feedback = None;
     state.model_retry = None;
     state.stop_ask = None;
@@ -315,7 +314,6 @@ pub(crate) fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effe
     state.home_return = None;
     state.home_return_rev = None;
     state.active_session = Some(session_id.to_string());
-    state.restore_retry_notice(session_id);
     state.composer.select_session(session_id);
     scope.extend(state.transcript_scope());
     state
@@ -493,7 +491,7 @@ pub(super) fn apply_active(state: &mut AppState, sessions: &[String], generation
         let status = if sessions.contains(session_id) {
             SessionStatus::Running
         } else {
-            state.clear_retry(session_id);
+            state.clear_retry(session_id, None);
             state.clear_progress(session_id);
             state.transcript.settle_skill_loads(session_id);
             SessionStatus::Idle
@@ -505,7 +503,7 @@ pub(super) fn apply_active(state: &mut AppState, sessions: &[String], generation
 
 pub(super) fn live_status(state: &mut AppState, session_id: &str, status: SessionStatus) {
     if status == SessionStatus::Idle {
-        state.clear_retry(session_id);
+        state.clear_retry(session_id, None);
         state.clear_progress(session_id);
     }
     state.sessions.set_status(session_id, status);

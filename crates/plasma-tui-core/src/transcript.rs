@@ -1,6 +1,6 @@
 use plasma_protocol::{
-    AssistantMessage, CompactionMessage, CompactionState, FinishReason, ModelRef, RetryInfo,
-    SessionMessage, StructuredError, TaskStatus, TokenUsage, ToolContent, ToolState,
+    AssistantMessage, CompactionMessage, CompactionState, FinishReason, ModelRef, SessionMessage,
+    StructuredError, TaskStatus, TokenUsage, ToolContent, ToolState,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
@@ -71,7 +71,6 @@ pub struct Assistant {
     pub cost: Option<f64>,
     pub tokens: Option<TokenUsage>,
     pub error: Option<StructuredError>,
-    pub retry: Option<RetryInfo>,
 }
 
 impl Assistant {
@@ -86,7 +85,6 @@ impl Assistant {
             cost: None,
             tokens: None,
             error: None,
-            retry: None,
         }
     }
 
@@ -415,10 +413,23 @@ impl TranscriptMessage {
                 cost: message.cost,
                 tokens: message.tokens.clone(),
                 error: message.error.clone(),
-                retry: message.retry.clone(),
             })),
             local: false,
             revision: 0,
+        }
+    }
+
+    fn failure(&self) -> Option<&str> {
+        match &self.kind {
+            MessageKind::Assistant(assistant) => {
+                assistant.error.as_ref().map(|error| error.message.as_str())
+            }
+            MessageKind::Synthetic {
+                text,
+                source: Some(source),
+                ..
+            } if source == "turn-failed" => Some(text),
+            _ => None,
         }
     }
 
@@ -663,6 +674,13 @@ impl SessionBlockCache {
     }
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct FailedTurn {
+    pub since: Option<f64>,
+    pub at: f64,
+    pub error: String,
+}
+
 #[derive(Debug, Clone, Default)]
 struct SessionTranscript {
     messages: Vec<TranscriptMessage>,
@@ -671,6 +689,7 @@ struct SessionTranscript {
     undelivered: BTreeSet<String>,
     delivered: BTreeSet<String>,
     hidden: BTreeSet<String>,
+    failed_turns: HashMap<String, FailedTurn>,
     cache: Arc<SessionBlockCache>,
 }
 
@@ -678,6 +697,26 @@ impl SessionTranscript {
     fn pending(&self, message: &TranscriptMessage) -> bool {
         matches!(message.kind, MessageKind::User { .. })
             && (message.local || self.undelivered.contains(&message.id))
+    }
+
+    fn records(&self, turn: &FailedTurn) -> bool {
+        self.messages.iter().any(|message| {
+            turn.since.is_none_or(|since| message.created >= since)
+                && message.created <= turn.at
+                && message.failure() == Some(turn.error.as_str())
+        })
+    }
+
+    fn drop_repeated_failures(&mut self) {
+        let mut failed_turns = std::mem::take(&mut self.failed_turns);
+        failed_turns.retain(|notice, turn| {
+            let repeated = self.records(turn);
+            if repeated {
+                self.messages.retain(|message| message.id != *notice);
+            }
+            !repeated
+        });
+        self.failed_turns = failed_turns;
     }
 
     fn invalidate_cache(&mut self) {
@@ -1022,7 +1061,6 @@ impl Transcript {
                         incoming.cost = live.cost;
                         incoming.tokens = live.tokens.clone();
                         incoming.error = live.error.clone();
-                        incoming.retry = live.retry.clone();
                     }
                 }
                 if let Some(existing) = existing {
@@ -1066,6 +1104,7 @@ impl Transcript {
             }
             session.messages.extend(local);
             session.messages.extend(pending);
+            session.drop_repeated_failures();
             session.loaded = true;
             session.invalidate_cache();
         }
@@ -1147,6 +1186,21 @@ impl Transcript {
                     revision: 0,
                 },
             );
+        }
+    }
+
+    pub(crate) fn turn_failed(&mut self, session_id: &str, turn: FailedTurn) {
+        if self
+            .sessions
+            .get(session_id)
+            .is_some_and(|session| session.records(&turn))
+        {
+            return;
+        }
+        let text = format!("turn failed: {}", turn.error);
+        let notice = self.append_notice(session_id, turn.at, &text);
+        if let Some(session) = self.sessions.get_mut(session_id) {
+            session.failed_turns.insert(notice, turn);
         }
     }
 
@@ -1326,26 +1380,6 @@ impl Transcript {
         };
         if let MessageKind::Assistant(assistant) = &mut message.kind {
             assistant.close(created);
-            message.revision = revision;
-            session.invalidate_cache();
-        }
-    }
-
-    pub fn clear_active_retry(&mut self, session_id: &str) {
-        let revision = self.bump();
-        let Some(session) = self.sessions.get_mut(session_id) else {
-            return;
-        };
-        let target = session
-            .messages
-            .iter_mut()
-            .rev()
-            .find(|message| matches!(&message.kind, MessageKind::Assistant(_)));
-        let Some(message) = target else {
-            return;
-        };
-        if let MessageKind::Assistant(assistant) = &mut message.kind {
-            assistant.retry = None;
             message.revision = revision;
             session.invalidate_cache();
         }

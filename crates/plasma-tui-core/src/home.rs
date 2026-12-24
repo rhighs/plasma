@@ -156,7 +156,7 @@ fn running_sessions(state: &AppState, now: f64) -> ((Vec<Item>, usize), Vec<Stri
         }
         let (label, row_state, warn) = if asking > 0 {
             ("needs you", RowState::Waiting, false)
-        } else if s.retrying {
+        } else if state.retry_status(&s.id).is_some() {
             ("retrying", RowState::Running, true)
         } else {
             ("working", RowState::Running, false)
