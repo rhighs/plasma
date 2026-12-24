@@ -3,6 +3,7 @@ mod config;
 mod rpc;
 mod server;
 mod translate;
+mod v1;
 
 use std::sync::Arc;
 

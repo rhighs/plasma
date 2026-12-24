@@ -47,6 +47,7 @@ pub(crate) struct AttachedSession {
     pub(crate) tool_sessions: HashMap<String, String>,
     pub(crate) idempotency: HashMap<String, String>,
     pub(crate) idle_waiter: Option<oneshot::Sender<()>>,
+    pub(crate) prompts: Vec<PendingPrompt>,
     pub(crate) running: bool,
     pub(crate) user_messages: HashSet<String>,
     pub(crate) model: Option<String>,
@@ -77,10 +78,68 @@ impl AttachedSession {
             tool_sessions: HashMap::new(),
             idempotency: HashMap::new(),
             idle_waiter: None,
+            prompts: Vec::new(),
             running,
             user_messages: HashSet::new(),
             model,
             lossy: false,
+        }
+    }
+
+    fn track_prompts(&mut self, e: &Event) {
+        if self.prompts.is_empty() {
+            return;
+        }
+        let rid = e.data.get("request_id").and_then(Value::as_str);
+        match e.kind.as_str() {
+            kind::MESSAGE_CREATED | kind::TURN_STARTED => {
+                for p in &mut self.prompts {
+                    p.started |= rid == Some(p.request_id.as_str());
+                }
+            }
+            kind::TURN_FINISHED => {
+                let stop = map_stop_reason(&e.data, self.last_finish.as_deref());
+                for p in self.prompts.iter_mut().filter(|p| p.started) {
+                    p.stop.get_or_insert_with(|| stop.clone());
+                }
+            }
+            kind::PROMPT_CANCELLED => {
+                for p in &mut self.prompts {
+                    if rid == Some(p.request_id.as_str()) {
+                        p.stop = Some(StopReason::Cancelled);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn answer_prompts(&mut self) {
+        for p in std::mem::take(&mut self.prompts) {
+            match p.stop {
+                Some(stop) => {
+                    let _ = p.done.send(stop);
+                }
+                None => self.prompts.push(p),
+            }
+        }
+    }
+}
+
+pub(crate) struct PendingPrompt {
+    pub(crate) request_id: String,
+    started: bool,
+    stop: Option<StopReason>,
+    done: oneshot::Sender<StopReason>,
+}
+
+impl PendingPrompt {
+    pub(crate) fn new(request_id: String, done: oneshot::Sender<StopReason>) -> Self {
+        Self {
+            request_id,
+            started: false,
+            stop: None,
+            done,
         }
     }
 }
@@ -99,7 +158,7 @@ pub(crate) async fn run<W: AsyncWrite + Unpin + Send + 'static>(
         match rx.recv().await {
             Ok(Signal::Durable(e)) if e.stream_seq > last => {
                 last = e.stream_seq;
-                deliver(&wire, handle_durable(&kernel, &registry, &e).await?).await?;
+                forward(&kernel, &registry, &wire, &e).await?;
             }
             Ok(Signal::Live {
                 after,
@@ -108,7 +167,7 @@ pub(crate) async fn run<W: AsyncWrite + Unpin + Send + 'static>(
                 data,
             }) if after >= floor => {
                 let out = handle_live(&registry, &session_id, sig_kind, &data).await;
-                deliver(&wire, (out, None)).await?;
+                deliver(&wire, out).await?;
             }
             Ok(_) => {}
             Err(broadcast::error::RecvError::Lagged(_)) => {
@@ -128,17 +187,36 @@ fn lost_updates(why: impl std::fmt::Display) -> String {
     )
 }
 
+async fn forward<W: AsyncWrite + Unpin + Send>(
+    kernel: &Kernel,
+    registry: &Arc<Mutex<SessionRegistry>>,
+    wire: &Wire<W>,
+    e: &Event,
+) -> Result<(), String> {
+    let (out, idle_waiter) = handle_durable(kernel, registry, e).await?;
+    deliver(wire, out).await?;
+    if matches!(
+        e.kind.as_str(),
+        kind::TURN_FINISHED | kind::PROMPT_CANCELLED
+    ) && let Some(sess) = registry.lock().await.sessions.get_mut(&e.aggregate_id)
+        && !sess.replaying
+    {
+        sess.answer_prompts();
+    }
+    if let Some(waiter) = idle_waiter {
+        let _ = waiter.send(());
+    }
+    Ok(())
+}
+
 async fn deliver<W: AsyncWrite + Unpin + Send>(
     wire: &Wire<W>,
-    (out, idle_waiter): Outgoing,
+    out: Vec<(String, SessionUpdate)>,
 ) -> Result<(), String> {
     for (sid, update) in out {
         wire.send_update(sid, update)
             .await
             .map_err(|e| format!("ACP session update failed: {e}"))?;
-    }
-    if let Some(waiter) = idle_waiter {
-        let _ = waiter.send(());
     }
     Ok(())
 }
@@ -165,7 +243,7 @@ async fn catch_up<W: AsyncWrite + Unpin + Send>(
     };
     for e in events {
         last = e.stream_seq;
-        deliver(wire, handle_durable(kernel, registry, &e).await?).await?;
+        forward(kernel, registry, wire, &e).await?;
     }
     Ok(last)
 }
@@ -221,6 +299,7 @@ async fn handle_durable(
     let Some(sess) = reg.sessions.get_mut(sid) else {
         return Ok((Vec::new(), None));
     };
+    sess.track_prompts(e);
     if e.stream_seq <= sess.replay_floor {
         return Ok((Vec::new(), None));
     }

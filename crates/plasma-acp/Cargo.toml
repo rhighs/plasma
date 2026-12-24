@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Agent Client Protocol (ACP) v2 stdio server for Plasma."
+description = "Agent Client Protocol (ACP) stdio server for Plasma."
 
 [dependencies]
 agent-client-protocol-schema = { version = "1.22", default-features = false, features = ["unstable_protocol_v2"] }

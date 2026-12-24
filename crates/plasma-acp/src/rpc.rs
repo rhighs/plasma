@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use agent_client_protocol_schema::v1::SessionNotification;
 use agent_client_protocol_schema::v2::{
     CLIENT_METHOD_NAMES, Error, JsonRpcMessage, Notification, RequestId, Response, SessionId,
     SessionUpdate, UpdateSessionNotification,
@@ -8,6 +9,8 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::sync::Mutex;
+
+use crate::v1::Translator;
 
 #[derive(Debug)]
 pub(crate) enum Inbound {
@@ -109,8 +112,13 @@ pub(crate) fn parse_line(line: &str) -> Inbound {
     }
 }
 
+struct Out<W> {
+    writer: W,
+    v1: Option<Translator>,
+}
+
 pub(crate) struct Wire<W> {
-    out: Arc<Mutex<W>>,
+    out: Arc<Mutex<Out<W>>>,
 }
 
 impl<W> Clone for Wire<W> {
@@ -124,7 +132,17 @@ impl<W> Clone for Wire<W> {
 impl<W: AsyncWrite + Unpin + Send> Wire<W> {
     pub(crate) fn new(writer: W) -> Self {
         Self {
-            out: Arc::new(Mutex::new(writer)),
+            out: Arc::new(Mutex::new(Out { writer, v1: None })),
+        }
+    }
+
+    pub(crate) async fn set_v1(&self, translator: Option<Translator>) {
+        self.out.lock().await.v1 = translator;
+    }
+
+    pub(crate) async fn open_session(&self, sid: &str) {
+        if let Some(v1) = &mut self.out.lock().await.v1 {
+            v1.open_session(sid);
         }
     }
 
@@ -134,7 +152,7 @@ impl<W: AsyncWrite + Unpin + Send> Wire<W> {
         result: R,
     ) -> std::io::Result<()> {
         let msg = JsonRpcMessage::wrap(Response::Result { id, result });
-        self.write_msg(&msg).await
+        write_msg(&mut self.out.lock().await.writer, &msg).await
     }
 
     pub(crate) async fn send_error(
@@ -143,7 +161,7 @@ impl<W: AsyncWrite + Unpin + Send> Wire<W> {
         error: Error,
     ) -> std::io::Result<()> {
         let msg = JsonRpcMessage::wrap(Response::<Value>::Error { id, error });
-        self.write_msg(&msg).await
+        write_msg(&mut self.out.lock().await.writer, &msg).await
     }
 
     pub(crate) async fn send_update(
@@ -151,22 +169,39 @@ impl<W: AsyncWrite + Unpin + Send> Wire<W> {
         session_id: impl Into<SessionId>,
         update: SessionUpdate,
     ) -> std::io::Result<()> {
-        let notif = Notification {
-            method: Arc::from(CLIENT_METHOD_NAMES.session_update),
-            params: Some(UpdateSessionNotification::new(session_id, update)),
-        };
-        let msg = JsonRpcMessage::wrap(notif);
-        self.write_msg(&msg).await
-    }
-
-    async fn write_msg<M: Serialize>(&self, msg: &M) -> std::io::Result<()> {
-        let mut line = serde_json::to_string(msg)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        line.push('\n');
+        let sid = session_id.into();
         let mut out = self.out.lock().await;
-        out.write_all(line.as_bytes()).await?;
-        out.flush().await
+        let Out { writer, v1 } = &mut *out;
+        let Some(v1) = v1 else {
+            return write_update(writer, UpdateSessionNotification::new(sid, update)).await;
+        };
+        for update in v1.translate(&sid.0, update) {
+            write_update(writer, SessionNotification::new(Arc::clone(&sid.0), update)).await?;
+        }
+        Ok(())
     }
+}
+
+async fn write_update<W: AsyncWrite + Unpin, P: Serialize>(
+    writer: &mut W,
+    params: P,
+) -> std::io::Result<()> {
+    let notif = Notification {
+        method: Arc::from(CLIENT_METHOD_NAMES.session_update),
+        params: Some(params),
+    };
+    write_msg(writer, &JsonRpcMessage::wrap(notif)).await
+}
+
+async fn write_msg<W: AsyncWrite + Unpin, M: Serialize>(
+    writer: &mut W,
+    msg: &M,
+) -> std::io::Result<()> {
+    let mut line = serde_json::to_string(msg)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    line.push('\n');
+    writer.write_all(line.as_bytes()).await?;
+    writer.flush().await
 }
 
 #[cfg(test)]

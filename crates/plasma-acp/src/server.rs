@@ -4,32 +4,34 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use agent_client_protocol_schema::ProtocolVersion;
 use agent_client_protocol_schema::v2::{
-    AGENT_METHOD_NAMES, AbsolutePath, AgentCapabilities, CancelRequestNotification,
-    CancelSessionNotification, CancelTerminalRequest, CancelTerminalResponse,
-    CancelToolCallRequest, CancelToolCallResponse, CloseSessionRequest, CloseSessionResponse,
-    DeleteSessionRequest, DeleteSessionResponse, Error, IdleStateUpdate, Implementation,
-    InitializeRequest, InitializeResponse, ListSessionsRequest, ListSessionsResponse,
-    NewSessionRequest, NewSessionResponse, PROTOCOL_LEVEL_METHOD_NAMES, PromptCapabilities,
-    PromptEmbeddedContextCapabilities, PromptImageCapabilities, PromptRequest, PromptResponse,
-    ReplayComplete, ReplayFrom, RequestId, ResumeSessionRequest, ResumeSessionResponse,
-    RunningStateUpdate, SessionCapabilities, SessionDeleteCapabilities, SessionInfo,
-    SessionListCursor, SessionUpdate, SetSessionConfigOptionRequest,
-    SetSessionConfigOptionResponse, StateUpdate, UserMessage,
+    AGENT_METHOD_NAMES, AbsolutePath, AgentCapabilities, AvailableCommand, AvailableCommandsUpdate,
+    CancelRequestNotification, CancelSessionNotification, CancelTerminalRequest,
+    CancelTerminalResponse, CancelToolCallRequest, CancelToolCallResponse, CloseSessionRequest,
+    CloseSessionResponse, DeleteSessionRequest, DeleteSessionResponse, Error, IdleStateUpdate,
+    Implementation, InitializeRequest, InitializeResponse, ListSessionsRequest,
+    ListSessionsResponse, NewSessionRequest, NewSessionResponse, Notice, NoticeSeverity,
+    PROTOCOL_LEVEL_METHOD_NAMES, PromptCapabilities, PromptEmbeddedContextCapabilities,
+    PromptImageCapabilities, PromptRequest, PromptResponse, ReplayComplete, ReplayFrom, RequestId,
+    ResumeSessionRequest, ResumeSessionResponse, RunningStateUpdate, SessionCapabilities,
+    SessionDeleteCapabilities, SessionInfo, SessionListCursor, SessionUpdate,
+    SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, StateUpdate, StopReason,
+    UserMessage,
 };
+use agent_client_protocol_schema::{ProtocolVersion, v1 as acp_v1};
 use plasma_kernel::local::is_archived;
 use plasma_kernel::todo::TodoItem;
 use plasma_kernel::{Admission, Error as KernelError, Kernel, NewSession, kind};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 use tokio::io::AsyncWrite;
 use tokio::sync::{Mutex, oneshot};
 
-use crate::bridge::{AttachedSession, SessionRegistry, question_notice};
+use crate::bridge::{AttachedSession, PendingPrompt, SessionRegistry, question_notice};
 use crate::config::{self, CONFIG_MODEL, CONFIG_THOUGHT_LEVEL};
 use crate::rpc::{Inbound, Wire};
-use crate::translate;
+use crate::{translate, v1};
 
 const LIST_PAGE_SIZE: usize = 50;
 const CLOSE_DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
@@ -57,6 +59,7 @@ pub(crate) struct Server<W> {
     default_model: Option<String>,
     registry: Arc<Mutex<SessionRegistry>>,
     wire: Wire<W>,
+    v1: bool,
     initialized: bool,
     used: bool,
     run_nonce: String,
@@ -82,6 +85,7 @@ impl<W: AsyncWrite + Unpin + Send + 'static> Server<W> {
             default_model,
             registry,
             wire,
+            v1: false,
             initialized: false,
             used: false,
             run_nonce,
@@ -139,10 +143,26 @@ impl<W: AsyncWrite + Unpin + Send + 'static> Server<W> {
                     )
                     .await;
             }
-            match self.initialize(params) {
-                Ok(resp) => return self.wire.send_result(id, resp).await,
-                Err(err) => return self.wire.send_error(Some(id), err).await,
-            }
+            let version = params
+                .as_ref()
+                .and_then(|p| ProtocolVersion::deserialize(p.get("protocolVersion")?).ok());
+            return match version {
+                Some(v) if v < ProtocolVersion::V1 => {
+                    let err = Error::unsupported_protocol_version(
+                        v,
+                        &[ProtocolVersion::V1, ProtocolVersion::V2],
+                    );
+                    self.wire.send_error(Some(id), err).await
+                }
+                Some(ProtocolVersion::V1) => {
+                    let res = self.initialize_v1(params).await.map_err(CallErr::from);
+                    self.reply(id, res).await
+                }
+                _ => {
+                    let res = self.initialize(params).await.map_err(CallErr::from);
+                    self.reply(id, res).await
+                }
+            };
         }
 
         if !self.initialized {
@@ -157,6 +177,125 @@ impl<W: AsyncWrite + Unpin + Send + 'static> Server<W> {
         }
         self.used = true;
 
+        if self.v1 {
+            self.handle_v1_request(id, method, params).await
+        } else {
+            self.handle_v2_request(id, method, params).await
+        }
+    }
+
+    async fn handle_v1_request(
+        &mut self,
+        id: RequestId,
+        method: &str,
+        mut params: Option<Value>,
+    ) -> std::io::Result<()> {
+        let names = acp_v1::AGENT_METHOD_NAMES;
+        let mut fields = params.as_mut().and_then(Value::as_object_mut);
+        match method {
+            m if m == names.session_new => {
+                let has_servers = take_mcp_servers(&mut fields);
+                let created = match self.session_new(params).await {
+                    Ok(created) => created,
+                    Err(e) => return self.reply::<Value>(id, Err(e)).await,
+                };
+                let sid = created.session_id.0;
+                let resp = acp_v1::NewSessionResponse::new(Arc::clone(&sid))
+                    .config_options(v1::config_options(&created.config_options));
+                self.wire.send_result(id, resp).await?;
+                self.announce_v1(&sid, created.available_commands, has_servers)
+                    .await
+            }
+            m if m == names.session_load => {
+                let has_servers = take_mcp_servers(&mut fields);
+                let mut sid = String::new();
+                if let Some(fields) = fields {
+                    fields.insert("replayFrom".into(), json!({ "type": "start" }));
+                    if let Some(id) = fields.get("sessionId").and_then(Value::as_str) {
+                        id.clone_into(&mut sid);
+                    }
+                }
+                let loaded = match self.session_resume(params).await {
+                    Ok(loaded) => loaded,
+                    Err(e) => return self.reply::<Value>(id, Err(e)).await,
+                };
+                let resp = acp_v1::LoadSessionResponse::new()
+                    .config_options(v1::config_options(&loaded.config_options));
+                self.wire.send_result(id, resp).await?;
+                self.announce_v1(&sid, loaded.available_commands, has_servers)
+                    .await
+            }
+            m if m == names.session_prompt => {
+                let (done, stopped) = oneshot::channel();
+                if let Err(e) = self.session_prompt(params, Some(done)).await {
+                    return self.reply::<Value>(id, Err(e)).await;
+                }
+                let wire = self.wire.clone();
+                tokio::spawn(async move {
+                    let stop = stopped.await.unwrap_or(StopReason::Cancelled);
+                    let _ = match v1::prompt_response(stop) {
+                        Ok(resp) => wire.send_result(id, resp).await,
+                        Err(e) => wire.send_error(Some(id), e).await,
+                    };
+                });
+                Ok(())
+            }
+            m if m == names.session_set_config_option => {
+                if let Some(fields) = fields {
+                    fields.entry("type").or_insert_with(|| "id".into());
+                }
+                let res = self.session_set_config_option(params).await.map(|set| {
+                    acp_v1::SetSessionConfigOptionResponse::new(v1::config_options(
+                        &set.config_options,
+                    ))
+                });
+                self.reply(id, res.map_err(CallErr::from)).await
+            }
+            m if m == names.session_list
+                || m == names.session_close
+                || m == names.session_delete =>
+            {
+                self.handle_v2_request(id, method, params).await
+            }
+            _ => {
+                self.wire
+                    .send_error(Some(id), Error::method_not_found().data(method))
+                    .await
+            }
+        }
+    }
+
+    async fn announce_v1(
+        &self,
+        sid: &str,
+        commands: Vec<AvailableCommand>,
+        has_servers: bool,
+    ) -> std::io::Result<()> {
+        self.wire
+            .send_update(
+                sid,
+                SessionUpdate::AvailableCommandsUpdate(AvailableCommandsUpdate::new(commands)),
+            )
+            .await?;
+        if !has_servers {
+            return Ok(());
+        }
+        let notice = Notice::new(
+            NoticeSeverity::Warning,
+            "MCP servers from the client were not started",
+        )
+        .description("Plasma uses the MCP servers in its own [mcp] config.");
+        self.wire
+            .send_update(sid, SessionUpdate::Notice(notice))
+            .await
+    }
+
+    async fn handle_v2_request(
+        &mut self,
+        id: RequestId,
+        method: &str,
+        params: Option<Value>,
+    ) -> std::io::Result<()> {
         match method {
             m if m == AGENT_METHOD_NAMES.session_new => {
                 let res = self.session_new(params).await;
@@ -176,7 +315,7 @@ impl<W: AsyncWrite + Unpin + Send + 'static> Server<W> {
             }
             m if m == AGENT_METHOD_NAMES.session_close => self.session_close(id, params).await,
             m if m == AGENT_METHOD_NAMES.session_prompt => {
-                let res = self.session_prompt(params).await;
+                let res = self.session_prompt(params, None).await;
                 self.reply(id, res).await
             }
             m if m == AGENT_METHOD_NAMES.session_set_config_option => {
@@ -214,15 +353,23 @@ impl<W: AsyncWrite + Unpin + Send + 'static> Server<W> {
         }
     }
 
-    fn initialize(&mut self, params: Option<Value>) -> Result<InitializeResponse, Error> {
-        let req: InitializeRequest = parse_params(params)?;
-        if req.protocol_version < ProtocolVersion::V2 {
-            return Err(Error::unsupported_protocol_version(
-                req.protocol_version,
-                &[ProtocolVersion::V2],
-            ));
-        }
+    async fn initialize_v1(
+        &mut self,
+        params: Option<Value>,
+    ) -> Result<acp_v1::InitializeResponse, Error> {
+        let req: acp_v1::InitializeRequest = parse_params(params)?;
+        self.wire
+            .set_v1(Some(v1::Translator::new(&req.client_capabilities)))
+            .await;
+        self.v1 = true;
+        self.initialized = true;
+        Ok(v1::initialize_response(&self.version))
+    }
 
+    async fn initialize(&mut self, params: Option<Value>) -> Result<InitializeResponse, Error> {
+        parse_params::<InitializeRequest>(params)?;
+        self.wire.set_v1(None).await;
+        self.v1 = false;
         self.initialized = true;
 
         let capabilities = AgentCapabilities::new().session(
@@ -276,6 +423,7 @@ impl<W: AsyncWrite + Unpin + Send + 'static> Server<W> {
                 AttachedSession::new(req.cwd.0.clone(), snap.at, active_model.clone(), false, 0.0),
             );
         }
+        self.wire.open_session(&sid).await;
 
         let config_options = config::config_options(&self.kernel, active_model.as_deref());
         let available_commands = config::available_commands(&self.kernel, &req.cwd.0);
@@ -420,6 +568,7 @@ impl<W: AsyncWrite + Unpin + Send + 'static> Server<W> {
 
         let replay_result: std::io::Result<()> = async {
             if replay_start {
+                self.wire.open_session(&sid).await;
                 for msg in &msg_snap.val {
                     for upd in translate::replay_message(msg, &stored_dir, &replay_tool_sessions) {
                         self.wire.send_update(sid.as_str(), upd).await?;
@@ -592,7 +741,11 @@ impl<W: AsyncWrite + Unpin + Send + 'static> Server<W> {
         Ok(())
     }
 
-    async fn session_prompt(&mut self, params: Option<Value>) -> Result<PromptResponse, CallErr> {
+    async fn session_prompt(
+        &mut self,
+        params: Option<Value>,
+        done: Option<oneshot::Sender<StopReason>>,
+    ) -> Result<PromptResponse, CallErr> {
         let req: PromptRequest = parse_params(params)?;
         let sid = req.session_id.0.to_string();
 
@@ -623,11 +776,14 @@ impl<W: AsyncWrite + Unpin + Send + 'static> Server<W> {
             }
         };
         let message_id = format!("usr_{request_id}");
+        let echo = done.is_none();
 
         {
             let mut reg = self.registry.lock().await;
             if let Some(sess) = reg.sessions.get_mut(&sid) {
                 sess.replaying = true;
+                sess.prompts
+                    .extend(done.map(|done| PendingPrompt::new(request_id.clone(), done)));
             }
         }
 
@@ -654,6 +810,11 @@ impl<W: AsyncWrite + Unpin + Send + 'static> Server<W> {
         let admission = match admitted {
             Ok(a) => a,
             Err(e) => {
+                let mut reg = self.registry.lock().await;
+                if let Some(sess) = reg.sessions.get_mut(&sid) {
+                    sess.prompts.retain(|p| p.request_id != request_id);
+                }
+                drop(reg);
                 let _ = self.flush_buffered_updates(&sid).await;
                 return Err(map_session_error(e, &req.session_id).into());
             }
@@ -667,7 +828,8 @@ impl<W: AsyncWrite + Unpin + Send + 'static> Server<W> {
             }
         }
 
-        if admission != Admission::Duplicate
+        if echo
+            && admission != Admission::Duplicate
             && let Err(err) = self
                 .wire
                 .send_update(
@@ -813,6 +975,7 @@ impl<W: AsyncWrite + Unpin + Send + 'static> Server<W> {
                 };
                 if sess.pending_updates.is_empty() {
                     sess.replaying = false;
+                    sess.answer_prompts();
                     break;
                 }
                 std::mem::take(&mut sess.pending_updates)
@@ -854,6 +1017,13 @@ async fn detach_session(registry: &Mutex<SessionRegistry>, sid: &str) {
 fn parse_params<T: DeserializeOwned>(params: Option<Value>) -> Result<T, Error> {
     let val = params.ok_or_else(|| Error::invalid_params().data("missing params object"))?;
     serde_json::from_value(val).map_err(Error::from)
+}
+
+fn take_mcp_servers(params: &mut Option<&mut Map<String, Value>>) -> bool {
+    params
+        .as_mut()
+        .and_then(|p| p.remove("mcpServers"))
+        .is_some_and(|servers| servers.as_array().is_some_and(|s| !s.is_empty()))
 }
 
 fn validate_session_workspace_options(
