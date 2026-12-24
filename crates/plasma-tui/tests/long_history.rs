@@ -121,3 +121,38 @@ fn a_streamed_delta_rewraps_only_the_live_block() -> Test {
     }
     Ok(())
 }
+
+#[test]
+fn a_reload_rewraps_only_the_changed_answer() -> Test {
+    let history = |answer: &str| {
+        let mut messages = conversation(40);
+        messages[41] = fixture::assistant("msg_a20", 1_201.0, 1_202.0, vec![fixture::text(answer)]);
+        messages[43] = fixture::assistant(
+            "msg_a21",
+            1_211.0,
+            1_212.0,
+            vec![fixture::tool_completed(
+                "call_1",
+                "read",
+                json!({ "path": "src/lib.rs" }),
+                "1\tfn main() {}\n",
+                1_211.0,
+                1_212.0,
+            )],
+        );
+        messages
+    };
+    let mut state = fixture::ready();
+    let mut renderer = Renderer::new(theme());
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, 40))?;
+    fixture::load(&mut state, history("first answer"));
+    frame(&mut renderer, &mut state, &mut terminal)?;
+    let wraps = renderer.wraps();
+    fixture::load(&mut state, history("first answer"));
+    frame(&mut renderer, &mut state, &mut terminal)?;
+    assert_eq!(renderer.wraps(), wraps);
+    fixture::load(&mut state, history("second answer"));
+    frame(&mut renderer, &mut state, &mut terminal)?;
+    assert_eq!(renderer.wraps(), wraps + 1);
+    Ok(())
+}

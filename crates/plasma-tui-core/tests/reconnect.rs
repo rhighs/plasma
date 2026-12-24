@@ -404,8 +404,7 @@ fn shutdown_freezes_timers_and_stream_reset_refetches() -> Test {
             Effect::FetchMessages {
                 generation: 2,
                 session_id: "ses_1".to_string(),
-                limit: 100_000,
-                cursor: None
+                limit: 100_000
             },
             Effect::FetchForms {
                 generation: state.requests.generation(),
@@ -452,7 +451,6 @@ fn a_stale_message_page_never_overwrites_a_newer_one() -> Test {
         Msg::MessagesLoaded {
             session_id: "ses_1".to_string(),
             messages: vec![page("msg_new", "newer")?],
-            cursor: None,
             generation: newest,
         },
     );
@@ -461,7 +459,6 @@ fn a_stale_message_page_never_overwrites_a_newer_one() -> Test {
         Msg::MessagesLoaded {
             session_id: "ses_1".to_string(),
             messages: vec![page("msg_old", "older")?],
-            cursor: None,
             generation: newest - 1,
         },
     );

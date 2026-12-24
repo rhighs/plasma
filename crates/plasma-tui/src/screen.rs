@@ -365,11 +365,7 @@ pub(crate) fn fullscreen_tail_with_banner(
         head.push(Line::default());
     }
     let total = head.len() + body_rows;
-    if std::mem::take(&mut state.history_prepended) {
-        state.scroll.measure_prepend(total, height);
-    } else {
-        state.scroll.measure(total, height);
-    }
+    state.scroll.measure(total, height);
     if let Some(row) = anchor.and_then(|anchor| renderer.anchor_row(anchor, head.len())) {
         if held {
             state.scroll.hold(row);

@@ -19,7 +19,6 @@ fn build_2000_message_session() -> AppState {
     let mut state = fixture::ready();
     state.screen = ScreenMode::Fullscreen;
     state.settings.tools = Some("full".to_string());
-    state.transcript.hold("ses_1");
 
     let mut messages = Vec::with_capacity(MESSAGE_COUNT);
     for i in 0..MESSAGE_COUNT {

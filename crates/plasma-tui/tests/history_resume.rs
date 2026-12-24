@@ -460,10 +460,6 @@ async fn check_resumed_history(client: &Client, session: &str) -> R {
     let _ = update(&mut state, tasks);
     let mut renderer = Renderer::new(Theme::default());
     renderer.set_expand_all(true);
-    assert!(
-        update(&mut state, Msg::LoadOlder).is_empty(),
-        "nothing older is left to page in"
-    );
     let messages = state.transcript.messages(&session);
     let ids: BTreeSet<_> = messages.iter().map(|message| &message.id).collect();
     assert_eq!(ids.len(), messages.len(), "duplicate history message");

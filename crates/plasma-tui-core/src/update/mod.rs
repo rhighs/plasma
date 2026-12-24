@@ -37,7 +37,6 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         pending.insert(session_id.clone(), *generation);
         true
     });
-    hold_while_scrolled(state);
     if !had_form
         && state.overlays.is_empty()
         && state.stop_ask.is_some()
@@ -50,28 +49,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
 }
 
 pub(super) fn follow_transcript(state: &mut AppState) {
-    state.older_fetches.clear();
-    state.history_prepended = false;
-    for session_id in std::mem::take(&mut state.history_holds) {
-        state.transcript.release(&session_id);
-    }
     state.scroll.follow();
-}
-
-fn hold_while_scrolled(state: &mut AppState) {
-    let wanted = (!state.scroll.following())
-        .then(|| state.active_session.clone())
-        .flatten();
-    if state.scroll_hold == wanted {
-        return;
-    }
-    if let Some(previous) = state.scroll_hold.take() {
-        state.transcript.release(&previous);
-    }
-    if let Some(session_id) = &wanted {
-        state.transcript.hold(session_id);
-    }
-    state.scroll_hold = wanted;
 }
 
 fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
@@ -118,9 +96,8 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::MessagesLoaded {
             session_id,
             messages,
-            cursor,
             generation,
-        } => session::messages_loaded(state, &session_id, &messages, cursor, generation),
+        } => session::messages_loaded(state, &session_id, &messages, generation),
         Msg::ActiveLoaded {
             sessions,
             generation,
@@ -128,16 +105,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             session::apply_active(state, &sessions, generation);
             Vec::new()
         }
-        Msg::OlderMessagesLoaded {
-            session_id,
-            messages,
-            cursor,
-        } => session::older_messages_loaded(state, &session_id, &messages, cursor),
-        Msg::OlderMessagesFailed {
-            session_id,
-            message,
-        } => session::older_messages_failed(state, &session_id, &message),
-        Msg::LoadOlder => session::load_older(state),
         Msg::FormsLoaded {
             session_id,
             forms,

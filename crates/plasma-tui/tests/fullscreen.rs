@@ -820,7 +820,6 @@ fn palette_latest_preserves_draft_selection_and_does_not_reemit_inline_history()
                 text: "retained output".into(),
             },
         }],
-        None,
         0,
     );
     let mut renderer = Renderer::new(theme);

@@ -563,7 +563,6 @@ fn background_reads() -> Vec<(Effect, Want)> {
             Effect::FetchMessages {
                 session_id: sid(),
                 limit: 10,
-                cursor: None,
                 generation: 0,
             },
             Want::Failed,

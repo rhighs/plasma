@@ -48,23 +48,12 @@ pub enum Msg {
     MessagesLoaded {
         session_id: String,
         messages: Vec<SessionMessage>,
-        cursor: Option<String>,
         generation: u64,
     },
     ActiveLoaded {
         sessions: Vec<String>,
         generation: u64,
     },
-    OlderMessagesLoaded {
-        session_id: String,
-        messages: Vec<SessionMessage>,
-        cursor: Option<String>,
-    },
-    OlderMessagesFailed {
-        session_id: String,
-        message: String,
-    },
-    LoadOlder,
     FormsLoaded {
         generation: u64,
         session_id: String,
@@ -231,7 +220,6 @@ pub enum Effect {
     FetchMessages {
         session_id: String,
         limit: u32,
-        cursor: Option<String>,
         generation: u64,
     },
     FetchActive {

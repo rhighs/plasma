@@ -110,46 +110,28 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
         Effect::FetchMessages {
             session_id,
             limit,
-            cursor,
             generation,
         } => {
-            let older = cursor.is_some();
             let page = client
                 .messages(
                     &session_id,
                     &MessageListQuery {
                         limit: Some(limit),
-                        order: if older { None } else { Some(Order::Desc) },
-                        cursor,
+                        order: Some(Order::Desc),
+                        cursor: None,
                     },
                 )
                 .await;
             let page = match page {
                 Ok(page) => page,
-                Err(error) if older => {
-                    return Msg::OlderMessagesFailed {
-                        session_id,
-                        message: error.to_string(),
-                    };
-                }
                 Err(error) => return session_failed(session_id, error.to_string()),
             };
             let mut messages = page.data;
             messages.reverse();
-            let cursor = page.cursor.next;
-            if older {
-                Msg::OlderMessagesLoaded {
-                    session_id,
-                    messages,
-                    cursor,
-                }
-            } else {
-                Msg::MessagesLoaded {
-                    session_id,
-                    messages,
-                    cursor,
-                    generation,
-                }
+            Msg::MessagesLoaded {
+                session_id,
+                messages,
+                generation,
             }
         }
         Effect::AdmitPrompt {

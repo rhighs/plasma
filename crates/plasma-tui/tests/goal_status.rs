@@ -220,7 +220,6 @@ fn message_text_cannot_complete_a_goal_and_keyboard_details_keep_pause_reason()
                 3.0,
                 vec![common::text("Goal achieved. All done.")],
             )],
-            cursor: None,
             generation: 0,
         },
     );
