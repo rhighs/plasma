@@ -499,47 +499,44 @@ fn a_long_session_is_never_trimmed() -> Test {
 }
 
 #[test]
-fn older_pages_load_twenty_messages_at_a_time() -> Test {
-    let current: Vec<SessionMessage> = (0..25)
-        .map(|index| user_message(&format!("msg_{index}"), "hello", index as f64))
-        .collect::<Result<_, _>>()?;
-    let mut state = ready();
-    let generation = state.message_fetches.get("ses_1").copied().unwrap_or(0);
-    update(
-        &mut state,
-        Msg::MessagesLoaded {
-            generation,
-            session_id: "ses_1".to_string(),
-            messages: current,
-            cursor: Some("cursor_2".to_string()),
+fn leaving_or_switching_session_clears_transient_session_state() -> Test {
+    use plasma_tui_core::app::{Notice, RetryClock, StopAsk};
+    let leave: [fn(&mut plasma_tui_core::AppState); 2] = [
+        |state| {
+            submitted(state, "/new");
         },
-    );
-    assert_eq!(state.transcript.cursor("ses_1"), Some("cursor_2"));
-    let effects = update(&mut state, Msg::LoadOlder);
-    assert_eq!(
-        effects,
-        vec![Effect::FetchMessages {
-            generation: 0,
-            session_id: "ses_1".to_string(),
-            limit: 20,
-            cursor: Some("cursor_2".to_string())
-        }]
-    );
-
-    let older: Vec<SessionMessage> = (0..20)
-        .map(|index| user_message(&format!("old_{index}"), "hello", index as f64))
-        .collect::<Result<_, _>>()?;
-    update(
-        &mut state,
-        Msg::OlderMessagesLoaded {
-            session_id: "ses_1".to_string(),
-            messages: older,
-            cursor: None,
+        |state| {
+            update(
+                state,
+                Msg::SelectSession {
+                    session_id: "ses_2".into(),
+                },
+            );
         },
-    );
-    assert_eq!(state.transcript.len("ses_1"), 45);
-    assert_eq!(state.transcript.messages("ses_1")[0].id, "old_0");
-    assert_eq!(state.transcript.cursor("ses_1"), None);
+    ];
+    for (leave, active) in leave.into_iter().zip([None, Some("ses_2")]) {
+        let mut state = ready();
+        state.stop_ask = Some(StopAsk {
+            tasks: vec!["t1".into()],
+            label: "task".into(),
+        });
+        state.retry_notice = Some((
+            Some("msg_1".into()),
+            Notice::info("retrying"),
+            RetryClock {
+                deadline: Some(5_000.0),
+                tail: String::new(),
+            },
+        ));
+        state.retry_feedback = Some(("ses_1".into(), Notice::info("retried"), 5_000.0));
+        state.model_retry = Some("rej_1".into());
+        leave(&mut state);
+        assert_eq!(state.active_session(), active);
+        assert!(state.stop_ask.is_none());
+        assert!(state.retry_notice.is_none());
+        assert!(state.retry_feedback.is_none());
+        assert!(state.model_retry.is_none());
+    }
     Ok(())
 }
 
@@ -1423,7 +1420,6 @@ fn a_page_read_before_delivery_keeps_the_admitted_first_prompt() -> Test {
         Msg::MessagesLoaded {
             session_id: "ses_new".to_string(),
             messages: Vec::new(),
-            cursor: None,
             generation,
         },
     );
@@ -1435,7 +1431,6 @@ fn a_page_read_before_delivery_keeps_the_admitted_first_prompt() -> Test {
         Msg::MessagesLoaded {
             session_id: "ses_new".to_string(),
             messages: Vec::new(),
-            cursor: None,
             generation,
         },
     );
@@ -1449,7 +1444,6 @@ fn a_page_read_before_delivery_keeps_the_admitted_first_prompt() -> Test {
                 "Start the refactor",
                 1500.0,
             )?],
-            cursor: None,
             generation,
         },
     );
@@ -2073,7 +2067,6 @@ fn stale_history_keeps_tool_identity_and_live_result() -> Test {
             Effect::FetchMessages {
                 session_id,
                 generation,
-                cursor: None,
                 ..
             } if session_id == "ses_1" => Some(generation),
             _ => None,
@@ -2097,7 +2090,6 @@ fn stale_history_keeps_tool_identity_and_live_result() -> Test {
             session_id: "ses_1".into(),
             generation,
             messages: vec![snapshot],
-            cursor: None,
         },
     );
     send_json(
@@ -2177,7 +2169,6 @@ fn stale_history_keeps_tool_identity_and_live_result() -> Test {
                 session_id: "ses_1".into(),
                 generation,
                 messages: vec![page(include_tool)?],
-                cursor: None,
             },
         );
         Ok(())
@@ -2246,7 +2237,6 @@ fn stale_history_merges_consumed_receipt_live_tool_and_assistant_text() -> Test 
         Effect::FetchMessages {
             session_id,
             generation,
-            cursor: None,
             ..
         } if session_id == SESSION => Some(generation),
         _ => None,
@@ -2288,7 +2278,6 @@ fn stale_history_merges_consumed_receipt_live_tool_and_assistant_text() -> Test 
             session_id: SESSION.into(),
             generation,
             messages: vec![user_message(PROMPT_ID, PROMPT, 1001.0)?, snapshot],
-            cursor: None,
         },
     );
 

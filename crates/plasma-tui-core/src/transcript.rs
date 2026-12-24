@@ -3,27 +3,26 @@ use plasma_protocol::{
     SessionMessage, SessionOutcome, StructuredError, TaskStatus, TokenUsage, ToolContent,
     ToolState,
 };
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 pub const MESSAGE_WINDOW: usize = 100_000;
-pub const PAGE_SIZE: usize = 20;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum AssistantPart {
     Text(TextPart),
     Reasoning(ReasoningPart),
     Tool(Box<ToolPart>),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TextPart {
     pub ordinal: u64,
     pub text: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ReasoningPart {
     pub ordinal: u64,
     pub text: String,
@@ -39,13 +38,13 @@ pub enum ToolStatus {
     Error,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ToolInput {
     Streaming(String),
     Ready(serde_json::Value),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ToolPart {
     pub id: String,
     pub name: String,
@@ -62,7 +61,7 @@ pub struct ToolPart {
     pub completed: Option<f64>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Assistant {
     pub model: Option<ModelRef>,
     pub created: f64,
@@ -244,7 +243,7 @@ impl Assistant {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum MessageKind {
     User {
         text: String,
@@ -302,7 +301,7 @@ pub enum SkillLoadStatus {
     Canceled,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TranscriptMessage {
     pub id: String,
     pub created: f64,
@@ -736,9 +735,7 @@ impl SessionBlockCache {
 #[derive(Debug, Clone, Default)]
 struct SessionTranscript {
     messages: Vec<TranscriptMessage>,
-    holds: u32,
     loaded: bool,
-    cursor: Option<String>,
     admitted: BTreeSet<String>,
     undelivered: BTreeSet<String>,
     delivered: BTreeSet<String>,
@@ -841,8 +838,6 @@ impl SessionTranscript {
 #[derive(Debug, Clone)]
 pub struct Transcript {
     sessions: BTreeMap<String, SessionTranscript>,
-    window: usize,
-    page_size: usize,
     next_local: u64,
     next_revision: u64,
     blocks: BlockCache,
@@ -882,8 +877,6 @@ impl Transcript {
     pub fn new() -> Self {
         Self {
             sessions: BTreeMap::new(),
-            window: MESSAGE_WINDOW,
-            page_size: PAGE_SIZE,
             next_local: 0,
             next_revision: 0,
             blocks: BlockCache::default(),
@@ -931,23 +924,6 @@ impl Transcript {
 
     pub fn is_empty(&self, session_id: &str) -> bool {
         self.len(session_id) == 0
-    }
-
-    pub fn holds(&self, session_id: &str) -> u32 {
-        self.sessions
-            .get(session_id)
-            .map_or(0, |session| session.holds)
-    }
-
-    pub fn hold(&mut self, session_id: &str) {
-        let session = self.sessions.entry(session_id.to_string()).or_default();
-        session.holds = session.holds.saturating_add(1);
-    }
-
-    pub(crate) fn release(&mut self, session_id: &str) {
-        if let Some(session) = self.sessions.get_mut(session_id) {
-            session.holds = session.holds.saturating_sub(1);
-        }
     }
 
     pub fn upsert(&mut self, session_id: &str, mut message: TranscriptMessage) {
@@ -1030,17 +1006,19 @@ impl Transcript {
         &mut self,
         session_id: &str,
         mut messages: Vec<TranscriptMessage>,
-        cursor: Option<&str>,
         position: u64,
     ) {
-        for message in &mut messages {
-            message.revision = self.bump();
-        }
         {
             let session = self.sessions.entry(session_id.to_string()).or_default();
+            let previous = std::mem::take(&mut session.messages);
+            let known: HashMap<&str, &TranscriptMessage> = previous
+                .iter()
+                .map(|message| (message.id.as_str(), message))
+                .collect();
             for message in &mut messages {
+                let existing = known.get(message.id.as_str()).copied();
                 if let MessageKind::Assistant(incoming) = &mut message.kind
-                    && let Some(existing) = session.messages.iter().find(|m| m.id == message.id)
+                    && let Some(existing) = existing
                     && let MessageKind::Assistant(live) = &existing.kind
                 {
                     for (index, part) in live.content.iter().enumerate() {
@@ -1116,15 +1094,24 @@ impl Transcript {
                         incoming.retry = live.retry.clone();
                     }
                 }
+                if let Some(existing) = existing {
+                    message.revision = existing.revision;
+                    if *message == *existing {
+                        continue;
+                    }
+                }
+                self.next_revision = self.next_revision.saturating_add(1);
+                message.revision = self.next_revision;
             }
-            let admitted = &mut session.admitted;
-            admitted.retain(|id| !messages.iter().any(|message| &message.id == id));
+            let loaded: HashSet<&str> =
+                messages.iter().map(|message| message.id.as_str()).collect();
+            session.admitted.retain(|id| !loaded.contains(id.as_str()));
             session
                 .undelivered
-                .retain(|id| !messages.iter().any(|message| &message.id == id));
-            let local: Vec<TranscriptMessage> = session
-                .messages
-                .iter()
+                .retain(|id| !loaded.contains(id.as_str()));
+            let (pending, mut local): (Vec<_>, Vec<_>) = previous
+                .into_iter()
+                .filter(|message| !loaded.contains(message.id.as_str()))
                 .filter(|message| {
                     message.local
                         || (message.revision > position
@@ -1132,70 +1119,25 @@ impl Transcript {
                                 message.kind,
                                 MessageKind::Assistant(_) | MessageKind::Compaction { .. }
                             ))
-                        || admitted.contains(&message.id)
+                        || session.admitted.contains(&message.id)
                         || session.hidden.contains(&message.id)
                         || matches!(&message.kind, MessageKind::Assistant(assistant) if assistant.completed.is_none() && assistant.finish.is_none())
                         || matches!(message.kind, MessageKind::Compaction { status, .. } if status != CompactionState::Completed)
                 })
-                .cloned()
-                .collect();
-            session.messages = messages;
-            for message in local {
-                if session
-                    .messages
-                    .iter()
-                    .any(|existing| existing.id == message.id)
-                {
-                    continue;
+                .partition(|message| session.pending(message));
+            local.sort_by(|a, b| a.created.total_cmp(&b.created));
+            let mut local = local.into_iter().peekable();
+            for message in messages {
+                while let Some(earlier) = local.next_if(|local| local.created < message.created) {
+                    session.messages.push(earlier);
                 }
-                if session.pending(&message) {
-                    session.messages.push(message);
-                    continue;
-                }
-                let index = session
-                    .messages
-                    .iter()
-                    .position(|existing| existing.created > message.created)
-                    .unwrap_or(session.messages.len());
-                session.messages.insert(index, message);
+                session.messages.push(message);
             }
-            session.cursor = cursor.map(ToString::to_string);
+            session.messages.extend(local);
+            session.messages.extend(pending);
             session.loaded = true;
             session.invalidate_cache();
         }
-    }
-
-    pub fn prepend_messages(
-        &mut self,
-        session_id: &str,
-        mut messages: Vec<TranscriptMessage>,
-        cursor: Option<&str>,
-    ) {
-        for message in &mut messages {
-            message.revision = self.bump();
-        }
-        {
-            let session = self.sessions.entry(session_id.to_string()).or_default();
-            let mut merged: Vec<TranscriptMessage> = messages
-                .into_iter()
-                .filter(|message| {
-                    !session
-                        .messages
-                        .iter()
-                        .any(|existing| existing.id == message.id)
-                })
-                .collect();
-            merged.append(&mut session.messages);
-            session.messages = merged;
-            session.cursor = cursor.map(ToString::to_string);
-            session.invalidate_cache();
-        }
-    }
-
-    pub fn cursor(&self, session_id: &str) -> Option<&str> {
-        self.sessions
-            .get(session_id)
-            .and_then(|session| session.cursor.as_deref())
     }
 
     pub fn remove(&mut self, session_id: &str, message_id: &str) -> Option<TranscriptMessage> {
@@ -1497,29 +1439,6 @@ impl Transcript {
             session.invalidate_cache();
             self.bump();
         }
-    }
-
-    pub fn page(&self, session_id: &str, index: usize) -> Vec<&TranscriptMessage> {
-        let Some(session) = self.sessions.get(session_id) else {
-            return Vec::new();
-        };
-        let end = session
-            .messages
-            .len()
-            .saturating_sub(index.saturating_mul(self.page_size));
-        let start = end.saturating_sub(self.page_size);
-        session
-            .messages
-            .get(start..end)
-            .map_or_else(Vec::new, |page| page.iter().collect())
-    }
-
-    pub fn page_size(&self) -> usize {
-        self.page_size
-    }
-
-    pub fn window(&self) -> usize {
-        self.window
     }
 
     fn raw_blocks<'a>(

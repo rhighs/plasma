@@ -162,7 +162,6 @@ fn receipt_before_admission_and_history_keeps_one_copy() -> Test {
         Msg::MessagesLoaded {
             session_id: "ses_1".into(),
             messages: vec![serde_json::from_value(wire)?],
-            cursor: None,
             generation,
         },
     );
@@ -215,7 +214,6 @@ fn actual_delivery_wins_and_history_does_not_promote_pending() -> Test {
             messages: vec![serde_json::from_value(serde_json::json!({
                 "type": "user", "id": prompt_id, "text": "still pending", "time": { "created": 1000.0 }
             }))?],
-            cursor: None,
             generation,
         },
     );
@@ -247,7 +245,6 @@ fn history(
         Msg::MessagesLoaded {
             session_id: "ses_1".into(),
             messages,
-            cursor: None,
             generation,
         },
     ))

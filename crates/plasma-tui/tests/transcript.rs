@@ -418,7 +418,7 @@ fn an_inflight_history_page_cannot_reopen_a_finished_reply() -> Test {
         );
         assert!(effects.iter().any(|effect| matches!(
             effect,
-            plasma_tui_core::Effect::FetchMessages { session_id, cursor: None, .. }
+            plasma_tui_core::Effect::FetchMessages { session_id, .. }
                 if session_id == "ses_1"
         )));
         update(
@@ -2282,16 +2282,6 @@ fn a_fresh_completion_without_a_retained_spawn_shows_once_as_its_task_note() -> 
         );
         assert_eq!(shown(&state), (1, 0), "a reconnect resync adds nothing");
     }
-    update(&mut state, Msg::LoadOlder);
-    update(
-        &mut state,
-        Msg::OlderMessagesLoaded {
-            session_id: "ses_1".into(),
-            cursor: None,
-            messages: vec![fixture::user("msg_old", "earlier", 10.0)],
-        },
-    );
-    assert_eq!(shown(&state), (1, 0), "an older page adds nothing");
     assert_eq!(transcript::children(&state).len(), 1);
     Ok(())
 }

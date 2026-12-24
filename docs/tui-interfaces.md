@@ -49,7 +49,7 @@ On short terminals, the tasks panel and request zone shrink before the composer.
 
 Two actions refresh the inline screen:
 
-- **Session switch**: Starts a fresh viewport without clearing native scrollback and prints the newest page (last 50 messages plus the latest turn, with an omission banner if older history exists).
+- **Session switch**: Starts a fresh viewport without clearing native scrollback and prints the full history.
 - **`ctrl+l`**: Redraws committed output in place if all its rows are still on screen and the terminal has not resized since they were written. Otherwise, redraws only the live area, leaving shell and transcript history untouched.
 
 During history refreshes, tool calls match by original call ID so fresh reads never overwrite a newer terminal state with a stale one, and rows already written to inline scrollback stay untouched.

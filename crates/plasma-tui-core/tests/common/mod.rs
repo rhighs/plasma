@@ -162,7 +162,6 @@ pub fn load_messages(
             generation,
             session_id: session_id.to_string(),
             messages,
-            cursor: None,
         },
     )
 }

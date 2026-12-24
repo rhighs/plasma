@@ -54,16 +54,6 @@ impl TranscriptScroll {
         self.offset = self.offset.min(self.max);
     }
 
-    pub fn at_top(&self) -> bool {
-        self.offset == self.max
-    }
-
-    pub fn measure_prepend(&mut self, total: usize, rows: usize) {
-        self.total = total;
-        self.max = total.saturating_sub(rows);
-        self.offset = self.offset.min(self.max);
-    }
-
     pub fn reset(&mut self) {
         *self = Self::default();
     }

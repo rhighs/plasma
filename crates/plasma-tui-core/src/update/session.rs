@@ -4,7 +4,7 @@ use crate::msg::Effect;
 use crate::overlay::Overlay;
 use crate::session::SessionStatus;
 use crate::slash::{tell, warn};
-use crate::transcript::{MESSAGE_WINDOW, PAGE_SIZE};
+use crate::transcript::MESSAGE_WINDOW;
 use plasma_protocol::{
     FileEntry, FormInfo, ModelRef, ModelSelection, SessionInfo, SessionMessage, TaskInfo,
     TaskStatus,
@@ -56,7 +56,6 @@ pub(super) fn messages_loaded(
     state: &mut AppState,
     session_id: &str,
     messages: &[SessionMessage],
-    cursor: Option<String>,
     generation: u64,
 ) -> Vec<Effect> {
     if state
@@ -70,69 +69,12 @@ pub(super) fn messages_loaded(
     state.transcript.replace_messages(
         session_id,
         messages,
-        cursor.as_deref(),
         state
             .message_positions
             .remove(session_id)
             .unwrap_or_else(|| state.transcript.revision()),
     );
     Vec::new()
-}
-
-pub(super) fn older_messages_loaded(
-    state: &mut AppState,
-    session_id: &str,
-    messages: &[SessionMessage],
-    cursor: Option<String>,
-) -> Vec<Effect> {
-    if state.older_fetches.remove(session_id).is_none() {
-        return Vec::new();
-    }
-    state.history_prepended |= state.active_session.as_deref() == Some(session_id);
-    let messages = history_messages(state, session_id, messages);
-    state
-        .transcript
-        .prepend_messages(session_id, messages, cursor.as_deref());
-    Vec::new()
-}
-
-pub(super) fn older_messages_failed(
-    state: &mut AppState,
-    session_id: &str,
-    message: &str,
-) -> Vec<Effect> {
-    if state.older_fetches.remove(session_id).is_some() {
-        state.transcript.append_notice(
-            session_id,
-            state.connection.now(),
-            &format!("history: {message}"),
-        );
-    }
-    Vec::new()
-}
-
-pub(super) fn load_older(state: &mut AppState) -> Vec<Effect> {
-    let Some(session_id) = state.active_session.clone() else {
-        return Vec::new();
-    };
-    if state.older_fetches.contains_key(&session_id) {
-        return Vec::new();
-    }
-    let Some(cursor) = state.transcript.cursor(&session_id).map(str::to_string) else {
-        return Vec::new();
-    };
-    state
-        .older_fetches
-        .insert(session_id.clone(), cursor.clone());
-    if state.history_holds.insert(session_id.clone()) {
-        state.transcript.hold(&session_id);
-    }
-    vec![Effect::FetchMessages {
-        session_id,
-        limit: PAGE_SIZE as u32,
-        cursor: Some(cursor),
-        generation: 0,
-    }]
 }
 
 pub(super) fn forms_loaded(
@@ -358,11 +300,6 @@ pub(crate) fn clear_active_session_state(state: &mut AppState) {
     state.retry_feedback = None;
     state.model_retry = None;
     state.stop_ask = None;
-    state.older_fetches.clear();
-    state.history_prepended = false;
-    for held in std::mem::take(&mut state.history_holds) {
-        state.transcript.release(&held);
-    }
 }
 
 pub(crate) fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effect> {
@@ -533,7 +470,6 @@ pub(super) fn fetch_newest(state: &mut AppState, session_id: String, limit: usiz
     Effect::FetchMessages {
         session_id,
         limit: limit as u32,
-        cursor: None,
         generation,
     }
 }

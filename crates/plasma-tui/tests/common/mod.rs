@@ -57,7 +57,6 @@ pub fn load(state: &mut AppState, messages: Vec<SessionMessage>) {
             generation,
             session_id: "ses_1".to_string(),
             messages,
-            cursor: None,
         },
     );
 }
@@ -70,7 +69,6 @@ pub fn load_child(state: &mut AppState, session_id: &str, messages: Vec<SessionM
             generation,
             session_id: session_id.to_string(),
             messages,
-            cursor: None,
         },
     );
 }

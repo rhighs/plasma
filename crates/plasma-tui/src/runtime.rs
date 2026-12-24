@@ -1714,9 +1714,6 @@ impl Runtime {
             );
         }
         self.send(Msg::ScrollTranscript { delta });
-        if self.state.scroll.at_top() {
-            self.send(Msg::LoadOlder);
-        }
     }
 
     fn wheel(&mut self, delta: isize, column: u16, row: u16) {
@@ -1926,23 +1923,6 @@ impl Runtime {
         let reasoning_before = active_before
             .as_deref()
             .is_some_and(|id| self.state.overlays.reasoning_visible(id));
-        let older_ids: BTreeSet<String> = match &msg {
-            Msg::OlderMessagesLoaded {
-                session_id,
-                messages,
-                ..
-            } if self.mode == ScreenMode::Inline
-                && self.state.active_session() == Some(session_id.as_str()) =>
-            {
-                messages
-                    .iter()
-                    .map(|message| {
-                        plasma_tui_core::transcript::TranscriptMessage::from_wire(message).id
-                    })
-                    .collect()
-            }
-            _ => BTreeSet::new(),
-        };
         let had_invalid_payload = self.state.connection.invalid_known_payload();
         let refresh_shell = matches!(&msg, Msg::TasksLoaded { .. })
             || matches!(&msg, Msg::Event(e) if e.event_type == "task.updated");
@@ -1958,16 +1938,6 @@ impl Runtime {
         if !had_invalid_payload && self.state.connection.invalid_known_payload() {
             self.log
                 .event("event stream loss: reason=invalid_known_payload");
-        }
-        if !older_ids.is_empty() {
-            let ids = self
-                .state
-                .blocks()
-                .into_iter()
-                .filter(|block| older_ids.contains(&block.id.message_id))
-                .map(|block| block.id.clone())
-                .collect::<Vec<_>>();
-            self.renderer.mark_committed(&ids);
         }
         let pending_after = pending(&self.state);
         if pending_after > pending_before {
@@ -2002,7 +1972,6 @@ impl Runtime {
                 self.banner_committed = false;
                 self.banner_visible = true;
             }
-            self.state.history_prepended = false;
             self.renderer.reset();
             self.emitted = None;
             self.reemit_all = false;
@@ -3869,66 +3838,6 @@ mod runtime_tests {
         let (text, notice) = paste_text("hi");
         assert_eq!(text, "hi");
         assert!(notice.is_none());
-    }
-
-    #[test]
-    fn history_prepend_keeps_rows_anchored_without_reemitting_inline_history()
-    -> Result<(), Box<dyn std::error::Error>> {
-        use plasma_tui_core::transcript::{MessageKind, TranscriptMessage};
-        let mut state = AppState::default();
-        update(
-            &mut state,
-            Msg::SelectSession {
-                session_id: "s1".into(),
-            },
-        );
-        let message = |i: usize| TranscriptMessage {
-            id: format!("m{i}"),
-            created: i as f64,
-            kind: MessageKind::User {
-                text: format!("message {i}"),
-            },
-            local: false,
-            revision: 0,
-        };
-        state
-            .transcript
-            .replace_messages("s1", (10..30).map(message).collect(), Some("m10"), 0);
-        let theme = Theme::new(
-            crate::theme::ColorTier::Mono,
-            crate::theme::GlyphTier::Ascii,
-        );
-        let mut renderer = Renderer::new(theme);
-        let page = state.emission().ok_or("missing emission page")?;
-        renderer.mark_committed(
-            &page
-                .blocks
-                .iter()
-                .map(|block| block.id.clone())
-                .collect::<Vec<_>>(),
-        );
-        let _ = fullscreen_tail(&mut renderer, &mut state, 100.0, 80, 8);
-        update(&mut state, Msg::ScrollTranscript { delta: -1000 });
-        let before = fullscreen_tail(&mut renderer, &mut state, 100.0, 80, 8).lines;
-        update(&mut state, Msg::LoadOlder);
-        state
-            .transcript
-            .prepend_messages("s1", (0..10).map(message).collect(), None);
-        state.history_prepended = true;
-        let ids = state
-            .blocks()
-            .iter()
-            .filter(|block| (0..10).any(|i| block.id.message_id == format!("m{i}")))
-            .map(|block| block.id.clone())
-            .collect::<Vec<_>>();
-        renderer.mark_committed(&ids);
-        let after = fullscreen_tail(&mut renderer, &mut state, 100.0, 80, 8).lines;
-        assert_eq!(&before[2..], &after[2..]);
-        let blocks = state.blocks();
-        let plan = renderer.plan(&blocks, &[], false, 100.0, 80);
-        assert!(plan.commit.is_empty());
-        assert!(plan.tail.is_empty());
-        Ok(())
     }
 
     #[test]

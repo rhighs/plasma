@@ -199,7 +199,7 @@ pub struct ModelSelectionUpdate {
     pub effort: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+#[derive(Debug, Clone, Deserialize, Serialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TokenUsage {
     #[serde(default)]
@@ -211,7 +211,7 @@ pub struct TokenUsage {
     pub cache: TokenCache,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+#[derive(Debug, Clone, Deserialize, Serialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TokenCache {
     #[serde(default)]
@@ -433,7 +433,7 @@ pub enum ToolState {
     },
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum ToolContent {
     Text {
@@ -458,7 +458,7 @@ pub enum FinishReason {
     Unknown,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct StructuredError {
     #[serde(rename = "type")]
@@ -486,7 +486,7 @@ pub enum FailureKind {
     Execution,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RetryInfo {
     #[serde(default)]
