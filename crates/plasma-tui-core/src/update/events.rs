@@ -3,6 +3,7 @@ use super::connected;
 use super::session::{fetch_newest, learn_parent, live_status};
 use crate::app::{AppState, Notice, RetryClock, RetryStatus};
 use crate::msg::Effect;
+use crate::overlay::Overlay;
 use crate::session::SessionStatus;
 use crate::transcript::TranscriptMessage;
 use crate::transcript::{MESSAGE_WINDOW, MessageKind, SkillLoadStatus, ToolInput, ToolStatus};
@@ -388,6 +389,9 @@ fn reduce_session_or_inbox_event(state: &mut AppState, event: &Event) -> Vec<Eff
                 });
             }
             Vec::new()
+        }
+        "mcp.changed" if state.overlays.surface(Overlay::Mcp).is_some() => {
+            vec![Effect::FetchMcp]
         }
         "session.todo" => {
             if let Some(data) = decode::<TodoNote>(state, event) {

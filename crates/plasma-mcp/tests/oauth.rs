@@ -390,6 +390,26 @@ async fn a_401_needs_a_login_and_the_saved_login_outlives_the_process_until_logo
 }
 
 #[tokio::test]
+async fn a_browser_login_reports_each_change_until_the_server_is_ready() -> R {
+    let o = serve().await?;
+    let dir = tempfile::tempdir()?;
+    let s = start(&o, dir.path()).await?;
+    let (tx, mut changes) = mpsc::unbounded_channel();
+    s.on_change(move || {
+        let _ = tx.send(());
+    });
+    let url = s.login("remote").await?;
+    browse(&o, &url).await?;
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while s.status()[0].state != "ready" {
+            changes.recv().await.ok_or("the hook was dropped")?;
+        }
+        R::Ok(())
+    })
+    .await?
+}
+
+#[tokio::test]
 async fn a_silent_connection_to_the_login_redirect_does_not_block_the_login() -> R {
     let o = serve().await?;
     let dir = tempfile::tempdir()?;

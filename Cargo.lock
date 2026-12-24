@@ -1503,6 +1503,7 @@ name = "plasma-tui"
 version = "0.5.0"
 dependencies = [
  "plasma-kernel",
+ "plasma-mcp",
  "plasma-protocol",
  "plasma-provider",
  "plasma-store",

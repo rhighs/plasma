@@ -524,6 +524,7 @@ const FIND_LIMIT: u32 = 1_000;
 pub fn coalesce_key(effect: &Effect) -> Option<String> {
     match effect {
         Effect::FetchModels => Some("models".to_owned()),
+        Effect::FetchMcp => Some("mcp".to_owned()),
         Effect::FetchTasks { session_id } => Some(format!("tasks:{session_id}")),
         _ => None,
     }
@@ -531,9 +532,13 @@ pub fn coalesce_key(effect: &Effect) -> Option<String> {
 
 #[cfg(test)]
 #[test]
-fn model_refreshes_share_one_in_flight_slot() {
-    assert!(coalesce_key(&Effect::FetchModels).is_some());
+fn model_and_mcp_refreshes_share_one_in_flight_slot_each() {
+    let models = coalesce_key(&Effect::FetchModels);
+    let mcp = coalesce_key(&Effect::FetchMcp);
+    assert!(models.is_some() && mcp.is_some());
+    assert_ne!(models, mcp);
     assert!(!is_ordered(&Effect::FetchModels));
+    assert!(!is_ordered(&Effect::FetchMcp));
 }
 
 pub fn is_ordered(effect: &Effect) -> bool {
@@ -567,6 +572,17 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::FetchMcpConfig { .. }
             | Effect::FetchIntegrations
             | Effect::FetchDiff { .. }
+    )
+}
+
+pub fn is_mcp_action(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::SaveMcp { .. }
+            | Effect::RemoveMcp { .. }
+            | Effect::LoginMcp { .. }
+            | Effect::LogoutMcp { .. }
+            | Effect::ToggleMcp { .. }
     )
 }
 
