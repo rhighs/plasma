@@ -29,7 +29,7 @@ The installer places `plasma` in `~/.local/share/plasma/bin/plasma` and links `$
 Phone terminals commonly sit at 32 to 60 columns wide and shrink to 10 to 18 rows when the touch keyboard opens:
 
 - Below 60 columns, the status bar omits effort, cost, path, and `calls expanded`, drops secondary telemetry first (disk, RAM, CPU, idle/active governor), and keeps the model, compact context (`ctx N%`), active goal, and subagent/`bg`/waiting/queued indicators.
-- Active turn strips truncate long activity labels before the elapsed clock and interrupt hint so controls stay legible.
+- Active turn strips always show the elapsed clock and interrupt hint. When space runs out the activity label is truncated first, then `no output for Ns` is dropped.
 - Overlays, `/settings`, `/help`, and multi-field forms reflow columns, keep `enter` and `esc` hints visible, wrap long lines, and pin action rows on short screens.
 - Completion popups for `/` and `@` clamp above the composer border so they stay clear of the prompt, and the top plasma orb scales down for narrow or short viewports.
 - Run with `--inline` (or switch **Screen** to `inline` in `/settings`) if you prefer Termux's native touch scrollback and text selection over fullscreen scrolling.

@@ -1357,6 +1357,20 @@ fn running_subagent_panel_shows_active_retrying_and_stalled_across_all_tiers() {
     update(
         &mut state,
         Msg::Event(Box::new(fixture::event(
+            "evt_delta_active",
+            "session.text.delta",
+            now - 5_000.0,
+            serde_json::json!({
+                "sessionID": "ses_active",
+                "assistantMessageID": "msg_active",
+                "ordinal": 0,
+                "delta": "ok"
+            }),
+        ))),
+    );
+    update(
+        &mut state,
+        Msg::Event(Box::new(fixture::event(
             "evt_act_retry",
             "session.activity",
             10_000.0,

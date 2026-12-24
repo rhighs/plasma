@@ -263,7 +263,6 @@ fn compaction(m: &Message, step: Option<&Event>) -> Value {
         "id": m.id,
         "time": { "created": m.created, "completed": step.map(|e| e.created) },
         "status": "completed",
-        "reason": m.data.get("reason"),
         "summary": m.parts.iter().find_map(|p| p.data.get("text")),
         "model": d.and_then(|d| d.get("model")?.as_str()).map(model_ref),
         "cost": d.and_then(|d| d.get("cost")?.as_f64()),

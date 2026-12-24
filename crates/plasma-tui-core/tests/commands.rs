@@ -3,7 +3,7 @@ mod common;
 use common::{Test, model, ready, session_info, submitted};
 use plasma_protocol::{ModelRef, SessionInfo};
 use plasma_tui_core::{
-    AppState, BlockKind, COMMANDS, Effect, Msg, Overlay, RowKind, help_rows, update,
+    AppState, BlockKind, COMMANDS, Effect, Msg, Overlay, RowKind, SessionStatus, help_rows, update,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -868,4 +868,25 @@ fn connect_opens_interactive_forms_for_key_and_custom_providers() -> Test {
     assert!(cands.iter().any(|(id, _)| id == "opencode"));
     assert!(cands.iter().any(|(id, _)| id == "custom"));
     Ok(())
+}
+
+#[test]
+fn compact_says_it_is_queued_only_while_a_turn_runs() {
+    for (status, notice) in [
+        (SessionStatus::Idle, None),
+        (SessionStatus::Running, Some("compaction queued")),
+    ] {
+        let mut state = ready();
+        state.sessions.set_status("ses_1", status);
+        assert_eq!(
+            submitted(&mut state, "/compact"),
+            vec![Effect::Compact {
+                session_id: "ses_1".to_string()
+            }]
+        );
+        assert_eq!(
+            state.notice.as_ref().map(|notice| notice.text.as_str()),
+            notice
+        );
+    }
 }

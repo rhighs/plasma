@@ -4,7 +4,7 @@ use common::{
     Test, admitted_item, assistant_message, event, load_messages, ready, send, send_json,
     submitted, user_message,
 };
-use plasma_protocol::SessionMessage;
+use plasma_protocol::{CompactionState, SessionMessage};
 use plasma_tui_core::{BlockKind, Effect, Msg, update};
 
 fn start_assistant(state: &mut plasma_tui_core::AppState) -> Test {
@@ -3285,5 +3285,59 @@ fn an_admitted_prompt_shows_attachment_notices() -> Test {
     let text = state.notice.as_ref().map(|n| n.text.as_str()).unwrap_or("");
     assert!(text.contains("a.bin is binary"), "{text}");
     assert!(text.contains("big.log truncated"), "{text}");
+    Ok(())
+}
+
+#[test]
+fn a_compaction_row_changes_in_place_and_survives_a_refetch() -> Test {
+    let mut state = ready();
+    let page = || -> Result<Vec<SessionMessage>, Box<dyn std::error::Error>> {
+        Ok(vec![user_message("msg_u", "hello", 500.0)?])
+    };
+    load_messages(&mut state, "ses_1", page()?);
+    let report = |state: &mut plasma_tui_core::AppState, id: &str, status: &str, at: f64| {
+        send_json(
+            state,
+            &format!("evt_{id}_{status}"),
+            "session.compaction.updated",
+            at,
+            serde_json::json!({
+                "sessionID": "ses_1",
+                "message": {
+                    "type": "compaction",
+                    "id": id,
+                    "time": { "created": at },
+                    "status": status,
+                    "summary": (status == "completed").then_some("the summary"),
+                },
+            }),
+        )
+    };
+    let rows = |state: &plasma_tui_core::AppState| -> Vec<(CompactionState, Option<String>)> {
+        state
+            .blocks()
+            .iter()
+            .skip(1)
+            .filter_map(|block| match &block.kind {
+                BlockKind::Compaction { status, summary } => Some((*status, summary.clone())),
+                _ => None,
+            })
+            .collect()
+    };
+
+    assert!(report(&mut state, "msg_c1", "running", 1_000.0)?.is_empty());
+    load_messages(&mut state, "ses_1", page()?);
+    assert_eq!(rows(&state), [(CompactionState::Running, None)]);
+    state.transcript.append_notice("ses_1", 1_500.0, "later");
+    assert!(report(&mut state, "msg_c1", "completed", 2_000.0)?.is_empty());
+    assert_eq!(
+        rows(&state),
+        [(CompactionState::Completed, Some("the summary".to_string()))]
+    );
+    assert_eq!(state.transcript.messages("ses_1")[1].id, "msg_c1");
+
+    report(&mut state, "msg_c2", "running", 3_000.0)?;
+    report(&mut state, "msg_c2", "failed", 4_000.0)?;
+    assert_eq!(rows(&state).last(), Some(&(CompactionState::Failed, None)));
     Ok(())
 }

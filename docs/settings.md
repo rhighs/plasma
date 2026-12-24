@@ -18,7 +18,7 @@ Standard XDG overrides `XDG_DATA_HOME` and `XDG_STATE_HOME` replace `~/.local/sh
 model = "openai/gpt-5.4"                # default <provider>/<model>; PLASMA_MODEL wins
 image_model = "openai/gpt-image-1"      # optional <provider>/<model> for the image tool
 effort = "high"                         # reasoning level supported by the model; /effort lists options
-activity = true                         # false disables the short model-written activity strip
+activity = true                         # false leaves plain words (thinking, running shell) in the live row
 
 [compaction]
 buffer = 33000                          # headroom before compacting: token count or "20%"

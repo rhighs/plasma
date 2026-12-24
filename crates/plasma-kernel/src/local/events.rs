@@ -140,12 +140,17 @@ impl Translator {
         let compaction = d.get("compaction") == Some(&json!(true));
         let out: Vec<(&str, Value)> = match e.kind.as_str() {
             plasma_store::kind::MODEL_SELECTED => vec![("model.selected", json!({}))],
-            kind::STEP_FAILED if compaction && view::Tokens::reported(d).is_some() => {
-                vec![("session.usage.updated", json!({ "sessionID": sid }))]
+            kind::STEP_STARTED if compaction => {
+                vec![compaction_updated(sid, mid, "running", e.created, None)]
             }
-            kind::STEP_STARTED | kind::STEP_FINISHED | kind::STEP_FAILED if compaction => {
-                Vec::new()
+            kind::STEP_FAILED if compaction => {
+                let mut out = vec![compaction_updated(sid, mid, "failed", e.created, None)];
+                if view::Tokens::reported(d).is_some() {
+                    out.push(("session.usage.updated", json!({ "sessionID": sid })));
+                }
+                out
             }
+            kind::STEP_FINISHED if compaction => Vec::new(),
             kind::PROMPT_QUEUED => {
                 let syn = d.get("synthetic") == Some(&json!(true));
                 let payload = if syn {
@@ -314,12 +319,12 @@ impl Translator {
                 .map(|t| vec![("task.updated", json!({ "task": view::task(&t, None) }))])
                 .unwrap_or_default(),
             kind::SESSION_COMPACTED => vec![
-                (
-                    "session.inbox.delivered",
-                    json!({
-                        "sessionID": sid,
-                        "inboxID": d.get("id"),
-                    }),
+                compaction_updated(
+                    sid,
+                    d.get("id").and_then(Value::as_str).unwrap_or(""),
+                    "completed",
+                    e.created,
+                    d.get("summary"),
                 ),
                 ("session.model.updated", json!({ "sessionID": sid })),
             ],
@@ -578,6 +583,28 @@ impl Translator {
         }
         out
     }
+}
+
+fn compaction_updated(
+    sid: &str,
+    id: &str,
+    status: &str,
+    created: i64,
+    summary: Option<&Value>,
+) -> (&'static str, Value) {
+    (
+        "session.compaction.updated",
+        json!({
+            "sessionID": sid,
+            "message": {
+                "type": "compaction",
+                "id": id,
+                "time": { "created": created },
+                "status": status,
+                "summary": summary,
+            },
+        }),
+    )
 }
 
 fn legacy_reasoning_clear(part: &Value) -> bool {

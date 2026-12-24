@@ -2950,3 +2950,86 @@ async fn background_shells_queue_under_governor_and_complete_when_slot_frees() -
     h.shutdown().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_compaction_reports_running_then_its_outcome_under_one_message_id() -> Test {
+    let rejected = json!({"error":{
+        "message":"This model's maximum context length is 128000 tokens.",
+        "type":"invalid_request_error",
+        "code":"context_length_exceeded"
+    }})
+    .to_string();
+    let too_long = Script {
+        head: Some(format!(
+            "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            rejected.len()
+        )),
+        chunks: vec![rejected],
+        hang: false,
+    };
+    let cut_short = Script {
+        head: None,
+        chunks: vec![
+            chunk(json!({"choices":[{"index":0,"delta":{"content":"half"}}]})),
+            chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"length"}]})),
+            "data: [DONE]\n\n".into(),
+        ],
+        hang: false,
+    };
+    let h = Harness::start(vec![
+        text(&["hello"]),
+        text(&["manual summary"]),
+        too_long,
+        text(&["overflow summary"]),
+        text(&["done"]),
+        cut_short,
+    ])
+    .await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    let compactions = |seen: &[Event]| -> Vec<Value> {
+        seen.iter()
+            .filter(|e| e.event_type == "session.compaction.updated")
+            .map(|e| e.data["message"].clone())
+            .collect()
+    };
+
+    h.prompt(&sid, "p1", "hi").await?;
+    until(&mut ev, "session.execution.succeeded").await?;
+    h.client.compact(&sid).await?;
+    let manual = compactions(&until(&mut ev, "session.execution.succeeded").await?);
+    h.prompt(&sid, "p2", "again").await?;
+    let overflow = compactions(&until(&mut ev, "session.execution.succeeded").await?);
+    h.client.compact(&sid).await?;
+    let failed = compactions(&until(&mut ev, "session.execution.failed").await?);
+
+    for (updates, outcome, summary) in [
+        (&manual, "completed", json!("manual summary")),
+        (&overflow, "completed", json!("overflow summary")),
+        (&failed, "failed", Value::Null),
+    ] {
+        let [running, ended] = updates.as_slice() else {
+            return Err(format!("expected two updates: {updates:?}").into());
+        };
+        assert_eq!(running["status"], "running");
+        assert_eq!(ended["status"], outcome);
+        assert_eq!(running["id"], ended["id"]);
+        assert_eq!(ended["summary"], summary);
+    }
+
+    let page = h
+        .client
+        .messages(&sid, &MessageListQuery::default())
+        .await?;
+    let stored: Vec<&str> = page
+        .data
+        .iter()
+        .filter_map(|m| match m {
+            SessionMessage::Compaction(c) => Some(c.id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(stored, [&overflow[0]["id"], &manual[0]["id"]]);
+    h.shutdown().await;
+    Ok(())
+}

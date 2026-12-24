@@ -56,6 +56,20 @@ fn working_line_keeps_time_and_interrupt_hint_at_mobile_widths() -> Test {
                     json!({ "sessionID": "ses_1" }),
                 ))),
             );
+            update(
+                &mut state,
+                Msg::Event(Box::new(fixture::event(
+                    "delta",
+                    "session.text.delta",
+                    64_000.0,
+                    json!({
+                        "sessionID": "ses_1",
+                        "assistantMessageID": "msg_a",
+                        "ordinal": 0,
+                        "delta": "ok"
+                    }),
+                ))),
+            );
             state.activity.insert(
                 "ses_1".to_string(),
                 "reading the parser and its tests before editing".to_string(),
