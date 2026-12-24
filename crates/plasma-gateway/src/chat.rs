@@ -4,7 +4,8 @@ use serde_json::{Value, json};
 use crate::common::{
     Block, Inbound, Reply, content_of, has_tool_history, join_system, model_of, new_id,
     normalized_args, now, nullable_text_of, openai_error, opt_str, parse_args, push, push_result,
-    req_str, schema_or_empty, settle, sse, str_of, stream_of, system_parts, tokens, total_input,
+    req_str, schema_or_empty, settle, sse, stops, str_of, stream_of, system_parts, tokens,
+    total_input,
 };
 
 pub(crate) const ROUTE: &str = "/v1/chat/completions";
@@ -133,6 +134,7 @@ pub(crate) fn decode(b: &Value) -> Result<Inbound, String> {
         messages,
         tools,
         max_tokens,
+        stop: stops(b.get("stop"), "stop")?,
         effort: opt_str(b.get("reasoning_effort"), "reasoning_effort")?.map(str::to_owned),
         stream: stream_of(b)?,
         include_usage,

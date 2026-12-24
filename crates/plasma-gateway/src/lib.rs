@@ -2,6 +2,7 @@ mod anthropic;
 mod chat;
 mod common;
 mod responses;
+mod stop;
 
 use std::convert::Infallible;
 use std::future::ready;
@@ -17,7 +18,9 @@ use futures_util::StreamExt;
 use http_body_util::combinators::UnsyncBoxBody;
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited, StreamBody};
 use hyper::body::{Frame, Incoming};
-use hyper::header::{ALLOW, AUTHORIZATION, CONTENT_TYPE, HOST, HeaderMap, HeaderValue, ORIGIN};
+use hyper::header::{
+    ALLOW, AUTHORIZATION, CONTENT_TYPE, HOST, HeaderMap, HeaderValue, ORIGIN, RETRY_AFTER,
+};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response};
@@ -32,6 +35,7 @@ use tokio_util::sync::CancellationToken;
 use crate::common::{
     Encoder, Inbound, ModelEntry, Reply, drop_reasoning, openai_error, openai_models,
 };
+use crate::stop::StopStream;
 
 const MAX_BODY: usize = 32 * 1024 * 1024;
 const MAX_CONNS: usize = 256;
@@ -416,6 +420,19 @@ impl Gateway {
         json_response(status, &self.api.error(status, msg))
     }
 
+    fn provider_failure(&self, e: &Error) -> Response<Body> {
+        let mut res = self.failure(status_of(e, self.api), &error_message(e));
+        if let Error::Http {
+            retry_after: Some(d),
+            ..
+        } = e
+        {
+            let secs = d.as_secs() + u64::from(d.subsec_nanos() > 0);
+            res.headers_mut().insert(RETRY_AFTER, secs.into());
+        }
+        res
+    }
+
     fn method_not_allowed(
         &self,
         allow: &'static str,
@@ -640,20 +657,21 @@ impl Gateway {
         }
         let key = match plasma_provider::key(resolved.provider, &self.cred_dir) {
             Ok(k) => k,
-            Err(e) => return self.failure(status_of(&e, self.api), &error_message(&e)),
+            Err(e) => return self.provider_failure(&e),
         };
         let upstream = tokio::select! {
             () = cancel.cancelled() => return self.failure(503, "server shutting down"),
             res = plasma_provider::stream(&self.http, resolved.provider, key.as_ref(), &req, IDLE) => match res {
                 Ok(s) => s,
-                Err(e) => return self.failure(status_of(&e, self.api), &error_message(&e)),
+                Err(e) => return self.provider_failure(&e),
             },
         };
         let signed = self.api.returns_signatures(wire);
-        let mut upstream = upstream.filter(move |d| {
+        let upstream = upstream.filter(move |d| {
             let signature = matches!(d, Ok(Delta::Signature(_) | Delta::Redacted(_)));
             ready(signed || !signature)
         });
+        let mut upstream = StopStream::new(upstream, inbound.stop);
         if !inbound.stream {
             let mut reply = Reply::new();
             loop {
@@ -663,9 +681,7 @@ impl Gateway {
                 };
                 match item {
                     Some(Ok(d)) => reply.push(d),
-                    Some(Err(e)) => {
-                        return self.failure(status_of(&e, self.api), &error_message(&e));
-                    }
+                    Some(Err(e)) => return self.provider_failure(&e),
                     None => break,
                 }
             }
@@ -686,7 +702,7 @@ impl Gateway {
                         break chunk;
                     }
                 }
-                Some(Err(e)) => return self.failure(status_of(&e, self.api), &error_message(&e)),
+                Some(Err(e)) => return self.provider_failure(&e),
                 None => return sse_response(body_of(enc.end())),
             }
         };

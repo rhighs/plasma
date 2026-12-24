@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::common::{
     Block, Inbound, ModelEntry, Reply, error_type, has_tool_history, image_of, join_system,
     model_of, new_id, opt_str, parse_args_object, push, push_result, req_str, schema_or_empty,
-    settle, sse, str_of, stream_of, system_parts, tokens,
+    settle, sse, stops, str_of, stream_of, system_parts, tokens,
 };
 
 pub(crate) const ROUTE: &str = "/v1/messages";
@@ -163,6 +163,7 @@ pub(crate) fn decode(b: &Value) -> Result<Inbound, String> {
         messages,
         tools,
         max_tokens: Some(max_tokens),
+        stop: stops(b.get("stop_sequences"), "stop_sequences")?,
         effort,
         stream: stream_of(b)?,
         include_usage: true,
@@ -245,8 +246,8 @@ pub(crate) fn reply(model: &str, r: &Reply) -> Value {
         "role": "assistant",
         "model": model,
         "content": content,
-        "stop_reason": reason(&r.finish()),
-        "stop_sequence": null,
+        "stop_reason": stop_reason(&r.finish(), r.stopped.as_deref()),
+        "stop_sequence": r.stopped,
         "usage": usage(&r.usage),
     })
 }
@@ -258,6 +259,10 @@ fn reason(f: &Finish) -> &'static str {
         f if f.refused() => "refusal",
         Finish::Stop | Finish::Other(_) => "end_turn",
     }
+}
+
+fn stop_reason(f: &Finish, stopped: Option<&str>) -> &'static str {
+    stopped.map_or_else(|| reason(f), |_| "stop_sequence")
 }
 
 fn usage(u: &Usage) -> Value {
@@ -295,6 +300,7 @@ pub(crate) struct Enc {
     held: VecDeque<Delta>,
     usage: Usage,
     finish: Finish,
+    stopped: Option<String>,
     has_calls: bool,
 }
 
@@ -310,6 +316,7 @@ impl Enc {
             held: VecDeque::new(),
             usage: Usage::default(),
             finish: Finish::Stop,
+            stopped: None,
             has_calls: false,
         }
     }
@@ -539,6 +546,11 @@ impl Enc {
         out
     }
 
+    pub fn stopped(&mut self, seq: String) -> String {
+        self.stopped = Some(seq);
+        String::new()
+    }
+
     pub fn end(&mut self) -> String {
         let mut out = self.begin();
         out.push_str(&self.flush_all());
@@ -549,7 +561,10 @@ impl Enc {
             Some("message_delta"),
             &json!({
                 "type": "message_delta",
-                "delta": { "stop_reason": reason(&finish), "stop_sequence": null },
+                "delta": {
+                    "stop_reason": stop_reason(&finish, self.stopped.as_deref()),
+                    "stop_sequence": self.stopped,
+                },
                 "usage": usage(&self.usage),
             }),
         ));

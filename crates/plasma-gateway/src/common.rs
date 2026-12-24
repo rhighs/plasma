@@ -4,12 +4,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use plasma_provider::{Delta, Finish, Message, Part, Role, Tool, Usage};
 use serde_json::{Value, json};
 
+use crate::stop::Item;
+
 pub(crate) struct Inbound {
     pub model: String,
     pub system: Option<String>,
     pub messages: Vec<Message>,
     pub tools: Vec<Tool>,
     pub max_tokens: Option<u32>,
+    pub stop: Vec<String>,
     pub effort: Option<String>,
     pub stream: bool,
     pub include_usage: bool,
@@ -41,6 +44,7 @@ pub(crate) struct Reply {
     pub blocks: Vec<Block>,
     pub usage: Usage,
     pub finish: Finish,
+    pub stopped: Option<String>,
 }
 
 impl Reply {
@@ -49,10 +53,18 @@ impl Reply {
             blocks: Vec::new(),
             usage: Usage::default(),
             finish: Finish::Stop,
+            stopped: None,
         }
     }
 
-    pub fn push(&mut self, d: Delta) {
+    pub fn push(&mut self, item: Item) {
+        let d = match item {
+            Item::Delta(d) => d,
+            Item::Stopped(seq) => {
+                self.stopped = Some(seq);
+                return;
+            }
+        };
         match d {
             Delta::Text(t) => match self.blocks.last_mut() {
                 Some(Block::Text(text)) => text.push_str(&t),
@@ -118,11 +130,13 @@ pub(crate) enum Encoder {
 }
 
 impl Encoder {
-    pub fn delta(&mut self, d: Delta) -> String {
-        match self {
-            Self::Chat(e) => e.delta(d),
-            Self::Anthropic(e) => e.delta(d),
-            Self::Responses(e) => e.delta(d),
+    pub fn delta(&mut self, item: Item) -> String {
+        match (self, item) {
+            (Self::Chat(e), Item::Delta(d)) => e.delta(d),
+            (Self::Anthropic(e), Item::Delta(d)) => e.delta(d),
+            (Self::Responses(e), Item::Delta(d)) => e.delta(d),
+            (Self::Anthropic(e), Item::Stopped(seq)) => e.stopped(seq),
+            (Self::Chat(_) | Self::Responses(_), Item::Stopped(_)) => String::new(),
         }
     }
 
@@ -381,6 +395,18 @@ pub(crate) fn tokens(v: Option<&Value>, field: &str) -> Result<Option<u32>, Stri
             .map(Some)
             .ok_or_else(|| format!("`{field}` must be a positive integer")),
     }
+}
+
+pub(crate) fn stops(v: Option<&Value>, field: &str) -> Result<Vec<String>, String> {
+    let list = match v {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(list)) => list.as_slice(),
+        Some(one) => std::slice::from_ref(one),
+    };
+    list.iter()
+        .map(|s| s.as_str().filter(|s| !s.is_empty()).map(str::to_owned))
+        .collect::<Option<_>>()
+        .ok_or_else(|| format!("`{field}` must hold non-empty strings"))
 }
 
 pub(crate) fn schema_or_empty(v: Option<&Value>) -> Result<Value, String> {
