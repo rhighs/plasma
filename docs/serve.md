@@ -1,6 +1,6 @@
 # Local gateway (`plasma serve`)
 
-`plasma serve` runs a foreground HTTP gateway that exposes the model providers and logins you already configured in Plasma through one standard API, so other tools on your machine can use them. It only forwards model calls: it runs no agent loop, no tools and keeps no sessions. Stop it with `ctrl+c`.
+`plasma serve` runs a foreground HTTP gateway that exposes the model providers you already configured in Plasma through one standard API, so other tools on your machine can use them. It only forwards model calls: it runs no agent loop, no tools and keeps no sessions. Stop it with `ctrl+c`.
 
 ```sh
 plasma serve [--api openai-chat|anthropic|openai-responses] [--host <addr>] [--port <n>] [--key <token>] [--dir <path>] [--model <provider>/<model>]
@@ -18,7 +18,7 @@ Every mode also serves `GET /v1/models`, listing `<provider>/<model>` for each p
 
 ## Models
 
-Set `model` to `<provider>/<model>[#effort]`, the same slug as `--model` (for example `chatgpt/gpt-6-sol#high`). A bare model id works when exactly one configured provider offers it. `--model` (or your configured default `model`) supplies the model for requests that name none. Reasoning effort comes from the request model's `#effort` suffix, then the request body: `reasoning_effort` (chat), `reasoning.effort` (responses), or for anthropic `thinking.type: disabled` (effort `none`), else `output_config.effort`, else `thinking.budget_tokens` with `thinking.type: enabled` (up to 2048 is `low`, up to 8192 `medium`, up to 24576 `high`, above that `max`). When the request omits `model`, the default `--model`'s `#effort` suffix applies next. Otherwise the model's default effort applies.
+Set `model` to `<provider>/<model>[#effort]`, the same slug as `--model` (for example `openai/gpt-6-sol#high`). A bare model id works when exactly one configured provider offers it. `--model` (or your configured default `model`) supplies the model for requests that name none. Reasoning effort comes from the request model's `#effort` suffix, then the request body: `reasoning_effort` (chat), `reasoning.effort` (responses), or for anthropic `thinking.type: disabled` (effort `none`), else `output_config.effort`, else `thinking.budget_tokens` with `thinking.type: enabled` (up to 2048 is `low`, up to 8192 `medium`, up to 24576 `high`, above that `max`). When the request omits `model`, the default `--model`'s `#effort` suffix applies next. Otherwise the model's default effort applies.
 
 ## Access
 
@@ -47,5 +47,5 @@ Send a request from another terminal:
 
 ```sh
 curl http://127.0.0.1:8787/v1/messages -H 'content-type: application/json' \
-  -d '{"model":"chatgpt/gpt-6-sol","max_tokens":256,"messages":[{"role":"user","content":"hi"}]}'
+  -d '{"model":"openai/gpt-6-sol","max_tokens":256,"messages":[{"role":"user","content":"hi"}]}'
 ```
