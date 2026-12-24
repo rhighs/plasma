@@ -97,7 +97,9 @@ fn render(
             && dropped.is_none_or(|at| i > at)
             && match thinking {
                 Thinking::Own => true,
-                Thinking::Prefix(id) => m.data["prefix"] == id.as_str(),
+                Thinking::Prefix(id) => {
+                    m.data["prefix"] == id.as_str() && (!clear || self::cut(seen) == cut)
+                }
                 Thinking::Omit => false,
             };
         let mut parts = Vec::new();

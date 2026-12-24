@@ -87,13 +87,8 @@ impl std::str::FromStr for Buffer {
 
 const PROMPT: &str = "Summarize this session so far so the work can continue from the summary alone. Do not call tools. Use these sections: Goal; Decisions; Files touched (paths and what changed); Current state; Open tasks; Next step. Quote exact paths, names, commands and errors. Stay under 2000 tokens.";
 
-fn claude(m: &Resolved) -> bool {
-    let signed = match m.provider.wire_of(&m.id) {
-        Wire::Anthropic => true,
-        Wire::OpenaiChat => m.provider.reasoning.style == Style::Openrouter,
-        _ => false,
-    };
-    signed
+fn claude(m: &Resolved, wire: Wire) -> bool {
+    m.provider.wire_of(&m.id) == wire
         && m.id
             .rsplit('/')
             .next()
@@ -101,7 +96,7 @@ fn claude(m: &Resolved) -> bool {
 }
 
 pub(crate) fn clear(m: &Resolved) -> Option<Clear> {
-    claude(m).then(|| Clear {
+    claude(m, Wire::Anthropic).then(|| Clear {
         keep: u32::try_from(KEEP).unwrap_or(u32::MAX),
         batch: u32::try_from(BATCH).unwrap_or(u32::MAX),
         exclude: KEPT_TOOLS.map(str::to_owned).to_vec(),
@@ -118,7 +113,9 @@ pub(crate) fn prefix_id(req: &ModelRequest) -> String {
 }
 
 fn thinking(m: &Resolved, req: &ModelRequest) -> Thinking {
-    if claude(m) && req.budget.is_none() {
+    let bound = claude(m, Wire::Anthropic)
+        || m.provider.reasoning.style == Style::Openrouter && claude(m, Wire::OpenaiChat);
+    if bound && req.budget.is_none() {
         Thinking::Prefix(prefix_id(req))
     } else {
         Thinking::Own
@@ -498,13 +495,11 @@ mod tests {
 
     #[test]
     fn claude_rules_follow_the_model_wire_and_bare_id() {
-        use plasma_provider::{
-            Auth, Effort, Model, ModelRequest, Provider, Reasoning, Style, Wire,
-        };
+        use plasma_provider::{Auth, Effort, Model, ModelRequest, Provider, Reasoning, Wire};
 
         use super::Thinking;
 
-        let mut provider = Provider {
+        let provider = Provider {
             name: "gateway".into(),
             wire: Wire::OpenaiChat,
             base_url: "http://127.0.0.1:9/v1".into(),
@@ -524,7 +519,7 @@ mod tests {
             ],
             reasoning: Reasoning::default(),
         };
-        let rules = |provider: &Provider, id: &str| {
+        let rules = |id: &str| {
             let m = crate::Resolved {
                 provider: provider.clone(),
                 id: id.into(),
@@ -547,12 +542,9 @@ mod tests {
             let bound = matches!(super::thinking(&m, &req), Thinking::Prefix(_));
             (req.clear.is_some(), bound)
         };
-        assert_eq!(rules(&provider, "anthropic/claude-opus-5-6"), (true, true));
-        assert_eq!(rules(&provider, "claude-sonnet-4-5"), (true, false));
-        assert_eq!(rules(&provider, "vendor/claude-opus-5-6"), (false, false));
-        assert_eq!(rules(&provider, "gpt-4o"), (false, false));
-        provider.reasoning.style = Style::Openrouter;
-        assert_eq!(rules(&provider, "vendor/claude-opus-5-6"), (true, true));
-        assert_eq!(rules(&provider, "gpt-4o"), (false, false));
+        assert_eq!(rules("anthropic/claude-opus-5-6"), (true, true));
+        assert_eq!(rules("claude-sonnet-4-5"), (true, false));
+        assert_eq!(rules("vendor/claude-opus-5-6"), (false, false));
+        assert_eq!(rules("gpt-4o"), (false, false));
     }
 }

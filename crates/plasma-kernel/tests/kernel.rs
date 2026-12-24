@@ -494,20 +494,24 @@ async fn an_openrouter_claude_loop_caches_replays_reasoning_and_costs_what_was_c
             "prompt_tokens":10, "completion_tokens":3, "cost":cost,
         }}))
     };
-    let mut first = reads(&files[..12]);
-    first.chunks.insert(2, usage(0.0125));
-    first.chunks.splice(
-        0..0,
-        [
+    let think = |s: &mut Script, sig: &str| {
+        let fragments = [
             json!([{"type":"reasoning.text","text":"Read ","index":0}]),
             json!([{"type":"reasoning.text","text":"it.","index":0}]),
-            json!([{"type":"reasoning.text","signature":"sig","index":0}]),
+            json!([{"type":"reasoning.text","signature":sig,"index":0}]),
         ]
-        .map(|d| chunk(json!({"choices":[{"index":0,"delta":{"reasoning_details":d}}]}))),
-    );
+        .map(|d| chunk(json!({"choices":[{"index":0,"delta":{"reasoning_details":d}}]})));
+        s.chunks.splice(0..0, fragments);
+    };
+    let mut first = reads(&files[..12]);
+    first.chunks.insert(2, usage(0.0125));
+    think(&mut first, "s1");
     let mut second = reads(&files[12..]);
     second.chunks.insert(2, usage(0.5));
-    let (url, bodies) = serve(vec![first, second, text("done"), text("again")]).await?;
+    think(&mut second, "s2");
+    let mut third = text("done");
+    think(&mut third, "s3");
+    let (url, bodies) = serve(vec![first, second, third, text("again")]).await?;
     let mut c = cfg(&e.data, &url);
     c.providers[0].reasoning.style = Style::Openrouter;
     c.providers[0].models[1].id = "anthropic/claude-opus-5.6".into();
@@ -527,21 +531,28 @@ async fn an_openrouter_claude_loop_caches_replays_reasoning_and_costs_what_was_c
     );
 
     let bodies = bodies.lock().map_err(|_| "poisoned")?.clone();
-    let details = json!([
-        {"type":"reasoning.text","text":"Read it.","signature":"sig","index":0},
-    ]);
     assert_eq!(bodies.len(), 4);
-    for pair in bodies.windows(2) {
-        assert_eq!(pair[1]["cache_control"], json!({"type":"ephemeral"}));
-        let prev = pair[0]["messages"].as_array().ok_or("no messages")?;
-        let cur = pair[1]["messages"].as_array().ok_or("no messages")?;
-        assert!(cur.starts_with(prev), "an earlier message changed: {cur:?}");
-        let carried: Vec<&Value> = cur
+    let mut sent = Vec::new();
+    for body in &bodies {
+        assert_eq!(body["cache_control"], json!({"type":"ephemeral"}));
+        let msgs = body["messages"].as_array().ok_or("no messages")?;
+        let cleared = tool_outputs(body)
             .iter()
-            .filter_map(|m| m.get("reasoning_details"))
+            .filter(|o| o.starts_with("[output cleared"))
+            .count();
+        let carried: Vec<Value> = msgs
+            .iter()
+            .filter_map(|m| m.get("reasoning_details").cloned())
             .collect();
-        assert_eq!(carried, [&details]);
+        sent.push((msgs, cleared, carried));
     }
+    let details =
+        |sig: &str| json!([{"type":"reasoning.text","text":"Read it.","signature":sig,"index":0}]);
+    assert_eq!((sent[1].1, &sent[1].2), (0, &vec![details("s1")]));
+    assert_eq!((sent[2].1, &sent[2].2), (8, &vec![]));
+    assert_eq!((sent[3].1, &sent[3].2), (8, &vec![details("s3")]));
+    assert!(sent[1].0.starts_with(sent[0].0), "{:?}", sent[1].0);
+    assert!(sent[3].0.starts_with(sent[2].0), "{:?}", sent[3].0);
     k.shutdown().await;
     Ok(())
 }
