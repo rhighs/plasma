@@ -227,6 +227,28 @@ async fn spawn_events(
     Ok(rx)
 }
 
+#[derive(Default)]
+struct Shown {
+    len: usize,
+    held: bool,
+}
+
+impl Shown {
+    fn delta<'a>(&mut self, delta: &'a str) -> &'a str {
+        if self.held {
+            return "";
+        }
+        self.len += delta.len();
+        delta
+    }
+
+    fn finish<'a>(&mut self, full: &'a str) -> &'a str {
+        let rest = full.get(self.len..).unwrap_or("");
+        *self = Self::default();
+        rest
+    }
+}
+
 struct Run {
     client: Client,
     sid: String,
@@ -239,6 +261,7 @@ struct Run {
     started: bool,
     quiet: bool,
     reply: String,
+    shown: Shown,
 }
 
 fn clip(s: &str, n: usize) -> String {
@@ -432,16 +455,27 @@ impl Run {
                 if d.pointer("/status/type").and_then(Value::as_str) == Some("retry") =>
             {
                 self.reply.clear();
+                self.shown = Shown::default();
             }
+            "session.step.started" => self.shown = Shown::default(),
             "session.text.delta" if !self.json => {
-                self.text(d.get("delta").and_then(Value::as_str).unwrap_or(""));
+                let delta = d.get("delta").and_then(Value::as_str).unwrap_or("");
+                let delta = self.shown.delta(delta);
+                self.text(delta);
             }
             "session.text.ended" if self.quiet => {
                 if let Some(full) = d.get("text").and_then(Value::as_str) {
                     self.reply = full.to_owned();
                 }
             }
-            "session.text.ended" if !self.json && !self.at_line_start => self.text("\n"),
+            "session.text.ended" if !self.json => {
+                let full = d.get("text").and_then(Value::as_str).unwrap_or("");
+                let rest = self.shown.finish(full);
+                self.text(rest);
+                if !self.at_line_start {
+                    self.text("\n");
+                }
+            }
             "session.reasoning.ended" => {
                 let t = d.get("text").and_then(Value::as_str).unwrap_or("");
                 self.note(&format!("reasoning: {}", clip(t.trim(), 100)));
@@ -601,6 +635,7 @@ async fn open(
         started: false,
         quiet,
         reply: String::new(),
+        shown: Shown::default(),
     };
     if o.cont || o.session.is_some() {
         for form in st.client.questions().await.map_err(err)? {
@@ -651,13 +686,14 @@ async fn drive(
                     let form = serde_json::from_value(e.data["form"].clone()).map_err(err)?;
                     st.form(kernel, &form).await?;
                 }
-                Some(e) if e.event_type == "stream.reset" => return Err(format!("lost session updates; resume {sid} in Plasma and check /questions before retrying")),
+                Some(e) if e.event_type == "stream.reset" => st.shown.held = true,
                 Some(e) => st.event(e).await,
                 None => return Err("the event stream was lost".into()),
             },
             _ = tick.tick() => {
-                if st.busy().await? {
-                    st.started = true;
+                let busy = st.busy().await?;
+                st.started |= busy;
+                if busy || !rx.is_empty() {
                     idle_since = None;
                 } else {
                     let t = *idle_since.get_or_insert_with(Instant::now);
@@ -1012,6 +1048,17 @@ mod tests {
         assert_eq!(o.prompt, ["-", "foo"]);
     }
 
+    #[test]
+    fn text_after_a_stream_reset_waits_for_the_full_message() {
+        let mut shown = Shown::default();
+        assert_eq!(shown.delta("one "), "one ");
+        shown.held = true;
+        assert_eq!(shown.delta("three"), "");
+        assert_eq!(shown.finish("one two three"), "two three");
+        assert_eq!(shown.delta("next"), "next");
+        assert_eq!(shown.finish("next"), "");
+    }
+
     #[tokio::test]
     async fn retry_status_clears_accumulated_ask_reply() -> Result<(), Box<dyn std::error::Error>> {
         let tmp = tempfile::tempdir()?;
@@ -1039,6 +1086,7 @@ mod tests {
             started: false,
             quiet: true,
             reply: String::new(),
+            shown: Shown::default(),
         };
         let ev = |event_type: &str, data: Value| Event {
             id: "e1".to_owned(),

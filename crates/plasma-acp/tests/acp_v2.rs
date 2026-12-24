@@ -1679,3 +1679,94 @@ async fn an_image_prompt_block_reaches_the_provider_as_an_image() -> TestResult 
     h.shutdown().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_client_that_stops_reading_gets_the_whole_reply_after_a_burst() -> TestResult {
+    let parts: Vec<String> = (0..12_000).map(|i| format!("[{i}]")).collect();
+    let mut burst = script_text("");
+    burst.chunks[0] = parts
+        .iter()
+        .map(|t| chunk(json!({"choices":[{"index":0,"delta":{"content":t}}]})))
+        .collect();
+    let mut h = AcpHarness::start(vec![burst, script_text("still here")]).await?;
+    let sid = new_session(&mut h).await?;
+
+    for (id, expected) in [(3, parts.concat()), (4, "still here".to_owned())] {
+        let (_, mut updates) = h
+            .call(
+                id,
+                "session/prompt",
+                json!({ "sessionId": sid, "prompt": [{ "type": "text", "text": "go" }] }),
+            )
+            .await?;
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while h.kernel.running(&sid) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await?;
+        let (rest, stop) = h.drain_all_until_idle(&sid).await?;
+        assert_eq!(stop, StopReason::EndTurn);
+        updates.extend(rest);
+
+        let mut reply = String::new();
+        for n in &updates {
+            match &n.update {
+                SessionUpdate::AgentMessageChunk(c) => {
+                    if let ContentBlock::Text(t) = &c.content {
+                        reply.push_str(&t.text);
+                    }
+                }
+                SessionUpdate::AgentMessage(m) => {
+                    reply = m
+                        .content
+                        .value()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|c| match c {
+                            ContentBlock::Text(t) => Some(t.text.as_str()),
+                            _ => None,
+                        })
+                        .collect();
+                }
+                _ => {}
+            }
+        }
+        assert!(
+            reply == expected,
+            "got {} bytes, expected {}",
+            reply.len(),
+            expected.len()
+        );
+    }
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_archived_session_is_unlisted_and_still_resumes_by_id() -> TestResult {
+    let mut h = AcpHarness::start(Vec::new()).await?;
+    let archived = new_session(&mut h).await?;
+    let cwd = h.cwd();
+    let (resp, _) = h.call(3, "session/new", json!({ "cwd": cwd })).await?;
+    let open: NewSessionResponse = serde_json::from_value(resp["result"].clone())?;
+    h.kernel
+        .set_metadata(&archived, json!({ "archived": true }))
+        .await?;
+
+    let (resp, _) = h.call(4, "session/list", json!({ "cwd": cwd })).await?;
+    let listed: ListSessionsResponse = serde_json::from_value(resp["result"].clone())?;
+    let ids: Vec<_> = listed.sessions.iter().map(|s| &s.session_id).collect();
+    assert_eq!(ids, [&open.session_id]);
+
+    let (resp, _) = h
+        .call(
+            5,
+            "session/resume",
+            json!({ "sessionId": archived, "cwd": cwd }),
+        )
+        .await?;
+    assert!(resp.get("error").is_none(), "{resp}");
+    h.shutdown().await;
+    Ok(())
+}

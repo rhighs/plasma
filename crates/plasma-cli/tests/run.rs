@@ -29,6 +29,7 @@ struct Env {
 #[derive(Clone)]
 enum Step {
     Text(&'static str),
+    Burst(Vec<String>),
     Tool(&'static str, String),
     Fail,
     FailMidStream,
@@ -96,6 +97,23 @@ impl Env {
         }
         ids.retain(|id| id.starts_with("ev_"));
         Ok(ids)
+    }
+
+    fn wait_turn_finished(&self) -> R {
+        let end = Instant::now() + Duration::from_secs(90);
+        while Instant::now() < end {
+            for f in std::fs::read_dir(self.data_dir().join("store/sessions"))
+                .into_iter()
+                .flatten()
+            {
+                if std::fs::read_to_string(f?.path())?.contains(plasma_kernel::kind::TURN_FINISHED)
+                {
+                    return Ok(());
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Err("the turn did not finish".into())
     }
 
     fn run(&self, args: &[&str]) -> R<Output> {
@@ -238,6 +256,14 @@ fn answer(mut conn: TcpStream, steps: &Mutex<Vec<Step>>, calls: &AtomicUsize) ->
             )?;
             conn.write_all(finish("stop").as_bytes())?;
         }
+        Step::Burst(parts) => {
+            let body: String = parts
+                .iter()
+                .map(|t| chunk(json!({"choices":[{"index":0,"delta":{"content":t}}]})))
+                .collect();
+            conn.write_all(body.as_bytes())?;
+            conn.write_all(finish("stop").as_bytes())?;
+        }
         Step::Tool(name, args) => {
             conn.write_all(
                 chunk(json!({"choices":[{"index":0,"delta":{"tool_calls":[{
@@ -276,6 +302,46 @@ fn a_prompt_streams_the_answer_and_exits_zero() -> R {
     let last = lines.last().ok_or("no output")?;
     assert_eq!(last["type"], "run.finished");
     assert_eq!(last["outcome"], "succeeded");
+    Ok(())
+}
+
+#[test]
+fn a_burst_with_an_unread_stdout_still_prints_the_whole_answer() -> R {
+    let parts: Vec<String> = (0..12_000).map(|i| format!("[{i:015}]")).collect();
+    let full = parts.concat();
+    for (command, args) in [
+        ("run", &["go"][..]),
+        ("run", &["--json", "go"]),
+        ("ask", &["go"]),
+    ] {
+        let fake = provider(vec![Step::Burst(parts.clone())])?;
+        let env = Env::new(&fake)?;
+        let mut p = Proc(env.cmd(command, args).spawn()?);
+        env.wait_turn_finished()?;
+        let o = collect(&mut p.0)?;
+        assert_eq!(o.status.code(), Some(0), "{command} {args:?}: {}", err(&o));
+        if args.contains(&"--json") {
+            let lines: Vec<Value> = out(&o)
+                .lines()
+                .map(serde_json::from_str)
+                .collect::<Result<_, _>>()?;
+            let ended: Vec<&Value> = lines
+                .iter()
+                .filter(|v| v["type"] == "session.text.ended")
+                .collect();
+            assert_eq!(ended.len(), 1);
+            assert!(ended[0]["data"]["text"] == full.as_str());
+            assert_eq!(lines.last().ok_or("no output")?["type"], "run.finished");
+        } else {
+            let got = out(&o);
+            assert!(
+                got.strip_suffix('\n') == Some(full.as_str()),
+                "{command} printed {} bytes, expected {}",
+                got.len(),
+                full.len() + 1
+            );
+        }
+    }
     Ok(())
 }
 
