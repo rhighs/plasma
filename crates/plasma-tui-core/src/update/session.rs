@@ -295,10 +295,22 @@ pub(super) fn action_failed(
     session_id: Option<String>,
     message: &str,
 ) -> Vec<Effect> {
-    warn(state, &format!("failed: {message}"));
-    let Some(session_id) = session_id.or_else(|| state.active_session.clone()) else {
+    let Some(session_id) = session_id else {
+        warn(state, &format!("failed: {message}"));
         return Vec::new();
     };
+    let notice = if state.active_session() == Some(session_id.as_str()) {
+        format!("failed: {message}")
+    } else {
+        let title = state
+            .sessions
+            .get(&session_id)
+            .and_then(|session| session.title.as_deref())
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or("another session");
+        format!("failed in {title}: {message}")
+    };
+    warn(state, &notice);
     let now = state.connection.now();
     state
         .transcript

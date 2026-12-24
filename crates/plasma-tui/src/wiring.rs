@@ -95,7 +95,7 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             Err(error) => catalog_failed(CatalogPart::Sessions, error),
         },
         Effect::FetchSession { session_id } => client.session(&session_id).await.map_or_else(
-            |error| failed(error.to_string()),
+            |error| session_failed(session_id, error.to_string()),
             |info| Msg::SessionLoaded(Box::new(info)),
         ),
         Effect::FetchActive { generation } => {
@@ -132,7 +132,7 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                         message: error.to_string(),
                     };
                 }
-                Err(error) => return failed(error.to_string()),
+                Err(error) => return session_failed(session_id, error.to_string()),
             };
             let mut messages = page.data;
             messages.reverse();
@@ -204,7 +204,10 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
         } => client
             .command(&session_id, &CommandRequest { name, text })
             .await
-            .map_or_else(|error| failed(error.to_string()), |()| Msg::ActionCompleted),
+            .map_or_else(
+                |error| session_failed(session_id, error.to_string()),
+                |()| Msg::ActionCompleted,
+            ),
         Effect::RunShell {
             session_id,
             command,
@@ -218,25 +221,25 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             session_id,
             queued,
         },
-        Effect::Interrupt { session_id } => client
-            .interrupt(&session_id)
-            .await
-            .map_or_else(|error| failed(error.to_string()), |_| Msg::ActionCompleted),
+        Effect::Interrupt { session_id } => client.interrupt(&session_id).await.map_or_else(
+            |error| session_failed(session_id, error.to_string()),
+            |_| Msg::ActionCompleted,
+        ),
         Effect::UpdateSession {
             session_id,
             title,
             metadata,
-        } => client
+        } => match client
             .update_session(&session_id, &SessionUpdate { title, metadata })
             .await
-            .map_or_else(
-                |error| failed(error.to_string()),
-                |()| Msg::SessionPatched { session_id },
-            ),
-        Effect::Compact { session_id } => client
-            .compact(&session_id)
-            .await
-            .map_or_else(|error| failed(error.to_string()), |()| Msg::ActionCompleted),
+        {
+            Ok(()) => Msg::SessionPatched { session_id },
+            Err(error) => session_failed(session_id, error.to_string()),
+        },
+        Effect::Compact { session_id } => client.compact(&session_id).await.map_or_else(
+            |error| session_failed(session_id, error.to_string()),
+            |()| Msg::ActionCompleted,
+        ),
         Effect::RetryNow { session_id } => Msg::RetryFinished {
             result: client
                 .retry(&session_id)
@@ -245,25 +248,22 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 .map_err(|error| error.to_string()),
             session_id,
         },
-        Effect::FetchDiff { session_id } => client.session_diff(&session_id).await.map_or_else(
-            |error| failed(error.to_string()),
-            |files| Msg::DiffLoaded {
+        Effect::FetchDiff { session_id } => match client.session_diff(&session_id).await {
+            Ok(files) => Msg::DiffLoaded {
                 session_id,
                 text: plasma_tui_core::report::diff(&files),
             },
-        ),
+            Err(error) => session_failed(session_id, error.to_string()),
+        },
         Effect::MoveSession {
             session_id,
             directory,
         } => match expand_dir(&directory, |k| std::env::var(k).ok()) {
-            Ok(directory) => client
-                .move_session(&session_id, &directory)
-                .await
-                .map_or_else(
-                    |error| failed(error.to_string()),
-                    |()| Msg::SessionPatched { session_id },
-                ),
-            Err(error) => failed(error),
+            Ok(directory) => match client.move_session(&session_id, &directory).await {
+                Ok(()) => Msg::SessionPatched { session_id },
+                Err(error) => session_failed(session_id, error.to_string()),
+            },
+            Err(error) => session_failed(session_id, error),
         },
         Effect::FetchModels => client.models(location).await.map_or_else(
             |error| catalog_failed(CatalogPart::Models, error),
@@ -498,10 +498,10 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             },
             Err(_) => Msg::ActionCompleted,
         },
-        Effect::FetchTasks { session_id } => client.tasks(&session_id).await.map_or_else(
-            |error| failed(error.to_string()),
-            |tasks| Msg::TasksLoaded { session_id, tasks },
-        ),
+        Effect::FetchTasks { session_id } => match client.tasks(&session_id).await {
+            Ok(tasks) => Msg::TasksLoaded { session_id, tasks },
+            Err(error) => session_failed(session_id, error.to_string()),
+        },
         Effect::CancelTasks { task_ids } => {
             let mut first = None;
             for task_id in task_ids {
@@ -631,6 +631,13 @@ pub fn expand_dir(dir: &str, var: impl Fn(&str) -> Option<String>) -> Result<Str
 fn failed(message: String) -> Msg {
     Msg::ActionFailed {
         session_id: None,
+        message,
+    }
+}
+
+fn session_failed(session_id: String, message: String) -> Msg {
+    Msg::ActionFailed {
+        session_id: Some(session_id),
         message,
     }
 }

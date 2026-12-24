@@ -898,6 +898,68 @@ fn manual_retry_feedback_expires_without_a_transcript_notice() {
     assert!(state.retry_notice().is_none());
 }
 
+#[test]
+fn a_failed_action_is_reported_in_its_own_session() -> Test {
+    let mut state = ready();
+    update(
+        &mut state,
+        Msg::SessionLoaded(Box::new(common::session_info(
+            "ses_1", None, "Refactor", 1000.0, 0.0,
+        )?)),
+    );
+    assert!(
+        submitted(&mut state, "/compact").contains(&Effect::Compact {
+            session_id: "ses_1".to_string(),
+        })
+    );
+    let select = |state: &mut plasma_tui_core::AppState, id: &str| {
+        update(
+            state,
+            Msg::SelectSession {
+                session_id: id.to_string(),
+            },
+        )
+    };
+    let shown = |state: &plasma_tui_core::AppState, id: &str| {
+        format!("{:?}", state.transcript.messages(id)).contains("failed: queue is full")
+    };
+    let notice =
+        |state: &plasma_tui_core::AppState| state.notice.as_ref().map(|notice| notice.text.clone());
+    select(&mut state, "ses_2");
+    update(
+        &mut state,
+        Msg::ActionFailed {
+            session_id: Some("ses_1".to_string()),
+            message: "queue is full".to_string(),
+        },
+    );
+    assert_eq!(
+        notice(&state).as_deref(),
+        Some("failed in Refactor: queue is full")
+    );
+    assert!(!shown(&state, "ses_2"));
+    select(&mut state, "ses_1");
+    load_messages(
+        &mut state,
+        "ses_1",
+        vec![user_message("msg_u", "hi", 900.0)?],
+    );
+    assert!(shown(&state, "ses_1"));
+
+    let before = state.transcript.len("ses_1");
+    let effects = update(
+        &mut state,
+        Msg::ActionFailed {
+            session_id: None,
+            message: "no such server".to_string(),
+        },
+    );
+    assert_eq!(effects, Vec::new());
+    assert_eq!(notice(&state).as_deref(), Some("failed: no such server"));
+    assert_eq!(state.transcript.len("ses_1"), before);
+    Ok(())
+}
+
 fn fresh() -> plasma_tui_core::AppState {
     let mut state = plasma_tui_core::AppState::default();
     common::connect(&mut state);

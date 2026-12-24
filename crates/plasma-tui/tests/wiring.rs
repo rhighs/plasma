@@ -537,7 +537,10 @@ async fn settles(client: &Client, reads: Vec<(Effect, Want)>) -> Test {
         let name = format!("{effect:?}");
         let msg = execute(client, None, effect).await;
         let settled = match (&msg, &want) {
-            (Msg::ActionCompleted, Want::Quiet) | (Msg::ActionFailed { .. }, Want::Failed) => true,
+            (Msg::ActionCompleted, Want::Quiet) => true,
+            (Msg::ActionFailed { session_id, .. }, Want::Failed) => {
+                session_id.as_deref() == Some("ses_1")
+            }
             (
                 Msg::QueueReadFailed {
                     session_id,
@@ -600,6 +603,66 @@ async fn rejected_background_reads_surface_errors() -> Test {
     let (client, recording) = RecordingBackend::new((0..5).map(|_| Err(rejected("no"))));
     settles(&client, background_reads()).await?;
     assert_eq!(recording.finish().len(), 5);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_action_names_its_session_and_a_global_one_names_none() -> Test {
+    let sid = || "ses_1".to_string();
+    let moved = |directory: &str| Effect::MoveSession {
+        session_id: sid(),
+        directory: directory.to_string(),
+    };
+    let actions = [
+        Effect::RunCommand {
+            session_id: sid(),
+            name: "review".to_string(),
+            text: String::new(),
+        },
+        Effect::RunShell {
+            session_id: sid(),
+            command: "make".to_string(),
+            background: false,
+            queued: None,
+        },
+        Effect::Interrupt { session_id: sid() },
+        Effect::UpdateSession {
+            session_id: sid(),
+            title: None,
+            metadata: None,
+        },
+        Effect::Compact { session_id: sid() },
+        Effect::FetchDiff { session_id: sid() },
+        moved("/work/other"),
+        moved("$PLASMA_NO_SUCH_DIR/x"),
+    ];
+    let globals = [
+        Effect::ToggleMcp {
+            name: "files".to_string(),
+            connect: true,
+        },
+        Effect::ChangeLocation {
+            directory: "$PLASMA_NO_SUCH_DIR/x".to_string(),
+        },
+    ];
+    let (client, recording) = RecordingBackend::new((0..8).map(|_| Err(rejected("no"))));
+    for (effects, want) in [(actions.to_vec(), Some("ses_1")), (globals.to_vec(), None)] {
+        for effect in effects {
+            let name = format!("{effect:?}");
+            let msg = execute(&client, None, effect).await;
+            let named = match &msg {
+                Msg::ActionFailed { session_id, .. } => session_id.as_deref(),
+                Msg::ShellFinished {
+                    session_id,
+                    result: Err(_),
+                    ..
+                } => Some(session_id.as_str()),
+                _ => return Err(format!("{name} produced {msg:?}").into()),
+            };
+            assert_eq!(named, want, "{name}");
+        }
+    }
+    assert_eq!(recording.finish().len(), 8);
     Ok(())
 }
 
