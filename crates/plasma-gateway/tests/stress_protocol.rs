@@ -488,40 +488,76 @@ async fn cache_and_reasoning_usage_is_reported_per_dialect() -> Res {
 }
 
 #[tokio::test]
-async fn images_are_a_clean_400_in_every_dialect() -> Res {
+async fn unusable_images_are_a_clean_400_in_every_dialect() -> Res {
     let up = upstream(text_stream()).await?;
-
-    let gw = gateway(Api::OpenaiChat, &up.base).await?;
-    let (status, body) = post(
-        &format!("{gw}/v1/chat/completions"),
-        json!({ "model": "mock/m", "messages": [{ "role": "user", "content": [{ "type": "image_url", "image_url": { "url": "http://x/i.png" } }] }] }),
-    )
-    .await?;
-    assert_eq!(status, 400, "{body}");
-    let v: Value = serde_json::from_str(&body)?;
-    assert_eq!(v["error"]["type"], "invalid_request_error");
-
+    let url = format!("{}/i.png", up.base);
+    let chat = |image: Value| json!([{ "role": "user", "content": [{ "type": "image_url", "image_url": image }] }]);
+    let anthropic = |block: Value| json!([{ "role": "user", "content": [block] }]);
+    let responses = |image: Value| json!([{ "role": "user", "content": [image] }]);
+    let cases = [
+        (Api::OpenaiChat, chat(json!({ "url": url }))),
+        (
+            Api::OpenaiChat,
+            chat(json!({ "url": "data:image/png,AAAA" })),
+        ),
+        (
+            Api::Anthropic,
+            anthropic(json!({ "type": "image", "source": { "type": "url", "url": url } })),
+        ),
+        (
+            Api::Anthropic,
+            anthropic(json!({ "type": "image", "source": { "type": "file", "file_id": "f" } })),
+        ),
+        (
+            Api::Anthropic,
+            anthropic(json!({
+                "type": "tool_result",
+                "tool_use_id": "t0",
+                "content": [{ "type": "image", "source": { "type": "url", "url": url } }],
+            })),
+        ),
+        (
+            Api::OpenaiResponses,
+            responses(json!({ "type": "input_image", "image_url": url })),
+        ),
+        (
+            Api::OpenaiResponses,
+            responses(json!({ "type": "input_image", "file_id": "f" })),
+        ),
+    ];
+    for (api, history) in cases {
+        let gw = gateway(api, &up.base).await?;
+        let (path, field) = match api {
+            Api::OpenaiChat => ("chat/completions", "messages"),
+            Api::Anthropic => ("messages", "messages"),
+            Api::OpenaiResponses => ("responses", "input"),
+        };
+        let mut req = json!({ "model": "mock/m", "max_tokens": 5 });
+        req[field] = history;
+        let (status, body) = post(&format!("{gw}/v1/{path}"), req).await?;
+        assert_eq!(status, 400, "{body}");
+        let v: Value = serde_json::from_str(&body)?;
+        assert_eq!(v["error"]["type"], "invalid_request_error", "{body}");
+        assert!(
+            v["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("send the image inline as base64 data")),
+            "{body}"
+        );
+    }
     let gw = gateway(Api::Anthropic, &up.base).await?;
-    let (status, body) = post(
-        &format!("{gw}/v1/messages"),
-        json!({ "model": "mock/m", "max_tokens": 5, "messages": [{ "role": "user", "content": [{ "type": "image", "source": { "type": "url", "url": "http://x/i.png" } }] }] }),
-    )
-    .await?;
-    assert_eq!(status, 400, "{body}");
-    let v: Value = serde_json::from_str(&body)?;
-    assert_eq!(v["type"], "error");
-    assert_eq!(v["error"]["type"], "invalid_request_error");
-
-    let gw = gateway(Api::OpenaiResponses, &up.base).await?;
-    let (status, body) = post(
-        &format!("{gw}/v1/responses"),
-        json!({ "model": "mock/m", "input": [{ "role": "user", "content": [{ "type": "input_image", "image_url": "http://x/i.png" }] }] }),
-    )
-    .await?;
-    assert_eq!(status, 400, "{body}");
+    for (role, media_type) in [("assistant", "image/png"), ("user", "text/plain")] {
+        let image = json!({ "type": "image", "source": { "type": "base64", "media_type": media_type, "data": "AAAA" } });
+        let (status, body) = post(
+            &format!("{gw}/v1/messages"),
+            json!({ "model": "mock/m", "max_tokens": 5, "messages": [{ "role": role, "content": [image] }] }),
+        )
+        .await?;
+        assert_eq!(status, 400, "{body}");
+    }
     assert!(
         up.bodies.lock().map_err(|e| e.to_string())?.is_empty(),
-        "an image request reached upstream"
+        "a remote image was fetched or sent upstream"
     );
     Ok(())
 }

@@ -2,9 +2,9 @@ use plasma_provider::{Delta, Finish, Part, Role, Tool, Usage};
 use serde_json::{Value, json};
 
 use crate::common::{
-    Inbound, KEEPALIVE_COMMENT, Reply, has_tool_history, join_system, model_of, new_id,
-    normalized_args, now, nullable_text_of, opt_str, parse_args, push, req_str, schema_or_empty,
-    sse, str_of, stream_of, system_parts, text_of, tokens, total_input,
+    Block, Inbound, KEEPALIVE_COMMENT, Reply, content_of, has_tool_history, join_system, model_of,
+    new_id, normalized_args, now, nullable_text_of, opt_str, parse_args, push, push_result,
+    req_str, schema_or_empty, sse, str_of, stream_of, system_parts, tokens, total_input,
 };
 
 pub(crate) const ROUTE: &str = "/v1/responses";
@@ -48,22 +48,37 @@ pub(crate) fn decode(b: &Value) -> Result<Inbound, String> {
                             extra: None,
                         },
                     ),
-                    "function_call_output" => push(
-                        &mut messages,
-                        Role::User,
-                        Part::ToolResult {
-                            id: call_id(it)?,
-                            output: nullable_text_of(it.get("output").unwrap_or(&Value::Null))?,
-                            is_error: false,
-                        },
-                    ),
-                    "reasoning" => {}
+                    "function_call_output" => {
+                        push_result(&mut messages, call_id(it)?, it.get("output"), false)?;
+                    }
+                    "reasoning" => {
+                        let encrypted = str_of(it, "encrypted_content");
+                        if !encrypted.is_empty() {
+                            let summary: Vec<&str> = it
+                                .get("summary")
+                                .and_then(Value::as_array)
+                                .into_iter()
+                                .flatten()
+                                .map(|s| str_of(s, "text"))
+                                .collect();
+                            push(
+                                &mut messages,
+                                Role::Assistant,
+                                Part::Reasoning {
+                                    text: summary.join("\n\n"),
+                                    signature: Some(encrypted.to_owned()),
+                                },
+                            );
+                        }
+                    }
                     "message" | "" => {
                         let content = it.get("content").unwrap_or(&Value::Null);
                         match str_of(it, "role") {
                             "system" | "developer" => system_parts(content, &mut system)?,
                             "user" => {
-                                push(&mut messages, Role::User, Part::Text(text_of(content)?))
+                                for part in content_of(content)? {
+                                    push(&mut messages, Role::User, part);
+                                }
                             }
                             "assistant" => {
                                 let text = nullable_text_of(content)?;
@@ -119,19 +134,24 @@ pub(crate) fn decode(b: &Value) -> Result<Inbound, String> {
 }
 
 pub(crate) fn reply(model: &str, r: &Reply) -> Value {
-    let mut output = Vec::new();
-    if !r.text.is_empty() {
-        output.push(message_item(&new_id("msg"), &r.text));
-    }
-    for c in &r.calls {
-        output.push(call_item(
-            &new_id("fc"),
-            &c.id,
-            &c.name,
-            normalized_args(&c.args),
-            "completed",
-        ));
-    }
+    let output = r
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::Text(t) => Some(message_item(&new_id("msg"), t)),
+            Block::Thinking { text, signature } => {
+                Some(reasoning_item(&new_id("rs"), text, signature.as_deref()))
+            }
+            Block::Redacted(_) => None,
+            Block::Call(c) => Some(call_item(
+                &new_id("fc"),
+                &c.id,
+                &c.name,
+                normalized_args(&c.args),
+                "completed",
+            )),
+        })
+        .collect();
     response(&new_id("resp"), model, now(), &r.finish, output, &r.usage)
 }
 
@@ -170,6 +190,19 @@ fn message_item(id: &str, text: &str) -> Value {
         "role": "assistant",
         "content": [{ "type": "output_text", "text": text, "annotations": [] }],
     })
+}
+
+fn reasoning_item(id: &str, text: &str, encrypted: Option<&str>) -> Value {
+    let summary = if text.is_empty() {
+        json!([])
+    } else {
+        json!([{ "type": "summary_text", "text": text }])
+    };
+    let mut item = json!({ "type": "reasoning", "id": id, "summary": summary });
+    if let Some(e) = encrypted {
+        item["encrypted_content"] = json!(e);
+    }
+    item
 }
 
 fn call_item(id: &str, call_id: &str, name: &str, args: &str, status: &str) -> Value {
@@ -212,7 +245,7 @@ fn response(
     })
 }
 
-struct OpenMsg {
+struct OpenItem {
     output_index: u32,
     id: String,
     text: String,
@@ -234,7 +267,8 @@ pub(crate) struct Enc {
     seq: u64,
     started: bool,
     next_index: u32,
-    open_msg: Option<OpenMsg>,
+    open_msg: Option<OpenItem>,
+    open_reasoning: Option<OpenItem>,
     open_calls: Vec<OpenCall>,
     done: Vec<(u32, Value)>,
     usage: Usage,
@@ -251,6 +285,7 @@ impl Enc {
             started: false,
             next_index: 0,
             open_msg: None,
+            open_reasoning: None,
             open_calls: Vec::new(),
             done: Vec::new(),
             usage: Usage::default(),
@@ -323,6 +358,59 @@ impl Enc {
         out
     }
 
+    fn begin_reasoning(&mut self) -> String {
+        if self.open_reasoning.is_some() {
+            return String::new();
+        }
+        let mut out = self.close_msg();
+        let id = new_id("rs");
+        let i = self.alloc_index();
+        out.push_str(&self.ev(
+            "response.output_item.added",
+            json!({ "output_index": i, "item": reasoning_item(&id, "", None) }),
+        ));
+        self.open_reasoning = Some(OpenItem {
+            output_index: i,
+            id,
+            text: String::new(),
+        });
+        out
+    }
+
+    fn close_reasoning(&mut self, encrypted: Option<&str>) -> String {
+        let Some(item) = self.open_reasoning.take() else {
+            return String::new();
+        };
+        let mut out = String::new();
+        if !item.text.is_empty() {
+            out.push_str(&self.ev(
+                "response.reasoning_summary_text.done",
+                json!({
+                    "item_id": item.id,
+                    "output_index": item.output_index,
+                    "summary_index": 0,
+                    "text": item.text,
+                }),
+            ));
+            out.push_str(&self.ev(
+                "response.reasoning_summary_part.done",
+                json!({
+                    "item_id": item.id,
+                    "output_index": item.output_index,
+                    "summary_index": 0,
+                    "part": { "type": "summary_text", "text": item.text },
+                }),
+            ));
+        }
+        let done = reasoning_item(&item.id, &item.text, encrypted);
+        out.push_str(&self.ev(
+            "response.output_item.done",
+            json!({ "output_index": item.output_index, "item": done }),
+        ));
+        self.done.push((item.output_index, done));
+        out
+    }
+
     fn close_call(&mut self, call: OpenCall) -> String {
         let mut out = String::new();
         if call.args.is_empty() {
@@ -347,6 +435,7 @@ impl Enc {
 
     fn close_all(&mut self) -> String {
         let mut out = self.close_msg();
+        out.push_str(&self.close_reasoning(None));
         let remaining: Vec<OpenCall> = self.open_calls.drain(..).collect();
         for call in remaining {
             out.push_str(&self.close_call(call));
@@ -370,15 +459,46 @@ impl Enc {
                 self.finish = f;
                 return String::new();
             }
-            Delta::Reasoning(_) | Delta::Signature(_) | Delta::Redacted(_) => return self.begin(),
-            Delta::ReasoningDetails(_) | Delta::Phase(_) | Delta::ToolExtra { .. } => {
+            Delta::Redacted(_)
+            | Delta::ReasoningDetails(_)
+            | Delta::Phase(_)
+            | Delta::ToolExtra { .. } => {
                 return String::new();
             }
             _ => {}
         }
         let mut out = self.begin();
         match d {
+            Delta::Reasoning(t) => {
+                out.push_str(&self.begin_reasoning());
+                if let Some(item) = &mut self.open_reasoning {
+                    let first = item.text.is_empty();
+                    item.text.push_str(&t);
+                    let id = item.id.clone();
+                    let i = item.output_index;
+                    if first {
+                        out.push_str(&self.ev(
+                            "response.reasoning_summary_part.added",
+                            json!({
+                                "item_id": id,
+                                "output_index": i,
+                                "summary_index": 0,
+                                "part": { "type": "summary_text", "text": "" },
+                            }),
+                        ));
+                    }
+                    out.push_str(&self.ev(
+                        "response.reasoning_summary_text.delta",
+                        json!({ "item_id": id, "output_index": i, "summary_index": 0, "delta": t }),
+                    ));
+                }
+            }
+            Delta::Signature(s) => {
+                out.push_str(&self.begin_reasoning());
+                out.push_str(&self.close_reasoning(Some(&s)));
+            }
             Delta::Text(t) => {
+                out.push_str(&self.close_reasoning(None));
                 if self.open_msg.is_none() {
                     let id = new_id("msg");
                     let i = self.alloc_index();
@@ -398,7 +518,7 @@ impl Enc {
                             "part": { "type": "output_text", "text": "", "annotations": [] },
                         }),
                     ));
-                    self.open_msg = Some(OpenMsg {
+                    self.open_msg = Some(OpenItem {
                         output_index: i,
                         id,
                         text: String::new(),
@@ -420,6 +540,7 @@ impl Enc {
                 name,
             } => {
                 out.push_str(&self.close_msg());
+                out.push_str(&self.close_reasoning(None));
                 let id = new_id("fc");
                 let i = self.alloc_index();
                 out.push_str(&self.ev(
@@ -460,8 +581,6 @@ impl Enc {
             }
             Delta::Usage(_)
             | Delta::Finish(_)
-            | Delta::Reasoning(_)
-            | Delta::Signature(_)
             | Delta::Redacted(_)
             | Delta::ReasoningDetails(_)
             | Delta::Phase(_)

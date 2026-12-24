@@ -4,9 +4,9 @@ use plasma_provider::{Delta, Finish, Part, Role, Tool, Usage};
 use serde_json::{Value, json};
 
 use crate::common::{
-    Inbound, ModelEntry, Reply, error_type, has_tool_history, join_system, model_of, new_id,
-    nullable_text_of, opt_str, parse_args_object, push, req_str, schema_or_empty, settle, sse,
-    str_of, stream_of, system_parts, tokens,
+    Block, Inbound, ModelEntry, Reply, error_type, has_tool_history, image_of, join_system,
+    model_of, new_id, opt_str, parse_args_object, push, push_result, req_str, schema_or_empty,
+    settle, sse, str_of, stream_of, system_parts, tokens,
 };
 
 pub(crate) const ROUTE: &str = "/v1/messages";
@@ -36,6 +36,14 @@ pub(crate) fn decode(b: &Value) -> Result<Inbound, String> {
     }
     for m in list {
         let role = match str_of(m, "role") {
+            "system" => {
+                let mut texts = Vec::new();
+                system_parts(m.get("content").unwrap_or(&Value::Null), &mut texts)?;
+                for t in texts.into_iter().filter(|t| !t.is_empty()) {
+                    push(&mut messages, Role::User, Part::Text(t));
+                }
+                continue;
+            }
             "user" => Role::User,
             "assistant" => Role::Assistant,
             other => return Err(format!("unsupported message role `{other}`")),
@@ -81,23 +89,35 @@ pub(crate) fn decode(b: &Value) -> Result<Inbound, String> {
                                     "`tool_result` blocks are only allowed in user messages".into(),
                                 );
                             }
-                            push(
+                            push_result(
                                 &mut messages,
-                                role,
-                                Part::ToolResult {
-                                    id: req_str(blk, "tool_use_id", "tool_result block")?
-                                        .to_owned(),
-                                    output: nullable_text_of(
-                                        blk.get("content").unwrap_or(&Value::Null),
-                                    )?,
-                                    is_error: blk
-                                        .get("is_error")
-                                        .and_then(Value::as_bool)
-                                        .unwrap_or(false),
-                                },
-                            );
+                                req_str(blk, "tool_use_id", "tool_result block")?.to_owned(),
+                                blk.get("content"),
+                                blk.get("is_error")
+                                    .and_then(Value::as_bool)
+                                    .unwrap_or(false),
+                            )?;
                         }
-                        "thinking" | "redacted_thinking" => {}
+                        "image" if role == Role::User => push(&mut messages, role, image_of(blk)?),
+                        "thinking" => {
+                            let signature = str_of(blk, "signature");
+                            if role == Role::Assistant && !signature.is_empty() {
+                                push(
+                                    &mut messages,
+                                    role,
+                                    Part::Reasoning {
+                                        text: str_of(blk, "thinking").to_owned(),
+                                        signature: Some(signature.to_owned()),
+                                    },
+                                );
+                            }
+                        }
+                        "redacted_thinking" => {
+                            let data = str_of(blk, "data");
+                            if role == Role::Assistant && !data.is_empty() {
+                                push(&mut messages, role, Part::Redacted(data.to_owned()));
+                            }
+                        }
                         other => return Err(format!("unsupported content block `{other}`")),
                     }
                 }
@@ -200,28 +220,25 @@ pub(crate) fn models(list: &[ModelEntry]) -> Value {
 }
 
 pub(crate) fn reply(model: &str, r: &Reply) -> Value {
-    let mut content = Vec::new();
-    if !r.reasoning.is_empty() || r.signature.as_deref().is_some_and(|s| !s.is_empty()) {
-        content.push(json!({
-            "type": "thinking",
-            "thinking": r.reasoning,
-            "signature": r.signature.as_deref().unwrap_or(""),
-        }));
-    }
-    for data in &r.redacted {
-        content.push(json!({ "type": "redacted_thinking", "data": data }));
-    }
-    if !r.text.is_empty() {
-        content.push(json!({ "type": "text", "text": r.text }));
-    }
-    for c in &r.calls {
-        content.push(json!({
-            "type": "tool_use",
-            "id": c.id,
-            "name": c.name,
-            "input": parse_args_object(&c.args),
-        }));
-    }
+    let content: Vec<Value> = r
+        .blocks
+        .iter()
+        .map(|b| match b {
+            Block::Text(t) => json!({ "type": "text", "text": t }),
+            Block::Thinking { text, signature } => json!({
+                "type": "thinking",
+                "thinking": text,
+                "signature": signature.as_deref().unwrap_or(""),
+            }),
+            Block::Redacted(data) => json!({ "type": "redacted_thinking", "data": data }),
+            Block::Call(c) => json!({
+                "type": "tool_use",
+                "id": c.id,
+                "name": c.name,
+                "input": parse_args_object(&c.args),
+            }),
+        })
+        .collect();
     json!({
         "id": new_id("msg"),
         "type": "message",
@@ -449,20 +466,16 @@ impl Enc {
                 );
             }
             Delta::Signature(s) => {
-                if self.open == Open::Thinking {
-                    out.push_str(
-                        &self.block_delta(&json!({ "type": "signature_delta", "signature": s })),
-                    );
-                } else if !s.is_empty() {
+                if self.open != Open::Thinking {
                     out.push_str(&self.switch(
                         Open::Thinking,
                         &json!({ "type": "thinking", "thinking": "", "signature": "" }),
                     ));
-                    out.push_str(
-                        &self.block_delta(&json!({ "type": "signature_delta", "signature": s })),
-                    );
-                    out.push_str(&self.close());
                 }
+                out.push_str(
+                    &self.block_delta(&json!({ "type": "signature_delta", "signature": s })),
+                );
+                out.push_str(&self.close());
             }
             Delta::Redacted(data) => {
                 if !data.is_empty() {
