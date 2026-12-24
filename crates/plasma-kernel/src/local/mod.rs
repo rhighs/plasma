@@ -71,7 +71,7 @@ impl Local {
 
     pub fn events(&self) -> EventClient {
         let app = Arc::clone(&self.0);
-        EventClient::new(move |after| events::subscribe(Arc::clone(&app), after))
+        EventClient::new(move || events::subscribe(Arc::clone(&app)))
     }
 }
 

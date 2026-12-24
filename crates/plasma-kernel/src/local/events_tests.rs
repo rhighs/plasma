@@ -21,8 +21,8 @@ fn tool_progress_is_coalesced_and_the_tail_is_flushed() -> Result<(), &'static s
     let mut frames = 0;
     for _ in 0..1024 {
         for o in tr.signal(&chunk("c1", &text)) {
-            assert_eq!(o.event.event_type, "session.tool.progress");
-            sent += o.event.data.to_string().len();
+            assert_eq!(o.event_type, "session.tool.progress");
+            sent += o.data.to_string().len();
             frames += 1;
         }
     }
@@ -35,10 +35,10 @@ fn tool_progress_is_coalesced_and_the_tail_is_flushed() -> Result<(), &'static s
     assert!(tr.flush(due - PROGRESS_EVERY / 2).is_empty());
     let tail = tr.flush(due);
     assert_eq!(tail.len(), 1);
-    assert_eq!(tail[0].event.data["id"], "c1");
-    assert_eq!(tail[0].event.data["assistantMessageID"], "m");
+    assert_eq!(tail[0].data["id"], "c1");
+    assert_eq!(tail[0].data["assistantMessageID"], "m");
     assert_eq!(
-        tail[0].event.data["metadata"]["output"],
+        tail[0].data["metadata"]["output"],
         json!("x".repeat(64 * 1024))
     );
     assert!(tr.next_flush().is_none());
@@ -69,16 +69,16 @@ fn failed_step_and_execution_keep_sanitized_cause_and_retryability() {
             assert_eq!(
                 frames
                     .iter()
-                    .filter(|frame| frame.event.event_type == expected)
+                    .filter(|frame| frame.event_type == expected)
                     .count(),
                 1
             );
-            assert_eq!(frames[0].event.event_type, expected);
-            assert_eq!(frames[0].event.data["cause"], cause);
+            assert_eq!(frames[0].event_type, expected);
+            assert_eq!(frames[0].data["cause"], cause);
             if kind == kind::TURN_FINISHED {
-                assert_eq!(frames[0].event.data["recoverable"], retryable);
+                assert_eq!(frames[0].data["recoverable"], retryable);
             }
-            let error = &frames[0].event.data["error"];
+            let error = &frames[0].data["error"];
             let message = if kind == kind::STEP_FAILED {
                 &error["message"]
             } else {
@@ -111,12 +111,12 @@ fn step_frames_carry_their_log_position_and_only_reported_usage() {
             created: 1,
             data: json!({"message_id":"message","aborted":true,"usage":usage}),
         });
-        let Some(durable) = &frames[0].event.durable else {
+        let Some(durable) = &frames[0].durable else {
             unreachable!("missing durable cursor")
         };
         assert_eq!(durable.aggregate_id, "child");
         assert_eq!(durable.seq, seq as u64);
-        assert_eq!(frames[0].event.data["tokens"], tokens);
+        assert_eq!(frames[0].data["tokens"], tokens);
     }
 }
 
@@ -134,7 +134,7 @@ fn retry_frames_separate_billed_tokens_even_when_the_last_attempt_has_no_usage()
                 created: 1,
                 data: json!({"message_id":"message","usage":{"input":30,"output":12},"context_usage":current}),
             });
-            let data = &frames[0].event.data;
+            let data = &frames[0].data;
             assert_eq!(data["billedTokens"]["output"], 12.0);
             assert_eq!(
                 data["tokens"].get("input").and_then(|v| v.as_f64()),
@@ -226,11 +226,10 @@ fn legacy_reasoning_replay_skips_redacted_part() -> plasma_store::Result<()> {
         let frames = Translator::default().with_input(&reader, event)?;
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
-        assert_eq!(frame.seq, Some(event.stream_seq));
-        assert_eq!(frame.event.event_type, "session.reasoning.ended");
-        assert_eq!(frame.event.data["ordinal"], ordinal);
-        assert_eq!(frame.event.data["text"], text);
-        let raw = frame.event.data.to_string();
+        assert_eq!(frame.event_type, "session.reasoning.ended");
+        assert_eq!(frame.data["ordinal"], ordinal);
+        assert_eq!(frame.data["text"], text);
+        let raw = frame.data.to_string();
         for private in [
             "\"signature\"",
             "\"redacted\"",
@@ -374,8 +373,8 @@ fn a_failed_tool_event_carries_its_typed_facts_like_a_successful_one() {
     let frames = translator.durable(&event);
     let failed = frames
         .iter()
-        .find(|frame| frame.event.event_type == "session.tool.failed")
-        .map(|frame| &frame.event.data);
+        .find(|frame| frame.event_type == "session.tool.failed")
+        .map(|frame| &frame.data);
     assert_eq!(
         failed.map(|data| &data["metadata"]["timed_out"]),
         Some(&json!(true))
@@ -459,14 +458,14 @@ fn live_tool_input_delta_emits_step_streamed_and_tool_input_started_once() {
         }),
     };
     let frames = translator.signal(&start);
-    let types: Vec<&str> = frames.iter().map(|f| f.event.event_type.as_str()).collect();
+    let types: Vec<&str> = frames.iter().map(|f| f.event_type.as_str()).collect();
     assert_eq!(
         types,
         vec!["session.step.streamed", "session.tool.input.started"]
     );
-    assert_eq!(frames[1].event.data["id"], "c1");
-    assert_eq!(frames[1].event.data["name"], "read");
-    assert_eq!(frames[1].event.data["assistantMessageID"], "m");
+    assert_eq!(frames[1].data["id"], "c1");
+    assert_eq!(frames[1].data["name"], "read");
+    assert_eq!(frames[1].data["assistantMessageID"], "m");
 
     let args = Signal::Live {
         after: 0,
@@ -530,18 +529,15 @@ fn durable_error_tool_without_prior_start_emits_input_started_and_tool_failed() 
     };
 
     let standalone = translator.durable(&error_part("e1", "c1"));
-    let standalone_types: Vec<&str> = standalone
-        .iter()
-        .map(|f| f.event.event_type.as_str())
-        .collect();
+    let standalone_types: Vec<&str> = standalone.iter().map(|f| f.event_type.as_str()).collect();
     assert_eq!(
         standalone_types,
         vec!["session.tool.input.started", "session.tool.failed"]
     );
-    assert_eq!(standalone[0].event.data["id"], "c1");
-    assert_eq!(standalone[0].event.data["name"], "read");
-    assert_eq!(standalone[1].event.data["id"], "c1");
-    assert_eq!(standalone[1].event.data["metadata"]["cancelled"], true);
+    assert_eq!(standalone[0].data["id"], "c1");
+    assert_eq!(standalone[0].data["name"], "read");
+    assert_eq!(standalone[1].data["id"], "c1");
+    assert_eq!(standalone[1].data["metadata"]["cancelled"], true);
 
     let live_start = Signal::Live {
         after: 0,
@@ -559,15 +555,12 @@ fn durable_error_tool_without_prior_start_emits_input_started_and_tool_failed() 
     assert_eq!(
         live_frames
             .iter()
-            .map(|f| f.event.event_type.as_str())
+            .map(|f| f.event_type.as_str())
             .collect::<Vec<_>>(),
         vec!["session.step.streamed", "session.tool.input.started"]
     );
     let after_live = translator.durable(&error_part("e2", "c2"));
-    let after_live_types: Vec<&str> = after_live
-        .iter()
-        .map(|f| f.event.event_type.as_str())
-        .collect();
+    let after_live_types: Vec<&str> = after_live.iter().map(|f| f.event_type.as_str()).collect();
     assert_eq!(after_live_types, vec!["session.tool.failed"]);
 }
 
@@ -585,13 +578,11 @@ fn a_billed_failed_summary_marks_the_compaction_failed_and_refreshes_usage() {
     };
     let frames = Translator::default().durable(&event);
     assert_eq!(frames.len(), 2);
-    assert_eq!(frames[0].event.event_type, "session.compaction.updated");
-    assert_eq!(frames[0].event.data["message"]["id"], "msg_c1");
-    assert_eq!(frames[0].event.data["message"]["status"], "failed");
-    assert_eq!(frames[0].seq, None);
-    assert_eq!(frames[1].event.event_type, "session.usage.updated");
-    assert_eq!(frames[1].event.data["sessionID"], "ses_1");
-    assert_eq!(frames[1].seq, Some(42));
+    assert_eq!(frames[0].event_type, "session.compaction.updated");
+    assert_eq!(frames[0].data["message"]["id"], "msg_c1");
+    assert_eq!(frames[0].data["message"]["status"], "failed");
+    assert_eq!(frames[1].event_type, "session.usage.updated");
+    assert_eq!(frames[1].data["sessionID"], "ses_1");
 }
 
 #[test]
@@ -609,13 +600,11 @@ fn session_compacted_emits_the_finished_compaction_and_model_updated() {
     };
     let frames = translator.durable(&event);
     assert_eq!(frames.len(), 2);
-    assert_eq!(frames[0].event.event_type, "session.compaction.updated");
-    assert_eq!(frames[0].event.data["sessionID"], "ses_1");
-    assert_eq!(frames[0].event.data["message"]["id"], "msg_c1");
-    assert_eq!(frames[0].event.data["message"]["status"], "completed");
-    assert_eq!(frames[0].event.data["message"]["summary"], "summary text");
-    assert_eq!(frames[0].seq, None);
-    assert_eq!(frames[1].event.event_type, "session.model.updated");
-    assert_eq!(frames[1].event.data["sessionID"], "ses_1");
-    assert_eq!(frames[1].seq, Some(42));
+    assert_eq!(frames[0].event_type, "session.compaction.updated");
+    assert_eq!(frames[0].data["sessionID"], "ses_1");
+    assert_eq!(frames[0].data["message"]["id"], "msg_c1");
+    assert_eq!(frames[0].data["message"]["status"], "completed");
+    assert_eq!(frames[0].data["message"]["summary"], "summary text");
+    assert_eq!(frames[1].event_type, "session.model.updated");
+    assert_eq!(frames[1].data["sessionID"], "ses_1");
 }
