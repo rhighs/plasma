@@ -602,6 +602,24 @@ async fn rejected_background_reads_surface_errors() -> Test {
     Ok(())
 }
 
+#[tokio::test]
+async fn a_rejected_setting_comes_back_as_its_own_reply() -> Test {
+    let (client, _) = RecordingBackend::new((0..3).map(|_| Err(rejected("read-only"))));
+    assert!(matches!(
+        execute(&client, None, Effect::SetCompactionAt(75)).await,
+        Msg::CompactionAtSaved(Err(error)) if error.contains("read-only")
+    ));
+    assert!(matches!(
+        execute(&client, None, Effect::SetSkillSettings(Default::default())).await,
+        Msg::SkillSettingsSaved(Err(error)) if error.contains("read-only")
+    ));
+    assert!(matches!(
+        execute(&client, None, Effect::SetResourceSettings(Default::default())).await,
+        Msg::ResourceSettingsSaved(Err(error)) if error.contains("read-only")
+    ));
+    Ok(())
+}
+
 #[test]
 fn resume_line_sanitises_control_bidi_and_newline_bytes() {
     use plasma_tui::sanitise::is_clean;
@@ -639,7 +657,7 @@ async fn grouped_execute_subsystems_dispatch_sessions_config_integrations_and_re
     ));
     assert!(matches!(
         execute(&client, None, Effect::SetCompactionAt(75)).await,
-        Msg::CompactionAtSaved(75)
+        Msg::CompactionAtSaved(Ok(75))
     ));
     assert!(matches!(
         execute(&client, None, Effect::FetchMcp).await,

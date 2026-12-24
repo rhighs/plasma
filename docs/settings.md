@@ -94,7 +94,7 @@ Set `[web] allow_private = true` to let `web_fetch` reach localhost and private 
 - `[agents] max_concurrent`: positive integer capping concurrent child sessions across all sessions (default unlimited; innermost layer wins; `0` is a startup error). Excess tasks wait FIFO in `pending` state without failing.
 - `[agents] fast` and `[agents] strong`: optional `<provider>/<model>` targets resolved when a subagent spawns with `model = "fast"` or `model = "strong"` (unset tiers inherit the parent's model).
 - `[compaction] buffer`: context headroom kept free before triggering compaction, specified as a token count (`30000`) or window percentage (`"20%"`, 1% to 90%). Default is `33000` (20,000 output reserve + 13,000 margin).
-- `[compaction] at`: trigger threshold as a percentage of total context window (`"50%"` to `"95%"`). Overrides `buffer` when both are present. Adjusting `compact at` inside `/settings` (60, 70, 80, 85, 90, 95) writes to `config.toml` and takes effect on the next step with no restart.
+- `[compaction] at`: trigger threshold as a percentage of total context window (`"50%"` to `"95%"`). Overrides `buffer` when both are present. Adjusting `compact at` inside `/settings` (60, 70, 80, 85, 90, 95) writes to `config.toml` and takes effect on the next step with no restart. With a `buffer`, that row shows the headroom instead (`40% kept free` or `33k tokens kept free`) until you pick a percentage.
 
 ### Default Docker image
 
@@ -361,7 +361,7 @@ Unrecognized keys under `[tui]` and `[tui.keybinds]` parse without errors and ha
 
 Interactive client preferences persist separately in `$XDG_STATE_HOME/plasma/state.toml` (default `$HOME/.local/state/plasma/state.toml`, written atomically with mode `0600` without following symlinks). Missing or unreadable files fall back cleanly to `config.toml` and defaults.
 
-Its versioned envelope (`version = 1`) stores `preferences.settings`, updated by `/settings`:
+Its versioned envelope (`version = 1`) stores `preferences.settings`, updated by `/settings`. Each change writes only that preference, so several open terminals keep each other's choices:
 
 - `screen`: `fullscreen` or `inline` (overrides `[tui.terminal] screen`; CLI flags still win).
 - `thinking`: default reasoning visibility for new sessions (overrides `[tui.session] thinking`).

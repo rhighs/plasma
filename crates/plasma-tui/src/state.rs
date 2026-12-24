@@ -1,4 +1,4 @@
-use plasma_tui_core::Settings;
+use plasma_tui_core::{Setting, Settings};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 #[cfg(unix)]
@@ -47,14 +47,21 @@ pub fn load_preferences_from(path: &Path) -> Result<Preferences, String> {
     Ok(read_document(path)?.preferences)
 }
 
-pub fn save_settings(settings: &Settings) -> Result<(), String> {
+pub fn save_settings(changed: Setting, settings: &Settings) -> Result<(), String> {
     let path = path().ok_or_else(|| "no state directory is known".to_string())?;
-    save_settings_to(&path, settings)
+    save_settings_to(&path, changed, settings)
 }
 
-pub fn save_settings_to(path: &Path, settings: &Settings) -> Result<(), String> {
+pub fn save_settings_to(path: &Path, changed: Setting, settings: &Settings) -> Result<(), String> {
     let mut document = read_document(path).unwrap_or_default();
-    document.preferences.settings = settings.clone();
+    let saved = &mut document.preferences.settings;
+    match changed {
+        Setting::Screen => saved.screen.clone_from(&settings.screen),
+        Setting::Thinking => saved.thinking = settings.thinking,
+        Setting::Theme => saved.theme.clone_from(&settings.theme),
+        Setting::Tools => saved.tools.clone_from(&settings.tools),
+        Setting::SubagentRows => saved.subagent_rows = settings.subagent_rows,
+    }
     write_document(path, &document)
 }
 

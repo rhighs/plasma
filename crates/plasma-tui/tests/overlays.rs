@@ -1013,6 +1013,7 @@ fn settings_overlay_shows_expanded_rows_scroll_indicators_ribbons_and_ascii_chro
                 "type": "document",
                 "path": "/c.toml",
                 "info": {
+                    "compaction": { "buffer": 33_000 },
                     "resources": {
                         "enabled": true,
                         "environment": "host",
@@ -1026,13 +1027,10 @@ fn settings_overlay_shows_expanded_rows_scroll_indicators_ribbons_and_ascii_chro
     );
     update(
         &mut state,
-        Msg::SkillSettingsLoaded {
-            settings: plasma_protocol::SkillSettings {
-                enabled: true,
-                model: false,
-            },
-            saved: false,
-        },
+        Msg::SkillSettingsLoaded(plasma_protocol::SkillSettings {
+            enabled: true,
+            model: false,
+        }),
     );
     update(
         &mut state,
@@ -1059,6 +1057,7 @@ fn settings_overlay_shows_expanded_rows_scroll_indicators_ribbons_and_ascii_chro
             assert!(rendered.contains("cpu budget"), "{rendered}");
             assert!(rendered.contains("4 cores"), "{rendered}");
             assert!(rendered.contains("8GiB"), "{rendered}");
+            assert!(rendered.contains("33k tokens kept free"), "{rendered}");
             assert!(rendered.contains("skills"), "{rendered}");
             assert!(rendered.contains("off  on"), "{rendered}");
             assert!(rendered.contains("shown  hidden"), "{rendered}");

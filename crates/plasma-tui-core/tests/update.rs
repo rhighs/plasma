@@ -1554,12 +1554,9 @@ fn settings_toggle_skills() -> Test {
     );
     update(
         &mut state,
-        Msg::SkillSettingsLoaded {
-            settings: serde_json::from_value(
-                serde_json::json!({ "enabled": true, "model": false }),
-            )?,
-            saved: false,
-        },
+        Msg::SkillSettingsLoaded(serde_json::from_value(
+            serde_json::json!({ "enabled": true, "model": false }),
+        )?),
     );
     let rows =
         plasma_tui_core::surface_rows(&state, state.overlays.top_surface().ok_or("no settings")?)
@@ -2231,10 +2228,230 @@ fn settings_compact_at_steps_and_applies() -> Test {
         update(&mut state, Msg::OverlaySideways { delta: -1 }),
         [Effect::SetCompactionAt(90)]
     );
-    update(&mut state, Msg::CompactionAtSaved(90));
+    update(&mut state, Msg::CompactionAtSaved(Ok(90)));
     assert_eq!(detail(&state).as_deref(), Some("90%"));
     assert_eq!(plasma_tui_core::step_compact_at(Some(95), 1), 60);
     assert_eq!(plasma_tui_core::step_compact_at(None, 1), 85);
+    Ok(())
+}
+
+fn setting(state: &plasma_tui_core::AppState, id: &str) -> Option<String> {
+    plasma_tui_core::overlay::settings_rows(state)
+        .into_iter()
+        .find(|row| row.id == id)?
+        .detail
+}
+
+fn step_setting(state: &mut plasma_tui_core::AppState, id: &str) -> Vec<Effect> {
+    let at = plasma_tui_core::overlay::settings_rows(state)
+        .iter()
+        .position(|row| row.id == id)
+        .unwrap_or_default();
+    let selected = state.overlays.top_surface().map_or(0, |s| s.selected());
+    update(
+        state,
+        Msg::OverlayMove {
+            delta: at as isize - selected as isize,
+        },
+    );
+    update(state, Msg::OverlaySideways { delta: 1 })
+}
+
+fn settings_open(info: serde_json::Value) -> Result<plasma_tui_core::AppState, serde_json::Error> {
+    let mut state = ready();
+    update(
+        &mut state,
+        Msg::ConfigLoaded(serde_json::from_value(
+            serde_json::json!([{ "type": "document", "path": "/c.toml", "info": info }]),
+        )?),
+    );
+    update(
+        &mut state,
+        Msg::SkillSettingsLoaded(plasma_protocol::SkillSettings {
+            enabled: true,
+            model: true,
+        }),
+    );
+    submitted(&mut state, "/settings");
+    Ok(state)
+}
+
+fn read_only<T>() -> Result<T, String> {
+    Err("config.toml is read-only".into())
+}
+
+fn budget(memory: &str) -> plasma_protocol::ResourceSettings {
+    plasma_protocol::ResourceSettings {
+        enabled: true,
+        memory: memory.into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_failed_settings_save_shows_the_stored_value() -> Test {
+    for (id, stored, asked, reply, name) in [
+        (
+            "skill:enabled",
+            "on",
+            "off",
+            Msg::SkillSettingsSaved(read_only()),
+            "skill settings",
+        ),
+        (
+            "compact:at",
+            "80%",
+            "85%",
+            Msg::CompactionAtSaved(read_only()),
+            "compact at",
+        ),
+        (
+            "res:enabled",
+            "on",
+            "off",
+            Msg::ResourceSettingsSaved(read_only()),
+            "resource settings",
+        ),
+        (
+            "res:memory",
+            "75%",
+            "80%",
+            Msg::ResourceSettingsSaved(read_only()),
+            "resource settings",
+        ),
+    ] {
+        let mut state = settings_open(serde_json::json!({
+            "compaction": { "at": 80 },
+            "resources": { "enabled": true, "memory": "75%", "persisted": true }
+        }))?;
+        assert_eq!(setting(&state, id).as_deref(), Some(stored));
+        assert_eq!(step_setting(&mut state, id).len(), 1, "{id}");
+        assert_eq!(setting(&state, id).as_deref(), Some(asked));
+        assert!(update(&mut state, reply).is_empty());
+        assert_eq!(setting(&state, id).as_deref(), Some(stored));
+        assert_eq!(
+            state.notice,
+            Some(plasma_tui_core::Notice::error(format!(
+                "{name} not saved: config.toml is read-only"
+            )))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn quick_setting_steps_count_from_the_last_request() -> Test {
+    let mut state = settings_open(serde_json::json!({
+        "compaction": { "at": 80 },
+        "resources": { "enabled": true, "memory": "75%", "persisted": true }
+    }))?;
+
+    let at = |at| [Effect::SetCompactionAt(at)];
+    assert_eq!(step_setting(&mut state, "compact:at"), at(85));
+    assert_eq!(step_setting(&mut state, "compact:at"), at(90));
+    update(&mut state, Msg::CompactionAtSaved(Ok(85)));
+    assert_eq!(setting(&state, "compact:at").as_deref(), Some("90%"));
+    assert_eq!(step_setting(&mut state, "compact:at"), at(95));
+    update(&mut state, Msg::CompactionAtSaved(Ok(90)));
+    update(&mut state, Msg::CompactionAtSaved(read_only()));
+    assert_eq!(setting(&state, "compact:at").as_deref(), Some("90%"));
+
+    let memory = |memory: &str| {
+        [Effect::SetResourceSettings(
+            plasma_protocol::ResourceSettingsPatch {
+                memory: Some(memory.into()),
+                ..Default::default()
+            },
+        )]
+    };
+    assert_eq!(step_setting(&mut state, "res:memory"), memory("80%"));
+    assert_eq!(step_setting(&mut state, "res:memory"), memory("85%"));
+    update(&mut state, Msg::ResourceSettingsSaved(Ok(budget("80%"))));
+    assert_eq!(setting(&state, "res:memory").as_deref(), Some("85%"));
+    assert_eq!(step_setting(&mut state, "res:memory"), memory("90%"));
+    update(&mut state, Msg::ResourceSettingsSaved(Ok(budget("85%"))));
+    update(&mut state, Msg::ResourceSettingsSaved(read_only()));
+    assert_eq!(setting(&state, "res:memory").as_deref(), Some("85%"));
+    Ok(())
+}
+
+#[test]
+fn quick_toggles_end_on_the_last_press_without_flipping_back() -> Test {
+    let mut state = settings_open(serde_json::json!({}))?;
+    let saved = |enabled| {
+        Msg::SkillSettingsSaved(Ok(plasma_protocol::SkillSettings {
+            enabled,
+            model: true,
+        }))
+    };
+    let row = |state: &plasma_tui_core::AppState| setting(state, "skill:enabled");
+
+    step_setting(&mut state, "skill:enabled");
+    step_setting(&mut state, "skill:enabled");
+    update(&mut state, saved(false));
+    assert_eq!(row(&state).as_deref(), Some("on"));
+    step_setting(&mut state, "skill:enabled");
+    for enabled in [true, false] {
+        update(&mut state, saved(enabled));
+        assert_eq!(row(&state).as_deref(), Some("off"));
+    }
+    Ok(())
+}
+
+#[test]
+fn the_reasoning_row_starts_from_the_configured_default() -> Test {
+    let mut state = ready();
+    state.configured_thinking = Some(false);
+    state.overlays.set_reasoning_visible("ses_1", false);
+    submitted(&mut state, "/settings");
+    assert_eq!(
+        setting(&state, "setting.thinking").as_deref(),
+        Some("hidden")
+    );
+    assert_eq!(
+        step_setting(&mut state, "setting.thinking"),
+        [Effect::PersistSettings {
+            changed: plasma_tui_core::Setting::Thinking,
+            settings: plasma_tui_core::Settings {
+                thinking: Some(true),
+                ..Default::default()
+            },
+        }]
+    );
+    assert_eq!(
+        setting(&state, "setting.thinking").as_deref(),
+        Some("shown")
+    );
+    assert!(state.reasoning_shown());
+    Ok(())
+}
+
+#[test]
+fn the_compact_at_row_shows_a_configured_buffer() -> Test {
+    for (compaction, shown) in [
+        (serde_json::json!({ "buffer_percent": 40 }), "40% kept free"),
+        (
+            serde_json::json!({ "buffer": 33_000 }),
+            "33k tokens kept free",
+        ),
+        (
+            serde_json::json!({ "buffer": 33_500 }),
+            "33500 tokens kept free",
+        ),
+    ] {
+        let mut state = settings_open(serde_json::json!({ "compaction": compaction }))?;
+        assert_eq!(setting(&state, "compact:at").as_deref(), Some(shown));
+        step_setting(&mut state, "compact:at");
+        update(&mut state, Msg::CompactionAtSaved(Ok(85)));
+        assert_eq!(setting(&state, "compact:at").as_deref(), Some("85%"));
+        assert_eq!(
+            state.location.config.compaction,
+            Some(plasma_protocol::CompactionInfo {
+                at: Some(85),
+                ..Default::default()
+            })
+        );
+    }
     Ok(())
 }
 
@@ -2722,7 +2939,7 @@ fn settings_toggle_resource_governor_and_live_events_update_footer() -> Test {
 
     update(
         &mut state,
-        Msg::ResourceSettingsSaved(plasma_protocol::ResourceSettings {
+        Msg::ResourceSettingsSaved(Ok(plasma_protocol::ResourceSettings {
             enabled: true,
             environment: "sandbox".into(),
             memory: "80%".into(),
@@ -2736,7 +2953,7 @@ fn settings_toggle_resource_governor_and_live_events_update_footer() -> Test {
                 queued: 0,
                 ..Default::default()
             }),
-        }),
+        })),
     );
     assert!(state.notice.as_ref().is_some_and(
         |n| n.text.contains("sandbox resource governor on") && n.text.contains("session only")
@@ -3061,13 +3278,10 @@ fn settings_cursor_stays_anchored_when_skill_settings_and_config_arrive_async() 
     );
     update(
         &mut state,
-        Msg::SkillSettingsLoaded {
-            settings: plasma_protocol::SkillSettings {
-                enabled: true,
-                model: false,
-            },
-            saved: false,
-        },
+        Msg::SkillSettingsLoaded(plasma_protocol::SkillSettings {
+            enabled: true,
+            model: false,
+        }),
     );
     let surface = state.overlays.top_surface().ok_or("settings")?;
     let rows = plasma_tui_core::surface_rows(&state, surface);

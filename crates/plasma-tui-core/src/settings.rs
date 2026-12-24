@@ -1,4 +1,5 @@
 use crate::config::ScreenMode;
+use plasma_protocol::{ResourceSettingsPatch, SkillSettingsPatch};
 use serde::{Deserialize, Serialize};
 
 pub const THEMES: &[(&str, &str)] = &[
@@ -139,6 +140,33 @@ pub struct SettingsCustom {
     pub compact_at: Option<u8>,
     pub resource_memory: Option<String>,
     pub resource_cpu: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Pending<T> {
+    pub val: T,
+    count: usize,
+}
+
+impl<T: Default> Pending<T> {
+    pub(crate) fn request(&mut self) -> &mut T {
+        self.count += 1;
+        &mut self.val
+    }
+
+    pub(crate) fn settle(&mut self) {
+        self.count = self.count.saturating_sub(1);
+        if self.count == 0 {
+            self.val = T::default();
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PendingSettings {
+    pub skills: Pending<SkillSettingsPatch>,
+    pub compact_at: Pending<Option<u8>>,
+    pub resources: Pending<ResourceSettingsPatch>,
 }
 
 pub const COMPACT_AT: [u8; 6] = [60, 70, 80, 85, 90, 95];

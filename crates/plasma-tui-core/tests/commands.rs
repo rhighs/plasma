@@ -3,7 +3,8 @@ mod common;
 use common::{Test, model, ready, session_info, submitted};
 use plasma_protocol::{ModelRef, SessionInfo};
 use plasma_tui_core::{
-    AppState, BlockKind, COMMANDS, Effect, Msg, Overlay, RowKind, SessionStatus, help_rows, update,
+    AppState, BlockKind, COMMANDS, Effect, Msg, Overlay, RowKind, SessionStatus, Setting,
+    help_rows, update,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -359,24 +360,28 @@ fn settings_change_and_persist_client_preferences() -> Test {
         screen: Some("inline".to_string()),
         ..Default::default()
     };
+    let persist = |changed, settings: &plasma_tui_core::Settings| Effect::PersistSettings {
+        changed,
+        settings: settings.clone(),
+    };
     assert_eq!(
         effects,
         vec![
             Effect::SetScreen {
                 mode: Some(plasma_tui_core::ScreenMode::Inline)
             },
-            Effect::PersistSettings(expected.clone()),
+            persist(Setting::Screen, &expected),
         ]
     );
     update(&mut state, Msg::OverlayMove { delta: 1 });
     let effects = update(&mut state, Msg::OverlayAccept);
     expected.thinking = Some(false);
-    assert_eq!(effects, vec![Effect::PersistSettings(expected.clone())]);
+    assert_eq!(effects, vec![persist(Setting::Thinking, &expected)]);
     assert!(!state.overlays.reasoning_visible("ses_1"));
     update(&mut state, Msg::OverlayMove { delta: 1 });
     let effects = update(&mut state, Msg::OverlayAccept);
     expected.theme = Some("truecolor".to_string());
-    assert_eq!(effects, vec![Effect::PersistSettings(expected)]);
+    assert_eq!(effects, vec![persist(Setting::Theme, &expected)]);
     Ok(())
 }
 
@@ -409,7 +414,7 @@ fn subagent_rows_editor_validates_saves_and_cancels() -> Test {
             update(&mut state, Msg::FormInsert { value });
         }
         assert!(
-            matches!(update(&mut state, Msg::OverlayAccept).as_slice(), [Effect::PersistSettings(s)] if serde_json::to_value(s)?["subagent_rows"] == value)
+            matches!(update(&mut state, Msg::OverlayAccept).as_slice(), [Effect::PersistSettings { changed: Setting::SubagentRows, settings }] if serde_json::to_value(settings)?["subagent_rows"] == value)
         );
         assert_eq!(state.overlays.top(), Some(Overlay::Settings));
         assert_eq!(
