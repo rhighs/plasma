@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use plasma_kernel::{Admission, Buffer, Config, Kernel, NewSession, Signal, kind};
+use plasma_provider::{Provider, Wire};
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
 use tokio::sync::broadcast;
@@ -94,11 +95,16 @@ async fn open(
     tmp: &tempfile::TempDir,
     url: &str,
 ) -> Result<(Kernel, String), Box<dyn std::error::Error>> {
-    let mut cfg = Config::new(
-        vec![common::provider("local", url, "m")],
-        tmp.path().join("cred"),
-    );
-    cfg.model = Some("local/m".into());
+    open_with(tmp, common::provider("local", url, "m")).await
+}
+
+async fn open_with(
+    tmp: &tempfile::TempDir,
+    provider: Provider,
+) -> Result<(Kernel, String), Box<dyn std::error::Error>> {
+    let model = format!("{}/{}", provider.name, provider.models[0].id);
+    let mut cfg = Config::new(vec![provider], tmp.path().join("cred"));
+    cfg.model = Some(model);
     let kernel = Kernel::open(&tmp.path().join("data"), cfg)?;
     let sid = kernel
         .create(NewSession {
@@ -390,6 +396,62 @@ async fn compaction_fires_at_the_configured_fill_and_not_before() -> Test {
         assert_eq!(n, usize::from(compact), "at={at:?}");
         k.shutdown().await;
     }
+    Ok(())
+}
+
+fn responses(frames: Vec<Value>, input: u64) -> String {
+    let done = json!({"type":"response.completed","response":{"id":"r","status":"completed","usage":{"input_tokens":input,"output_tokens":5}}});
+    frames
+        .into_iter()
+        .chain([done])
+        .map(common::chunk)
+        .collect()
+}
+
+fn delta(text: &str) -> Vec<Value> {
+    vec![json!({"type":"response.output_text.delta","output_index":0,"delta":text})]
+}
+
+#[tokio::test]
+async fn compacts_before_the_input_limit() -> Test {
+    let tmp = tempfile::tempdir()?;
+    std::fs::write(tmp.path().join("0.txt"), "hello")?;
+    let call = json!({"type":"function_call","call_id":"call_0","name":"read","arguments":json!({"path":"0.txt"}).to_string()});
+    let (url, bodies) = serve(vec![
+        responses(
+            vec![
+                json!({"type":"response.output_item.added","output_index":0,"item":call}),
+                json!({"type":"response.output_item.done","output_index":0,"item":call}),
+            ],
+            271_000,
+        ),
+        responses(delta("complete summary"), 900),
+        responses(delta("done"), 900),
+    ])
+    .await?;
+    let provider = Provider {
+        wire: Wire::OpenaiResponses,
+        ..common::provider("local", &url, "gpt-5.4-mini")
+    };
+    let (k, sid) = open_with(&tmp, provider).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "p1", "read the file").await?;
+    finished(&mut rx).await?;
+    let events = k.reader().await?.aggregate(&sid)?;
+    let reasons: Vec<_> = events
+        .iter()
+        .filter(|e| e.kind == kind::SESSION_COMPACTED)
+        .map(|e| &e.data["reason"])
+        .collect();
+    assert_eq!(reasons, ["auto"]);
+    assert!(!events.iter().any(|e| e.kind == kind::STEP_FAILED));
+    {
+        let bodies = bodies.lock().unwrap();
+        assert_eq!(bodies.len(), 3);
+        assert!(bodies[1]["input"].to_string().contains("Files touched"));
+        assert!(bodies[2]["input"].to_string().contains("complete summary"));
+    }
+    k.shutdown().await;
     Ok(())
 }
 

@@ -195,16 +195,19 @@ async fn fetch(
         .filter(|m| {
             m["type"].as_str().is_none_or(|t| t == "chat")
                 && m["capabilities"]["tools"]["supported"].as_bool() != Some(false)
-                && match provider.wire {
-                    Wire::OpenaiChat => {
-                        m["api"].is_null() || !m["api"]["chat-completions"].is_null()
-                    }
-                    Wire::OpenaiResponses => m["api"].is_null() || !m["api"]["responses"].is_null(),
-                    Wire::Anthropic => m["api"].is_null() || !m["api"]["messages"].is_null(),
-                    Wire::Gemini => m["api"].is_null() || !m["api"]["gemini"].is_null(),
-                }
         })
-        .filter_map(|m| listed(&m["id"], &m["limit"]["context"], &m["limit"]["output"]))
+        .filter_map(|m| {
+            let limit = &m["limit"];
+            let ctx = if limit["input"].is_u64() {
+                &limit["input"]
+            } else {
+                &limit["context"]
+            };
+            let mut l = listed(&m["id"], ctx, &limit["output"])?;
+            l.levels = effort::opencode(m);
+            l.price = opencode_price(&m["cost"]["text"]);
+            Some(l)
+        })
         .collect(),
         _ if host.ends_with(":11434") => {
             let tags = get(root_url(base, &["/v1"], "/api/tags")).await?;
@@ -406,6 +409,20 @@ fn openrouter_price(v: &Value) -> Option<Price> {
     })
 }
 
+fn opencode_price(v: &Value) -> Option<Price> {
+    let cache = &v["input"]["cache"];
+    let write = &cache["write"];
+    Some(Price {
+        input: v["input"]["price"].as_f64()?,
+        output: v["output"]["price"].as_f64()?,
+        cache_read: cache["read"].as_f64().unwrap_or_default(),
+        cache_write: [write, &write["30m"], &write["5m"]]
+            .into_iter()
+            .find_map(Value::as_f64)
+            .unwrap_or_default(),
+    })
+}
+
 fn gemini_chat_id(id: &str) -> bool {
     let lower = id.to_ascii_lowercase();
     if !chat_id(&json!(lower)) {
@@ -450,7 +467,7 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::fetch;
-    use crate::effort;
+    use crate::effort::{self, Think};
     use crate::provider::{Auth, Discovery, Model, Price, Provider, Wire};
     use crate::types::Usage;
 
@@ -661,6 +678,136 @@ mod tests {
         assert_eq!(c.price("b/plain"), None);
         effort::drop_saved(&dir, &c);
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn opencode_lists_every_chat_model_with_tools_whatever_its_native_api()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let tools = json!({ "supported": true });
+        let url = serve(vec![(
+            "GET /inference/v1/models",
+            json!({ "object": "list", "data": [
+                { "id": "claude-opus-4-5", "type": "chat",
+                    "limit": { "context": 200000, "output": 64000 },
+                    "cost": { "text": {
+                        "input": { "price": 5, "cache": { "read": 0.5, "write": 6.25 } },
+                        "output": { "price": 25 } } },
+                    "capabilities": { "tools": tools, "reasoning": { "supported": true,
+                        "effort": ["low", "medium", "high"], "budget": { "min": 1024 } } },
+                    "api": { "messages": {} } },
+                { "id": "gpt-6.2-sol", "type": "chat",
+                    "limit": { "context": 1050000, "input": 922000, "output": 128000 },
+                    "cost": { "text": {
+                        "input": { "price": 2, "cache": { "read": 0.1,
+                            "write": { "12h": 5, "30m": 2.5 } } },
+                        "output": { "price": 10 } } },
+                    "capabilities": { "tools": tools, "reasoning": { "supported": true,
+                        "effort": ["low", "medium", "high", "xhigh", "max"] } },
+                    "api": { "responses": {} } },
+                { "id": "gemini-helium", "type": "chat",
+                    "limit": { "context": 1048576, "output": 65536 },
+                    "cost": { "text": {
+                        "input": { "price": 1.5, "cache": { "read": 0.075 } },
+                        "output": { "price": 7.5 } } },
+                    "capabilities": { "tools": tools, "reasoning": { "supported": true,
+                        "default": { "type": "effort", "value": "high" },
+                        "effort": ["minimal", "low", "medium", "high", "xhigh"] } },
+                    "api": { "generate-content": {}, "interactions": {} } },
+                { "id": "big-pickle", "type": "chat",
+                    "limit": { "context": 200000, "input": 160000, "output": 32000 },
+                    "cost": { "text": {
+                        "input": { "price": 0, "cache": { "read": 0, "write": 0 } },
+                        "output": { "price": 0 } } },
+                    "capabilities": { "tools": tools, "reasoning": { "supported": true } },
+                    "api": { "chat-completions": {} } },
+                { "id": "ttl-by-minutes", "type": "chat",
+                    "cost": { "text": {
+                        "input": { "price": 1, "cache": { "write": { "1h": 2, "5m": 1.25 } } },
+                        "output": { "price": 5 } } },
+                    "capabilities": { "tools": tools, "reasoning": { "supported": false } },
+                    "api": { "messages": {} } },
+                { "id": "no-tools", "type": "chat",
+                    "capabilities": { "tools": { "supported": false } },
+                    "api": { "chat-completions": {} } },
+                { "id": "bge-m3", "type": "embedding", "api": { "embeddings": {} } },
+                { "id": "bare", "object": "model", "created": 1, "owned_by": "opencode" },
+            ] }),
+        )])
+        .await?;
+        let c = Provider {
+            name: "opencode".into(),
+            wire: Wire::OpenaiChat,
+            base_url: format!("{url}/inference/openai/v1"),
+            auth: Auth::None,
+            headers: Vec::new(),
+            models: Vec::new(),
+            reasoning: crate::Reasoning::default(),
+        };
+        let got = fetch(&crate::http_client()?, &c, None, "opencode.ai").await?;
+        let sizes: Vec<_> = got
+            .iter()
+            .map(|m| (m.id.as_str(), m.context, m.output))
+            .collect();
+        assert_eq!(
+            sizes,
+            [
+                ("claude-opus-4-5", Some(200_000), Some(64_000)),
+                ("gpt-6.2-sol", Some(922_000), Some(128_000)),
+                ("gemini-helium", Some(1_048_576), Some(65_536)),
+                ("big-pickle", Some(160_000), Some(32_000)),
+                ("ttl-by-minutes", None, None),
+                ("bare", None, None),
+            ]
+        );
+        let price = |input, output, cache_read, cache_write| {
+            Some(Price {
+                input,
+                output,
+                cache_read,
+                cache_write,
+            })
+        };
+        let prices: Vec<_> = got.iter().map(|m| m.price).collect();
+        assert_eq!(
+            prices,
+            [
+                price(5.0, 25.0, 0.5, 6.25),
+                price(2.0, 10.0, 0.1, 2.5),
+                price(1.5, 7.5, 0.075, 0.0),
+                price(0.0, 0.0, 0.0, 0.0),
+                price(1.0, 5.0, 0.0, 1.25),
+                None,
+            ]
+        );
+        let levels: Vec<_> = got
+            .iter()
+            .map(|m| {
+                let l = m.levels.as_ref()?;
+                let efforts: Vec<_> = l.efforts.iter().map(|e| e.as_str()).collect();
+                Some((
+                    efforts.join(" "),
+                    l.default.as_ref().map(|e| e.as_str()),
+                    l.think,
+                ))
+            })
+            .collect();
+        let has = |efforts: &str, default, think| Some((efforts.to_owned(), default, think));
+        assert_eq!(
+            levels,
+            [
+                has("low medium high", None, Some(Think::Both)),
+                has("low medium high xhigh max", None, Some(Think::Adaptive)),
+                has(
+                    "minimal low medium high xhigh",
+                    Some("high"),
+                    Some(Think::Adaptive)
+                ),
+                None,
+                has("", None, None),
+                None,
+            ]
+        );
         Ok(())
     }
 

@@ -128,6 +128,7 @@ const DEEPSEEK: &[&str] = &["none", "low", "high", "max"];
 const GEMINI_3_PRO: &[&str] = &["low", "high"];
 const GEMINI_2_5_FLASH: &[&str] = &["none", "low", "medium", "high"];
 const GEMINI_FLASH: &[&str] = &["minimal", "low", "medium", "high"];
+const GEMINI_HELIUM: &[&str] = &["minimal", "low", "medium", "high", "xhigh"];
 
 const FAMILIES: &[Fam] = &[
     Fam("claude-opus-4-5", LMH, Some("high"), Think::Both),
@@ -151,6 +152,8 @@ const FAMILIES: &[Fam] = &[
         Think::Adaptive,
     ),
     Fam("claude-opus-5-5", CLAUDE, Some("medium"), Think::Adaptive),
+    Fam("claude-opus-5-6", CLAUDE, Some("medium"), Think::Adaptive),
+    Fam("claude-sonnet-5-6", CLAUDE, Some("medium"), Think::Adaptive),
     Fam("claude-haiku-5-5", CLAUDE, Some("medium"), Think::Adaptive),
     Fam("claude-3", &[], None, Think::Adaptive),
     Fam("claude-", CLAUDE, Some("high"), Think::Adaptive),
@@ -159,6 +162,9 @@ const FAMILIES: &[Fam] = &[
     Fam("gpt-5.5-pro", GPT_PRO, Some("high"), Think::Adaptive),
     Fam("gpt-5.5", GPT_NONE, Some("medium"), Think::Adaptive),
     Fam("gpt-5.6", GPT5_6, Some("medium"), Think::Adaptive),
+    Fam("gpt-6-sol", GPT5_6, Some("medium"), Think::Adaptive),
+    Fam("gpt-6-luna", GPT5_6, Some("medium"), Think::Adaptive),
+    Fam("gpt-6.1-terra", GPT5_6, Some("medium"), Think::Adaptive),
     Fam("gpt-6", GPT6, Some("medium"), Think::Adaptive),
     Fam(
         "gpt-5.1",
@@ -168,16 +174,23 @@ const FAMILIES: &[Fam] = &[
     ),
     Fam("gpt-5.2-pro", GPT_PRO, Some("medium"), Think::Adaptive),
     Fam("gpt-5.2", GPT_NONE, Some("none"), Think::Adaptive),
+    Fam("gpt-5.3-codex", GPT, None, Think::Adaptive),
     Fam("gpt-5", GPT5, Some("medium"), Think::Adaptive),
     Fam("gpt-oss", LMH, Some("medium"), Think::Adaptive),
     Fam("o1-mini", &[], None, Think::Adaptive),
-    Fam("o1-preview", &[], None, Think::Adaptive),
     Fam("o1", LMH, Some("medium"), Think::Adaptive),
     Fam("o3", LMH, Some("medium"), Think::Adaptive),
     Fam("o4", LMH, Some("medium"), Think::Adaptive),
     Fam("grok-4.6", GPT, None, Think::Adaptive),
     Fam("grok-4.7", GPT, None, Think::Adaptive),
     Fam("deepseek-v4", DEEPSEEK, Some("high"), Think::Adaptive),
+    Fam("deepseek-flash", DEEPSEEK, Some("high"), Think::Adaptive),
+    Fam(
+        "gemini-helium",
+        GEMINI_HELIUM,
+        Some("high"),
+        Think::Adaptive,
+    ),
     Fam("gemini-4-carbon", LMH, Some("medium"), Think::Adaptive),
     Fam("gemini-4-argon", LMH, Some("medium"), Think::Adaptive),
     Fam("gemini-4-neon", GPT, Some("high"), Think::Adaptive),
@@ -193,7 +206,7 @@ const FAMILIES: &[Fam] = &[
     Fam(
         "gemini-3.6-flash",
         GEMINI_FLASH,
-        Some("high"),
+        Some("medium"),
         Think::Adaptive,
     ),
     Fam(
@@ -243,7 +256,6 @@ const FAMILIES: &[Fam] = &[
         Think::Budget,
     ),
     Fam("gemini-2.0-", &[], None, Think::Adaptive),
-    Fam("gemini-1.5-", &[], None, Think::Adaptive),
     Fam(
         "gemini-flash-lite-latest",
         GEMINI_FLASH,
@@ -337,6 +349,16 @@ pub(crate) fn deepseek(m: &Value) -> Option<Levels> {
     let e = &m["effort"];
     let list = labels(e["supported_levels"].as_array()?);
     (!list.is_empty()).then(|| levels(list, e["default_level"].as_str(), false, None))
+}
+
+pub(crate) fn opencode(m: &Value) -> Option<Levels> {
+    let r = &m["capabilities"]["reasoning"];
+    if r["supported"].as_bool() == Some(false) {
+        return Some(Levels::none(Source::Api));
+    }
+    let list = labels(r["effort"].as_array()?);
+    let think = m["id"].as_str().and_then(family).and_then(|f| f.think);
+    (!list.is_empty()).then(|| levels(list, r["default"]["value"].as_str(), false, think))
 }
 
 pub(crate) fn ollama(show: &Value) -> Option<Levels> {
@@ -891,6 +913,22 @@ mod tests {
     }
 
     #[test]
+    fn single_model_rows_override_their_family() {
+        for (model, want, default) in [
+            ("claude-opus-5-6", CLAUDE, Some("medium")),
+            ("claude-sonnet-5-6", CLAUDE, Some("medium")),
+            ("claude-sonnet-5-5", CLAUDE, Some("high")),
+            ("gpt-5.3-codex", &["low", "medium", "high", "xhigh"], None),
+            ("deepseek-v4-pro", DEEPSEEK, Some("high")),
+            ("deepseek-flash", DEEPSEEK, Some("high")),
+        ] {
+            let l = family(model).expect("row");
+            assert_eq!(labels(&l), want, "{model}");
+            assert_eq!(l.default.as_ref().map(Effort::as_str), default, "{model}");
+        }
+    }
+
+    #[test]
     fn a_level_a_model_lacks_clamps_to_the_highest_below_it() {
         let l = Levels {
             efforts: ["low", "medium", "high"]
@@ -1263,6 +1301,16 @@ mod tests {
             (
                 "gemini-3.7-flash",
                 &["minimal", "low", "medium", "high"][..],
+                Some("high"),
+            ),
+            (
+                "gemini-3.6-flash",
+                &["minimal", "low", "medium", "high"][..],
+                Some("medium"),
+            ),
+            (
+                "gemini-helium",
+                &["minimal", "low", "medium", "high", "xhigh"][..],
                 Some("high"),
             ),
             (
