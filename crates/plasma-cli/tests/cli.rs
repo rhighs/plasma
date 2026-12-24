@@ -109,19 +109,28 @@ fn monitor_is_not_a_user_command() -> R {
 }
 
 #[test]
-fn login_rejects_bare_key_flag_and_accepts_key_before_provider() -> R {
+fn login_stores_an_api_key_for_a_known_provider_only() -> R {
     use std::io::Write;
     use std::process::Stdio;
 
     let env = common::TestEnv::new()?;
-    let bare = env.cmd().args(["login", "--key"]).output()?;
-    assert!(!bare.status.success());
-    let stderr = String::from_utf8_lossy(&bare.stderr);
-    assert!(stderr.contains("missing provider"), "{stderr}");
+    for (args, want) in [
+        (&["login"][..], "usage: plasma login <provider>"),
+        (
+            &["login", "anthropic", "--key"],
+            "usage: plasma login <provider>",
+        ),
+        (&["login", "chatgpt"], "no provider named chatgpt"),
+    ] {
+        let out = env.cmd().args(args).current_dir(env.home()).output()?;
+        assert!(!out.status.success(), "{args:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(want), "{args:?}: {stderr}");
+    }
 
     let mut child = env
         .cmd()
-        .args(["login", "--key", "anthropic"])
+        .args(["login", "anthropic"])
         .current_dir(env.home())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

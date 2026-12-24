@@ -18,13 +18,12 @@ use plasma_protocol::client::{
     SessionCreateRequest, SessionListQuery, SessionUpdate,
 };
 use plasma_protocol::{
-    AgentInfo, AttemptStatus, Client, CommandInfo, CompactionSettings, ConfigEntry,
-    Error as ProtocolError, EventClient, FileDiff, FileEntry, FormAnswer, FormInfo, InboxUser,
-    InputReceipt, IntegrationInfo, InterruptResponse, LocationInfo, LocationList, LocationQuery,
-    McpConfig, McpDraft, McpLogin, McpSaved, McpServer, MessagePage, ModelInfo, ModelRef,
-    ModelSelection, ModelSelectionUpdate, OAuthAttempt, ResourceSettings, ResourceSettingsPatch,
-    ResourceStatus, RetryResponse, SessionInfo, SessionPage, SkillInfo, SkillSettings,
-    SkillSettingsPatch, TaskInfo, VcsInfo,
+    AgentInfo, Client, CommandInfo, CompactionSettings, ConfigEntry, Error as ProtocolError,
+    EventClient, FileDiff, FileEntry, FormAnswer, FormInfo, InboxUser, InputReceipt,
+    IntegrationInfo, InterruptResponse, LocationInfo, LocationList, LocationQuery, McpConfig,
+    McpDraft, McpLogin, McpSaved, McpServer, MessagePage, ModelInfo, ModelRef, ModelSelection,
+    ModelSelectionUpdate, ResourceSettings, ResourceSettingsPatch, ResourceStatus, RetryResponse,
+    SessionInfo, SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsInfo,
 };
 use plasma_provider::{Listed, Provider};
 use plasma_store::Reader;
@@ -39,7 +38,6 @@ pub struct Opts {
     pub dir: String,
     pub model: Option<String>,
     pub config: Option<PathBuf>,
-    pub oauth: plasma_provider::OAuth,
 }
 
 #[derive(Clone)]
@@ -48,21 +46,11 @@ pub struct Local(Arc<App>);
 struct App {
     k: Kernel,
     opts: Opts,
-    anthropic_oauth: plasma_provider::OAuth,
-    login: Mutex<Option<login::Attempt>>,
     provider_lock: Mutex<()>,
 }
 
 impl Local {
-    pub fn new(kernel: Kernel, opts: Opts) -> Self {
-        Self::with_anthropic_oauth(kernel, opts, plasma_provider::OAuth::anthropic())
-    }
-
-    pub fn with_anthropic_oauth(
-        kernel: Kernel,
-        mut opts: Opts,
-        anthropic_oauth: plasma_provider::OAuth,
-    ) -> Self {
+    pub fn new(kernel: Kernel, mut opts: Opts) -> Self {
         if let Some(stage) = kernel.sandbox_directory() {
             opts.dir = stage.to_string_lossy().into_owned();
             opts.config = None;
@@ -73,8 +61,6 @@ impl Local {
         Self(Arc::new(App {
             k: kernel,
             opts,
-            anthropic_oauth,
-            login: Mutex::new(None),
             provider_lock: Mutex::new(()),
         }))
     }
@@ -1111,52 +1097,6 @@ impl Backend for Local {
         })
     }
 
-    fn connect_oauth<'a>(
-        &'a self,
-        _location: Option<&'a LocationQuery>,
-        integration: &'a str,
-        method: &'a str,
-    ) -> BoxFuture<'a, plasma_protocol::Result<OAuthAttempt>> {
-        Box::pin(async move {
-            self.0
-                .k
-                .require_host("provider setup")
-                .map_err(kernel_err)?;
-            login::connect_oauth(&self.0, integration, method)
-        })
-    }
-
-    fn oauth_status<'a>(
-        &'a self,
-        _location: Option<&'a LocationQuery>,
-        integration: &'a str,
-        attempt: &'a str,
-    ) -> BoxFuture<'a, plasma_protocol::Result<AttemptStatus>> {
-        Box::pin(async move {
-            self.0
-                .k
-                .require_host("provider setup")
-                .map_err(kernel_err)?;
-            login::oauth_status(&self.0, integration, attempt)
-        })
-    }
-
-    fn complete_oauth<'a>(
-        &'a self,
-        _location: Option<&'a LocationQuery>,
-        integration: &'a str,
-        attempt: &'a str,
-        code: Option<&'a str>,
-    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move {
-            self.0
-                .k
-                .require_host("provider setup")
-                .map_err(kernel_err)?;
-            login::complete_oauth(&self.0, integration, attempt, code).await
-        })
-    }
-
     fn session_diff<'a>(
         &'a self,
         session_id: &'a str,
@@ -1309,7 +1249,7 @@ async fn models(app: &App) -> Vec<Value> {
     let http = app.k.http();
     let dir = app.k.discovery_dir();
     let found = futures_util::future::join_all(want.into_iter().map(|c| async {
-        let key = plasma_provider::key(http, c, app.k.cred_dir()).await.ok()?;
+        let key = plasma_provider::key(c, app.k.cred_dir()).ok()?;
         let models = tokio::time::timeout(
             Duration::from_secs(10),
             plasma_provider::discover(http, c, key.as_ref(), Some(&dir)),
@@ -1342,6 +1282,7 @@ async fn models(app: &App) -> Vec<Value> {
         .as_deref()
         .and_then(|m| m.split('#').next())
         .and_then(|m| m.split_once('/'))
+        && providers.iter().any(|c| c.name == provider)
         && !rows.iter().any(|(p, m)| p == provider && m.id == id)
     {
         rows.insert(

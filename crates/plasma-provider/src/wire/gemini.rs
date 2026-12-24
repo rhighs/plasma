@@ -459,8 +459,103 @@ fn stream_error(e: &Value) -> Error {
     )
 }
 
+#[derive(Default)]
+struct ParsedError {
+    message: String,
+    quota_id: Option<String>,
+    quota_allowance: bool,
+    quota_limit: Option<i64>,
+    retry_delay: Option<Duration>,
+}
+
+fn parse_retry_delay(s: &str) -> Option<Duration> {
+    let secs = s.trim().strip_suffix('s')?.parse::<f64>().ok()?;
+    Duration::try_from_secs_f64(secs).ok()
+}
+
+fn parse_error_body(body: &str) -> ParsedError {
+    let trimmed = body.trim();
+    let plain = |msg: &str| ParsedError {
+        message: msg.to_owned(),
+        ..ParsedError::default()
+    };
+    let candidate = if trimmed.starts_with('{') || trimmed.starts_with('[') {
+        Some(trimmed)
+    } else {
+        trimmed
+            .lines()
+            .find_map(|line| line.strip_prefix("data:"))
+            .map(str::trim)
+    };
+    let Some(parsed) = candidate.and_then(|s| serde_json::from_str::<Value>(s).ok()) else {
+        return plain(trimmed);
+    };
+    let first = match &parsed {
+        Value::Array(arr) => arr.first().unwrap_or(&Value::Null),
+        other => other,
+    };
+    let err_obj = &first["error"];
+    if let Some(msg) = err_obj.as_str() {
+        return plain(msg);
+    }
+    let Some(msg) = err_obj.get("message").and_then(Value::as_str) else {
+        return plain(trimmed);
+    };
+    let details = err_obj
+        .get("details")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let violations = details
+        .iter()
+        .find_map(|d| {
+            d.get("@type")
+                .and_then(Value::as_str)
+                .filter(|t| t.ends_with("google.rpc.QuotaFailure"))
+                .and_then(|_| d.get("violations").and_then(Value::as_array))
+        })
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let is_allowance_id = |id: &str| {
+        ["Month", "Per30Days", "Week", "PerDay"]
+            .iter()
+            .any(|k| id.contains(k))
+    };
+    let chosen = violations
+        .iter()
+        .find(|v| {
+            v.get("quotaId")
+                .and_then(Value::as_str)
+                .is_some_and(is_allowance_id)
+        })
+        .or_else(|| violations.first());
+    let quota_id = chosen
+        .and_then(|v| v.get("quotaId").and_then(Value::as_str))
+        .map(str::to_owned);
+    let quota_allowance = quota_id.as_deref().is_some_and(is_allowance_id);
+    let quota_limit = chosen.and_then(|v| match v.get("quotaValue") {
+        Some(Value::Number(n)) => n.as_i64(),
+        Some(Value::String(s)) => s.trim().parse::<i64>().ok(),
+        _ => None,
+    });
+    let retry_delay = details.iter().find_map(|d| {
+        d.get("@type")
+            .and_then(Value::as_str)
+            .filter(|t| t.ends_with("google.rpc.RetryInfo"))
+            .and_then(|_| d.get("retryDelay").and_then(Value::as_str))
+            .and_then(parse_retry_delay)
+    });
+    ParsedError {
+        message: msg.to_owned(),
+        quota_id,
+        quota_allowance,
+        quota_limit,
+        retry_delay,
+    }
+}
+
 pub(crate) fn http_error(status: u16, retry_after: Option<Duration>, body: String) -> Error {
-    let parsed = super::google_interactions::parse_error_body(&body);
+    let parsed = parse_error_body(&body);
     if status == 429 && (parsed.quota_allowance || parsed.quota_limit == Some(0)) {
         let id = parsed
             .quota_id

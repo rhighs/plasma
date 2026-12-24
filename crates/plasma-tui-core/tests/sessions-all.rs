@@ -163,16 +163,22 @@ fn no_model_state() -> Result<plasma_tui_core::AppState, Box<dyn std::error::Err
     let mut state = ready();
     update(
         &mut state,
-        Msg::ModelsLoaded(vec![model("gpt-x", "chatgpt")?]),
+        Msg::ModelsLoaded(vec![model("gpt-x", "openai")?]),
     );
     Ok(state)
 }
 
 #[test]
-fn a_no_model_rejection_opens_the_picker_and_resends_after_the_pick() -> Test {
+fn a_rejection_for_want_of_a_model_opens_the_picker_and_resends_after_the_pick() -> Test {
     use plasma_protocol::InputIntent;
 
-    for retyped in [false, true] {
+    const NO_MODEL: &str = "no model selected: run /models, or set model in ~/.plasma/config.toml";
+    const UNKNOWN_PROVIDER: &str = "unknown provider `chatgpt`: add `[providers.chatgpt]` in config.toml or pick another model";
+    for (retyped, reason, notice) in [
+        (false, NO_MODEL, "no model: /models"),
+        (true, NO_MODEL, "no model: /models"),
+        (false, UNKNOWN_PROVIDER, "unknown provider: /models"),
+    ] {
         let mut state = no_model_state()?;
         state.composer.set_delivery(InputIntent::Queue);
         state
@@ -198,16 +204,12 @@ fn a_no_model_rejection_opens_the_picker_and_resends_after_the_pick() -> Test {
             &mut state,
             Msg::PromptRejected {
                 client_id: client_id.clone(),
-                reason: "no model selected: run /models, or set model in ~/.plasma/config.toml"
-                    .to_string(),
+                reason: reason.to_string(),
             },
         );
         assert_eq!(state.overlays.top(), Some(Overlay::Models));
         assert!(state.model_retry.is_some());
-        assert_eq!(
-            state.notice.as_ref().map(|n| n.text.as_str()),
-            Some("no model: /models")
-        );
+        assert_eq!(state.notice.as_ref().map(|n| n.text.as_str()), Some(notice));
 
         let picked = update(&mut state, Msg::OverlayAccept);
         assert!(picked.iter().any(|e| matches!(e, Effect::SelectModel(_))));
@@ -245,7 +247,7 @@ fn a_no_model_rejection_opens_the_picker_and_resends_after_the_pick() -> Test {
                 session_id: Some("ses_1".into()),
                 result: Ok(plasma_protocol::ModelSelection {
                     revision: 1,
-                    model: parse_model_slug("chatgpt/gpt-x"),
+                    model: parse_model_slug("openai/gpt-x"),
                 }),
             },
         );
@@ -275,7 +277,7 @@ fn new_sessions_leave_model_resolution_to_the_server() -> Test {
     let mut state = plasma_tui_core::AppState {
         model_selection: Some(plasma_protocol::ModelSelection {
             revision: 1,
-            model: parse_model_slug("chatgpt/gpt-x#high"),
+            model: parse_model_slug("openai/gpt-x#high"),
         }),
         ..Default::default()
     };

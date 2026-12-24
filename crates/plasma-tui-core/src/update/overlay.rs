@@ -209,56 +209,7 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.catalog.mcp.begin();
             vec![Effect::FetchMcp]
         }
-        Msg::OAuthStarted {
-            integration,
-            attempt,
-        } => {
-            if state
-                .manage
-                .form
-                .as_ref()
-                .is_some_and(|f| matches!(f.kind, crate::manage::Kind::ConnectChoice { .. }))
-            {
-                state.manage.form = None;
-                if state.overlays.top() == Some(Overlay::Form) {
-                    state.overlays.pop();
-                }
-            }
-            let mut message = format!("open {} to connect {integration}", attempt.url);
-            if !attempt.instructions.trim().is_empty() {
-                message.push_str(&format!("; {}", attempt.instructions));
-            }
-            if attempt.mode == "code" {
-                message.push_str(&format!(
-                    "; or paste the code or redirect URL: /connect {integration} <code>"
-                ));
-                state.oauth = Some(crate::app::OAuthCode {
-                    integration: integration.clone(),
-                    attempt: attempt.attempt_id.clone(),
-                    expires: attempt.time.expires,
-                });
-                if !attempt.instructions.trim().is_empty() {
-                    let _ = crate::manage::open_connect_oauth_code(
-                        state,
-                        &integration,
-                        &attempt.attempt_id,
-                    );
-                }
-            }
-            tell(state, &message);
-            vec![Effect::AwaitOAuth {
-                integration,
-                attempt: attempt.attempt_id,
-            }]
-        }
         Msg::IntegrationConnected { integration } => {
-            if state
-                .oauth
-                .as_ref()
-                .is_some_and(|pending| pending.integration == integration)
-            {
-                state.oauth = None;
-            }
             if state.manage.form.as_ref().is_some_and(|f| f.is_connect()) {
                 state.manage.form = None;
                 if state.overlays.top() == Some(Overlay::Form) {

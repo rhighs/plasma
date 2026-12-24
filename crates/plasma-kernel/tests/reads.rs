@@ -47,7 +47,6 @@ async fn boot(
             dir: tmp.path().to_string_lossy().into_owned(),
             model: None,
             config: None,
-            oauth: Default::default(),
         },
     );
     Ok(Boot {

@@ -2260,7 +2260,6 @@ mod tests {
                 dir: data.display().to_string(),
                 model: None,
                 config: None,
-                oauth: Default::default(),
             },
         );
         let picker = local.client().models(None).await?;

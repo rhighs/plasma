@@ -306,7 +306,7 @@ fn models_names_the_provider_when_two_providers_share_a_model_id() -> Test {
     update(
         &mut state,
         Msg::ModelsLoaded(vec![
-            model("gpt-5.5", "chatgpt")?,
+            model("gpt-5.5", "openai")?,
             model("gpt-5.5", "gateway")?,
         ]),
     );
@@ -729,119 +729,6 @@ fn effort_opens_a_picker_and_sets_the_session_models_effort() -> Test {
 }
 
 #[test]
-fn connect_runs_oauth_and_a_code_finishes_it() -> Test {
-    let mut state = full();
-    submitted(&mut state, "/connect");
-    update(
-        &mut state,
-        Msg::IntegrationsLoaded(vec![
-            integration(
-                "copilot",
-                json!([{ "type": "oauth", "id": "device", "label": "GitHub" }]),
-            )?,
-            integration("openai", json!([{ "type": "key", "label": "API key" }]))?,
-        ]),
-    );
-    let surface = state
-        .overlays
-        .top_surface()
-        .ok_or("the connect overlay is open")?;
-    let rows = plasma_tui_core::surface_rows(&state, surface);
-    let ids: Vec<&str> = rows.items().iter().map(|row| row.id.as_str()).collect();
-    assert_eq!(
-        ids,
-        vec!["copilot", "openai"],
-        "every integration is listed"
-    );
-    let effects = update(&mut state, Msg::OverlayAccept);
-    assert_eq!(
-        effects,
-        vec![Effect::ConnectOAuth {
-            integration: "copilot".to_string(),
-            method: "device".to_string(),
-        }]
-    );
-    let attempt = serde_json::from_value(json!({
-        "attemptID": "att_1",
-        "url": "https://example.test/device",
-        "instructions": "enter the code shown",
-        "mode": "code",
-        "time": { "created": 1_000.0, "expires": 600_000.0 }
-    }))?;
-    let effects = update(
-        &mut state,
-        Msg::OAuthStarted {
-            integration: "copilot".to_string(),
-            attempt,
-        },
-    );
-    assert_eq!(
-        effects,
-        vec![Effect::AwaitOAuth {
-            integration: "copilot".to_string(),
-            attempt: "att_1".to_string(),
-        }],
-        "a code attempt also waits for the browser to finish it"
-    );
-    assert!(
-        notices(&state)
-            .iter()
-            .any(|text| text.contains("https://example.test/device"))
-    );
-    assert_eq!(
-        submitted(&mut state, "/connect copilot ABCD-1234"),
-        vec![Effect::CompleteOAuth {
-            integration: "copilot".to_string(),
-            attempt: "att_1".to_string(),
-            code: "ABCD-1234".to_string(),
-        }]
-    );
-    Ok(())
-}
-
-#[test]
-fn a_key_is_never_sent_as_the_code_of_an_expired_or_spent_attempt() -> Test {
-    let started = |expires: f64| -> Result<Msg, serde_json::Error> {
-        Ok(Msg::OAuthStarted {
-            integration: "openai".to_string(),
-            attempt: serde_json::from_value(json!({
-                "attemptID": "att_1",
-                "url": "https://example.test/device",
-                "instructions": "",
-                "mode": "code",
-                "time": { "created": 1_000.0, "expires": expires }
-            }))?,
-        })
-    };
-    let key = || {
-        vec![Effect::ConnectKey {
-            integration: "openai".to_string(),
-            key: "sk-test".to_string(),
-        }]
-    };
-    let mut state = full();
-    update(&mut state, started(4_000.0)?);
-    update(&mut state, Msg::Tick { now: 5_000.0 });
-    assert_eq!(
-        submitted(&mut state, "/connect openai sk-test"),
-        key(),
-        "an expired attempt no longer takes the text as its code"
-    );
-    assert_eq!(state.oauth, None);
-
-    update(&mut state, started(600_000.0)?);
-    update(
-        &mut state,
-        Msg::IntegrationConnected {
-            integration: "openai".to_string(),
-        },
-    );
-    assert_eq!(state.oauth, None, "a connect by another path spends it");
-    assert_eq!(submitted(&mut state, "/connect openai sk-test"), key());
-    Ok(())
-}
-
-#[test]
 fn cd_moves_the_session_or_switches_the_location_before_one_exists() -> Test {
     let mut state = ready();
     assert_eq!(
@@ -876,19 +763,13 @@ fn cd_moves_the_session_or_switches_the_location_before_one_exists() -> Test {
 }
 
 #[test]
-fn connect_opens_interactive_forms_for_multi_method_key_and_custom_providers() -> Test {
+fn connect_opens_interactive_forms_for_key_and_custom_providers() -> Test {
     let mut state = full();
     submitted(&mut state, "/connect");
     update(
         &mut state,
         Msg::IntegrationsLoaded(vec![
-            integration(
-                "anthropic",
-                json!([
-                    { "type": "oauth", "id": "anthropic", "label": "Claude Pro/Max subscription (OAuth)" },
-                    { "type": "key", "label": "API key or setup token" }
-                ]),
-            )?,
+            integration("anthropic", json!([{ "type": "key", "label": "API key" }]))?,
             integration("opencode", json!([{ "type": "key", "label": "API key" }]))?,
             integration("custom", json!([{ "type": "custom", "label": "base URL" }]))?,
         ]),
@@ -899,20 +780,17 @@ fn connect_opens_interactive_forms_for_multi_method_key_and_custom_providers() -
     assert_eq!(state.overlays.top(), Some(Overlay::Form));
     assert!(matches!(
         state.manage.form.as_ref().map(|f| &f.kind),
-        Some(plasma_tui_core::manage::Kind::ConnectChoice { integration, .. }) if integration == "anthropic"
+        Some(plasma_tui_core::manage::Kind::ConnectKey { integration }) if integration == "anthropic"
     ));
-    update(&mut state, Msg::OverlaySideways { delta: 1 });
-    update(&mut state, Msg::OverlayMove { delta: 1 });
     for ch in "sk-ant-secret".chars() {
         update(&mut state, Msg::FormInsert { value: ch });
     }
     let form = state.manage.form.as_ref().ok_or("form open")?;
-    let shown = form.show(&form.fields[1]);
+    let shown = form.show(&form.fields[0]);
     assert!(
         !shown.contains("sk-ant") && shown.chars().all(|c| c == '\u{2022}'),
         "standalone secret field must be masked, got {shown:?}"
     );
-    update(&mut state, Msg::OverlayAccept);
     let effects = update(&mut state, Msg::OverlayAccept);
     assert_eq!(
         effects,
@@ -989,53 +867,5 @@ fn connect_opens_interactive_forms_for_multi_method_key_and_custom_providers() -
     assert!(cands.iter().any(|(id, _)| id == "anthropic"));
     assert!(cands.iter().any(|(id, _)| id == "opencode"));
     assert!(cands.iter().any(|(id, _)| id == "custom"));
-    Ok(())
-}
-
-#[test]
-fn mistyped_oauth_code_keeps_attempt_active_for_retry_until_connected() -> Test {
-    let mut state = full();
-    let attempt = serde_json::from_value(json!({
-        "attemptID": "att_retry",
-        "url": "https://example.test/device",
-        "instructions": "",
-        "mode": "code",
-        "time": { "created": 1_000.0, "expires": 600_000.0 }
-    }))?;
-    update(
-        &mut state,
-        Msg::OAuthStarted {
-            integration: "copilot".to_string(),
-            attempt,
-        },
-    );
-    assert_eq!(
-        submitted(&mut state, "/connect copilot WRONG-CODE"),
-        vec![Effect::CompleteOAuth {
-            integration: "copilot".to_string(),
-            attempt: "att_retry".to_string(),
-            code: "WRONG-CODE".to_string(),
-        }]
-    );
-    assert!(
-        state.oauth.is_some(),
-        "pending OAuth attempt stays active until IntegrationConnected"
-    );
-    assert_eq!(
-        submitted(&mut state, "/connect copilot RIGHT-CODE"),
-        vec![Effect::CompleteOAuth {
-            integration: "copilot".to_string(),
-            attempt: "att_retry".to_string(),
-            code: "RIGHT-CODE".to_string(),
-        }],
-        "retry code must not be saved as a raw API key"
-    );
-    update(
-        &mut state,
-        Msg::IntegrationConnected {
-            integration: "copilot".to_string(),
-        },
-    );
-    assert_eq!(state.oauth, None);
     Ok(())
 }

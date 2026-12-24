@@ -559,7 +559,7 @@ impl Kernel {
                 self.discovery_dir(),
             );
             let handle = rt.spawn(async move {
-                let Ok(key) = plasma_provider::key(&http, &provider, &cred).await else {
+                let Ok(key) = plasma_provider::key(&provider, &cred) else {
                     return;
                 };
                 let _ = tokio::time::timeout(
@@ -1818,10 +1818,8 @@ impl Kernel {
 
     async fn resolve(&self, model: &str) -> Result<Resolved> {
         let mut model = self.describe_model(model)?;
-        model.key =
-            plasma_provider::key(&self.inner.http, &model.provider, &self.inner.cfg.cred_dir)
-                .await
-                .map_err(Error::Provider)?;
+        model.key = plasma_provider::key(&model.provider, &self.inner.cfg.cred_dir)
+            .map_err(Error::Provider)?;
         Ok(model)
     }
 

@@ -356,7 +356,7 @@ fn footer_shows_the_provider_picked_among_models_sharing_an_id() -> Test {
     update(
         &mut state,
         Msg::ModelsLoaded(vec![
-            model("gpt-5.5", "chatgpt")?,
+            model("gpt-5.5", "openai")?,
             model("gpt-5.5", "gateway")?,
         ]),
     );

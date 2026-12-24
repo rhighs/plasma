@@ -91,10 +91,7 @@ pub(crate) fn intercept(effect: &Effect) -> Option<Msg> {
         | Effect::LogoutMcp { .. }
         | Effect::ToggleMcp { .. }
         | Effect::ConnectKey { .. }
-        | Effect::ConnectCustom { .. }
-        | Effect::ConnectOAuth { .. }
-        | Effect::AwaitOAuth { .. }
-        | Effect::CompleteOAuth { .. } => Msg::ManageFailed {
+        | Effect::ConnectCustom { .. } => Msg::ManageFailed {
             message: DENIED.into(),
         },
         Effect::CreateSession { .. }

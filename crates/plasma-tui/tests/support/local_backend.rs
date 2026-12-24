@@ -3,12 +3,12 @@ use plasma_protocol::client::{
     SessionListQuery, SessionUpdate,
 };
 use plasma_protocol::{
-    AgentInfo, AttemptStatus, CommandInfo, CompactionSettings, ConfigEntry, Error, FileDiff,
-    FileEntry, FormAnswer, FormInfo, InboxUser, InputReceipt, IntegrationInfo, InterruptResponse,
+    AgentInfo, CommandInfo, CompactionSettings, ConfigEntry, Error, FileDiff, FileEntry,
+    FormAnswer, FormInfo, InboxUser, InputReceipt, IntegrationInfo, InterruptResponse,
     LocationInfo, LocationList, LocationQuery, McpConfig, McpDraft, McpLogin, McpSaved, McpServer,
-    MessagePage, ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate, OAuthAttempt,
-    ResourceSettings, ResourceSettingsPatch, ResourceStatus, Result, RetryResponse, SessionInfo,
-    SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsInfo,
+    MessagePage, ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate, ResourceSettings,
+    ResourceSettingsPatch, ResourceStatus, Result, RetryResponse, SessionInfo, SessionPage,
+    SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsInfo,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -475,41 +475,6 @@ impl Backend for RecordingBackend {
             &[i],
             loc_q(l),
             json!({ "baseURL": u, "key": k, "wire": w }),
-        )
-    }
-    fn connect_oauth<'a>(
-        &'a self,
-        l: Option<&'a LocationQuery>,
-        i: &'a str,
-        m: &'a str,
-    ) -> BoxFuture<'a, Result<OAuthAttempt>> {
-        self.record(
-            "integration.oauth.connect",
-            &[i],
-            loc_q(l),
-            json!({ "methodID": m }),
-        )
-    }
-    fn oauth_status<'a>(
-        &'a self,
-        l: Option<&'a LocationQuery>,
-        i: &'a str,
-        a: &'a str,
-    ) -> BoxFuture<'a, Result<AttemptStatus>> {
-        self.record("integration.oauth.status", &[i, a], loc_q(l), Value::Null)
-    }
-    fn complete_oauth<'a>(
-        &'a self,
-        l: Option<&'a LocationQuery>,
-        i: &'a str,
-        a: &'a str,
-        c: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<()>> {
-        self.record_unit(
-            "integration.oauth.complete",
-            &[i, a],
-            loc_q(l),
-            json!({ "code": c }),
         )
     }
     fn session_diff<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Vec<FileDiff>>> {

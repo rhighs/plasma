@@ -5,7 +5,7 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
 use crate::error::Error;
-use crate::provider::{Auth, Key, Provider};
+use crate::provider::{Key, Provider};
 use crate::stream::{authorize, endpoint_url, read_capped_text};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -70,11 +70,6 @@ pub async fn generate_image(
     prompt: &str,
     aspect: Aspect,
 ) -> Result<Image, Error> {
-    if provider.auth == Auth::ChatGpt {
-        return Err(Error::Provider(
-            "the ChatGPT subscription has no image endpoint; use an `openai` API key".into(),
-        ));
-    }
     let wire = provider.wire_of(model);
     let (url, body) = if wire == crate::provider::Wire::Gemini {
         gemini_request(&provider.base_url, model, prompt, aspect)
@@ -196,7 +191,7 @@ fn parse(v: &Value) -> Result<Image, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::provider::Wire;
+    use crate::provider::{Auth, Wire};
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\nfake";
 

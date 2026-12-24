@@ -1243,34 +1243,7 @@ pub struct IntegrationMethod {
     #[serde(rename = "type")]
     pub kind: String,
     #[serde(default)]
-    pub id: Option<String>,
-    #[serde(default)]
     pub label: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct OAuthAttempt {
-    #[serde(rename = "attemptID")]
-    pub attempt_id: String,
-    pub url: String,
-    pub instructions: String,
-    pub mode: String,
-    pub time: AttemptTime,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
-pub struct AttemptTime {
-    #[serde(default)]
-    pub created: f64,
-    #[serde(default)]
-    pub expires: f64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct AttemptStatus {
-    pub status: String,
-    #[serde(default)]
-    pub message: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

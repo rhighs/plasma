@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use plasma_provider::{
     Auth, AuthSpec, Error, Key, Patch, Patches, Provider, Wire, builtins, catalog, http_client,
-    key, models, save_key,
+    key, models, read_patches, save_key,
 };
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -51,6 +51,36 @@ price = { input = 0.2, output = 0.6 }
 }
 
 #[test]
+fn old_subscription_config_is_an_error_that_names_the_setting() -> Test {
+    let dir = tmp("old-subscriptions")?;
+    let file = dir.join("config.toml");
+    for (text, want) in [
+        (
+            "[providers.google]\noauth = { client_id = \"a\", client_secret = \"b\" }\n",
+            "unknown field `oauth`",
+        ),
+        (
+            "[providers.ultra]\nwire = \"google-interactions\"\n",
+            "unknown variant `google-interactions`",
+        ),
+        (
+            "[providers.chatgpt]\nmodels = [{ id = \"gpt-6-astra\" }]\n",
+            "provider `chatgpt`: no `wire` and no preset of that name",
+        ),
+    ] {
+        std::fs::write(&file, text)?;
+        let err = read_patches(&file)
+            .and_then(|p| catalog(&p, &file))
+            .err()
+            .ok_or("expected a config error")?
+            .to_string();
+        assert!(err.contains(want), "{err}");
+        assert!(err.contains(&file.display().to_string()), "{err}");
+    }
+    Ok(())
+}
+
+#[test]
 fn openai_context_windows_follow_the_models_guide() -> Test {
     let provider = builtins()
         .into_iter()
@@ -92,8 +122,8 @@ fn openai_context_windows_follow_the_models_guide() -> Test {
     Ok(())
 }
 
-#[tokio::test]
-async fn google_preset_checks_gemini_and_google_env_vars_before_saved_key() -> Test {
+#[test]
+fn google_preset_checks_gemini_and_google_env_vars_before_saved_key() -> Test {
     const NAME: &str = "google_preset_checks_gemini_and_google_env_vars_before_saved_key";
     const STAGE: &str = "PLASMA_TEST_GOOGLE_KEY_STAGE";
     if std::env::var_os(STAGE).is_none() {
@@ -143,16 +173,12 @@ async fn google_preset_checks_gemini_and_google_env_vars_before_saved_key() -> T
         .into_iter()
         .find(|c| c.name == "google")
         .ok_or("google")?;
-    assert_eq!(
-        key(&http_client()?, &google, &dir).await?,
-        Some(Key::new(want))
-    );
+    assert_eq!(key(&google, &dir)?, Some(Key::new(want)));
     Ok(())
 }
 
-#[tokio::test]
-async fn key_resolution() -> Test {
-    let http = http_client()?;
+#[test]
+fn key_resolution() -> Test {
     let dir = tmp("keys")?;
     let mut provider = builtins()
         .into_iter()
@@ -163,25 +189,18 @@ async fn key_resolution() -> Test {
         header: None,
     };
     assert!(
-        matches!(key(&http, &provider, &dir).await, Err(Error::MissingKey { env, .. }) if env == "PLASMA_TEST_UNSET_OPENROUTER")
+        matches!(key(&provider, &dir), Err(Error::MissingKey { env, .. }) if env == "PLASMA_TEST_UNSET_OPENROUTER")
     );
     std::fs::write(dir.join("openrouter"), "sk-or-secret\n")?;
-    assert_eq!(
-        key(&http, &provider, &dir).await?,
-        Some(Key::new("sk-or-secret"))
-    );
+    assert_eq!(key(&provider, &dir)?, Some(Key::new("sk-or-secret")));
     assert_eq!(format!("{:?}", Key::new("sk-or-secret")), "Key(<redacted>)");
-    provider.auth = Auth::ChatGpt;
-    assert!(
-        matches!(key(&http, &provider, &dir).await, Err(Error::Auth(m)) if m.contains("not logged in"))
-    );
     provider.auth = Auth::None;
-    assert_eq!(key(&http, &provider, &dir).await?, None);
+    assert_eq!(key(&provider, &dir)?, None);
     Ok(())
 }
 
-#[tokio::test]
-async fn an_empty_env_var_leaves_the_saved_key_in_use() -> Test {
+#[test]
+fn an_empty_env_var_leaves_the_saved_key_in_use() -> Test {
     const NAME: &str = "an_empty_env_var_leaves_the_saved_key_in_use";
     const VAR: &str = "PLASMA_TEST_EMPTY_KEY";
     if std::env::var_os(VAR).is_none() {
@@ -208,10 +227,7 @@ async fn an_empty_env_var_leaves_the_saved_key_in_use() -> Test {
         env: VAR.into(),
         header: None,
     };
-    assert_eq!(
-        key(&http_client()?, &provider, &dir).await?,
-        Some(Key::new("sk-saved"))
-    );
+    assert_eq!(key(&provider, &dir)?, Some(Key::new("sk-saved")));
     Ok(())
 }
 
@@ -267,7 +283,7 @@ async fn a_custom_provider_reads_its_saved_key_and_lists_models() -> Test {
     let creds = dir.join("creds");
     save_key(&creds, "my-box", " sk-local\n")?;
     let http = http_client()?;
-    let k = key(&http, &provider, &creds).await?;
+    let k = key(&provider, &creds)?;
     assert_eq!(k, Some(Key::new("sk-local")));
     let ids: Vec<String> = models(&http, &provider, k.as_ref())
         .await?

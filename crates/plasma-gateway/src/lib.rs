@@ -194,12 +194,8 @@ pub async fn serve_on(
                     cancel.clone(),
                 );
                 discovery_tasks.push(tokio::spawn(async move {
-                    let key = tokio::select! {
-                        () = cancel.cancelled() => return,
-                        res = plasma_provider::key(&http, &provider, &cred) => match res {
-                            Ok(k) => k,
-                            Err(_) => return,
-                        },
+                    let Ok(key) = plasma_provider::key(&provider, &cred) else {
+                        return;
                     };
                     tokio::select! {
                         () = cancel.cancelled() => {}
@@ -627,12 +623,9 @@ impl Gateway {
                 req.budget = (clamped >= min).then_some(clamped);
             }
         }
-        let key = tokio::select! {
-            () = cancel.cancelled() => return self.failure(503, "server shutting down"),
-            res = plasma_provider::key(&self.http, resolved.provider, &self.cred_dir) => match res {
-                Ok(k) => k,
-                Err(e) => return self.failure(status_of(&e, self.api), &error_message(&e)),
-            },
+        let key = match plasma_provider::key(resolved.provider, &self.cred_dir) {
+            Ok(k) => k,
+            Err(e) => return self.failure(status_of(&e, self.api), &error_message(&e)),
         };
         let mut upstream = tokio::select! {
             () = cancel.cancelled() => return self.failure(503, "server shutting down"),

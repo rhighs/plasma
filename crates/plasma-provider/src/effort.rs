@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::models::Listed;
-use crate::provider::{Auth, Discovery, Key, Price, Provider};
+use crate::provider::{Discovery, Key, Price, Provider};
 use crate::stream::{authorize, root_url};
 use crate::types::Effort;
 
@@ -327,20 +327,6 @@ pub(crate) fn gemini(m: &Value) -> Option<Levels> {
     (m["thinking"].as_bool() == Some(false)).then(|| Levels::none(Source::Api))
 }
 
-pub(crate) fn codex(m: &Value) -> Option<Levels> {
-    let arr = m["supported_reasoning_levels"].as_array()?;
-    let list: Vec<Effort> = arr
-        .iter()
-        .filter_map(|l| l["effort"].as_str()?.parse().ok())
-        .collect();
-    Some(levels(
-        list,
-        m["default_reasoning_level"].as_str(),
-        false,
-        None,
-    ))
-}
-
 pub(crate) fn xai(m: &Value) -> Option<Levels> {
     let c = &m["capabilities"];
     let list = labels(c["reasoning_effort"].as_array()?);
@@ -559,7 +545,6 @@ pub(crate) fn drop_saved(dir: &Path, provider: &Provider) {
 const KNOWN: &[&str] = &[
     "api.anthropic.com",
     "api.openai.com",
-    "chatgpt.com",
     "openrouter.ai",
     "api.groq.com",
     "api.deepseek.com",
@@ -578,7 +563,7 @@ fn probes_gateway(provider: &Provider) -> bool {
         Discovery::Litellm => true,
         Discovery::Auto => {
             let host = crate::models::normalized_host(&provider.base_url);
-            provider.auth != Auth::ChatGpt && !KNOWN.contains(&host.as_str())
+            !KNOWN.contains(&host.as_str())
         }
     }
 }

@@ -20,7 +20,7 @@ fn context_usage_shows_percent_and_tokens_without_a_bar() {
 #[test]
 fn model_effort_and_a_missing_model_render_at_every_tier() {
     let explicit = StatusInput {
-        model: Some("chatgpt/gpt-6-astra#high"),
+        model: Some("openai/gpt-6-astra#high"),
         focused: true,
         ..StatusInput::default()
     };
@@ -39,7 +39,7 @@ fn model_effort_and_a_missing_model_render_at_every_tier() {
     assert_eq!(
         kinds,
         vec![
-            (SegmentKind::Model, "chatgpt/gpt-6-astra".to_string()),
+            (SegmentKind::Model, "openai/gpt-6-astra".to_string()),
             (SegmentKind::Reasoning, "high".to_string()),
         ]
     );

@@ -62,10 +62,10 @@ fn provider(name: &str, addr: std::net::SocketAddr) -> Provider {
 
 fn config(tmp: &std::path::Path, addr: std::net::SocketAddr) -> Config {
     let mut cfg = Config::new(
-        vec![provider("chatgpt", addr), provider("gateway", addr)],
+        vec![provider("openai", addr), provider("gateway", addr)],
         tmp.join("cred"),
     );
-    cfg.model = Some("chatgpt/gpt-5.5".into());
+    cfg.model = Some("openai/gpt-5.5".into());
     cfg
 }
 

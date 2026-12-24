@@ -50,8 +50,8 @@ const TOP: &[(&str, Rows)] = &[
         &[
             ("init", "Create .plasma/config.toml in this directory"),
             ("config", "Show or change settings"),
-            ("login", "Log in to a provider"),
-            ("logout", "Remove a provider login"),
+            ("login", "Store a provider API key"),
+            ("logout", "Remove a stored provider API key"),
             ("mcp", "Manage MCP servers"),
         ],
     ),
@@ -165,7 +165,7 @@ fn page(name: &str) -> Option<Page> {
         },
         "serve" => Page {
             usage: vec![serve::USAGE],
-            about: "Run a foreground local gateway that exposes your configured model providers and logins through one standard API: OpenAI chat completions (default), Anthropic messages or OpenAI responses. It only forwards model calls: no agent loop, no tools and no stored sessions. Binds to loopback; any other address needs --key or PLASMA_GATEWAY_KEY.",
+            about: "Run a foreground local gateway that exposes your configured model providers through one standard API: OpenAI chat completions (default), Anthropic messages or OpenAI responses. It only forwards model calls: no agent loop, no tools and no stored sessions. Binds to loopback; any other address needs --key or PLASMA_GATEWAY_KEY.",
             sections: &[(
                 "Options",
                 &[
@@ -222,17 +222,14 @@ fn page(name: &str) -> Option<Page> {
             example: Some("plasma config set model openai/gpt-5"),
         },
         "login" => Page {
-            usage: vec!["plasma login chatgpt|anthropic|<provider> [--key]"],
-            about: "Log in with a ChatGPT or Claude subscription (OAuth), or store an API key for a provider (use --key to store an API key for anthropic).",
-            sections: &[(
-                "Options",
-                &[("--key", "Store an API key instead of OAuth"), HELP],
-            )],
+            usage: vec!["plasma login <provider>"],
+            about: "Store an API key for a provider. Reads the key from a prompt, or from stdin when piped.",
+            sections: &[("Options", &[HELP])],
             example: Some("plasma login openrouter"),
         },
         "logout" => Page {
-            usage: vec!["plasma logout chatgpt|anthropic|<provider>"],
-            about: "Remove a stored OAuth token or provider API key.",
+            usage: vec!["plasma logout <provider>"],
+            about: "Remove the stored credentials of a provider.",
             sections: &[("Options", &[HELP])],
             example: None,
         },

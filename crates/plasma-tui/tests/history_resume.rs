@@ -193,7 +193,6 @@ fn start(root: &Path, address: std::net::SocketAddr) -> R<(Kernel, Local)> {
         dir: root.display().to_string(),
         model: config.model.clone(),
         config: None,
-        oauth: plasma_provider::OAuth::default(),
     };
     let kernel = Kernel::open(&data, config)?;
     let local = Local::new(kernel.clone(), options);

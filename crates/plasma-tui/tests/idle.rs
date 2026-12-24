@@ -355,7 +355,6 @@ async fn interrupted_and_failed_streaming_tool_calls_settle_tick_redraws_after_i
                 dir: root.display().to_string(),
                 model: cfg.model.clone(),
                 config: None,
-                oauth: plasma_provider::OAuth::default(),
             },
         );
         let client = local.client();

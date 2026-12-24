@@ -154,7 +154,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     client(
         "connect",
         Group::Tools,
-        "[provider [key|code]]",
+        "[provider [key]]",
         "connect a model provider",
     ),
 ];

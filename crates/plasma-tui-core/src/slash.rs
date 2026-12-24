@@ -275,8 +275,7 @@ pub fn arg_candidates(state: &AppState, name: &str) -> Vec<(String, Option<Strin
                     .collect()
             } else {
                 fixed(&[
-                    ("anthropic", "Claude Pro/Max or API key"),
-                    ("chatgpt", "ChatGPT subscription"),
+                    ("anthropic", "Anthropic API key"),
                     ("openai", "OpenAI API key"),
                     ("google", "Google Gemini API key"),
                     ("openrouter", "OpenRouter API key"),
@@ -372,44 +371,6 @@ fn connect(state: &mut AppState, arguments: &str) -> Vec<Effect> {
             wire: None,
         }];
     }
-    if state
-        .oauth
-        .as_ref()
-        .is_some_and(|pending| pending.expires <= state.connection.now())
-    {
-        state.oauth = None;
-    }
-    if let Some(pending) = state.oauth.clone()
-        && pending.integration == integration
-        && !key.is_empty()
-    {
-        tell(state, &format!("connecting {integration}"));
-        return vec![Effect::CompleteOAuth {
-            integration: integration.to_string(),
-            attempt: pending.attempt,
-            code: key.to_string(),
-        }];
-    }
-    if key.eq_ignore_ascii_case("oauth") {
-        let method = state
-            .catalog
-            .integrations
-            .items
-            .iter()
-            .find(|item| item.id == integration)
-            .and_then(|item| {
-                item.methods
-                    .iter()
-                    .find(|m| m.kind == "oauth")
-                    .and_then(|m| m.id.clone())
-            })
-            .unwrap_or_else(|| integration.to_string());
-        tell(state, &format!("connecting {integration}"));
-        return vec![Effect::ConnectOAuth {
-            integration: integration.to_string(),
-            method,
-        }];
-    }
     if key.is_empty() {
         return connect_interactive(state, integration);
     }
@@ -432,23 +393,7 @@ pub(crate) fn connect_interactive(state: &mut AppState, integration: &str) -> Ve
         .find(|item| item.id == integration)
         .map(|item| item.methods.clone())
         .unwrap_or_default();
-    let method = |kind: &str| {
-        methods
-            .iter()
-            .find(|method| method.kind == kind)
-            .and_then(|method| method.id.clone())
-    };
     let has_key = methods.iter().any(|method| method.kind == "key");
-    if let Some(oauth) = method("oauth") {
-        if has_key {
-            return crate::manage::open_connect_choice(state, integration, &oauth);
-        }
-        tell(state, &format!("connecting {integration}"));
-        return vec![Effect::ConnectOAuth {
-            integration: integration.to_string(),
-            method: oauth,
-        }];
-    }
     if methods.iter().any(|method| method.kind == "custom") {
         return crate::manage::open_connect_custom(state);
     }

@@ -492,7 +492,6 @@ async fn session_tree_and_questions_leave_closed_task_and_question_sessions_unlo
             dir: workdir.clone(),
             model: None,
             config: Some(dir.path().join("config.toml")),
-            oauth: plasma_provider::OAuth::default(),
         },
     );
     let page = local
@@ -540,7 +539,6 @@ async fn a_session_tree_list_does_not_open_the_log_of_a_session_with_tasks() -> 
             dir: dir.path().display().to_string(),
             model: None,
             config: Some(dir.path().join("config.toml")),
-            oauth: plasma_provider::OAuth::default(),
         },
     );
     let page = local

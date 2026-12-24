@@ -318,7 +318,7 @@ fn picking_the_second_provider_of_a_shared_model_id_selects_that_provider() -> T
     update(
         &mut state,
         Msg::ModelsLoaded(vec![
-            model("gpt-5.5", "chatgpt")?,
+            model("gpt-5.5", "openai")?,
             model("gpt-5.5", "gateway")?,
         ]),
     );

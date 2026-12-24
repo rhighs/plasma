@@ -192,10 +192,6 @@ pub enum Msg {
     IntegrationConnected {
         integration: String,
     },
-    OAuthStarted {
-        integration: String,
-        attempt: plasma_protocol::OAuthAttempt,
-    },
     Notice {
         text: String,
         error: bool,
@@ -346,19 +342,6 @@ pub enum Effect {
         base_url: String,
         key: Option<String>,
         wire: Option<String>,
-    },
-    ConnectOAuth {
-        integration: String,
-        method: String,
-    },
-    AwaitOAuth {
-        integration: String,
-        attempt: String,
-    },
-    CompleteOAuth {
-        integration: String,
-        attempt: String,
-        code: String,
     },
     FetchDiff {
         session_id: String,
