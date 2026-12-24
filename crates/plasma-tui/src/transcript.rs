@@ -2378,16 +2378,7 @@ fn exit_code(output: &str) -> (&str, Option<&str>) {
 fn shows_output(name: &str) -> bool {
     !matches!(
         name,
-        "read"
-            | "write"
-            | "edit"
-            | "patch"
-            | "agent"
-            | "subagent"
-            | "task"
-            | "question"
-            | "skill"
-            | "todo"
+        "read" | "write" | "edit" | "agent" | "question" | "skill" | "todo"
     )
 }
 
@@ -2413,9 +2404,8 @@ fn tool_label(name: &str, theme: Theme) -> String {
     }
     match name {
         "bash" | "shell" => "shell".to_string(),
-        "webfetch" | "web_fetch" | "fetch" => "fetch".to_string(),
-        "websearch" | "web_search" => "web search".to_string(),
-        "agent" | "subagent" | "task" => "agent".to_string(),
+        "web_fetch" => "fetch".to_string(),
+        "web_search" => "web search".to_string(),
         "question" => "asked".to_string(),
         other => other.to_string(),
     }
@@ -2424,12 +2414,10 @@ fn tool_label(name: &str, theme: Theme) -> String {
 fn tool_kind(name: &str) -> &str {
     match name {
         "read" => "read",
-        "write" | "edit" | "patch" => "write",
-        "grep" | "glob" | "search" | "websearch" | "web_search" => "search",
+        "write" | "edit" => "write",
+        "grep" | "glob" | "web_search" => "search",
         "bash" | "shell" => "command",
-        "webfetch" | "web_fetch" | "fetch" => "fetch",
-        "agent" | "subagent" | "task" => "agent",
-        "list" => "list",
+        "web_fetch" => "fetch",
         other => other,
     }
 }

@@ -272,7 +272,7 @@ fn skill_calls_name_the_skill_they_loaded() -> Result<(), String> {
                 fixture::tool_completed(
                     "c1",
                     "skill",
-                    json!({ "id": "ce-debug" }),
+                    json!({ "name": "deploy", "arguments": "prod to eu" }),
                     "loaded",
                     1_000.0,
                     1_100.0,
@@ -280,7 +280,7 @@ fn skill_calls_name_the_skill_they_loaded() -> Result<(), String> {
                 fixture::tool_completed(
                     "c2",
                     "skill",
-                    json!({ "id": "ce-work" }),
+                    json!({ "name": "ce-work" }),
                     "loaded",
                     1_200.0,
                     1_300.0,
@@ -301,7 +301,7 @@ fn skill_calls_name_the_skill_they_loaded() -> Result<(), String> {
         .collect::<Vec<_>>()
         .join(" ");
     assert!(
-        text.contains("called skill(ce-debug), called skill(ce-work)"),
+        text.contains("called skill(deploy), called skill(ce-work)"),
         "{text}"
     );
     Ok(())

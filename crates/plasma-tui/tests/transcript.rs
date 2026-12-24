@@ -3715,14 +3715,12 @@ fn compact_mode_collapses_all_settled_non_diff_model_tools_to_one_row() -> Test 
         ("mcp__tracker__issue_get", json!({"id": "42"})),
         ("grep", json!({"pattern": "render_call_rows"})),
         ("glob", json!({"pattern": "crates/**/*.rs"})),
-        ("list", json!({"path": "crates/plasma-tui"})),
         (
             "read",
             json!({"path": "crates/plasma-tui/src/transcript.rs"}),
         ),
         ("web_search", json!({"query": "ratatui buffer lines"})),
         ("web_fetch", json!({"url": "https://example.com/docs"})),
-        ("fetch", json!({"url": "https://example.com/spec"})),
     ];
 
     for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
