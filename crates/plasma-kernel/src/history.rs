@@ -296,7 +296,7 @@ mod tests {
     #[test]
     fn reasoning_goes_back_only_to_the_model_that_wrote_it() {
         let msgs = [
-            assistant("chatgpt/gpt", "enc"),
+            assistant("openai/gpt", "enc"),
             assistant("openrouter/claude", "sig"),
         ];
         let kept: Vec<_> = request(&msgs, false, "openrouter/claude")

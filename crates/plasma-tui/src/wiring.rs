@@ -1,9 +1,9 @@
 use crate::sandbox::Sandbox;
+use plasma_protocol::LocationQuery;
 use plasma_protocol::client::{
     Client, CommandRequest, MessageListQuery, Order, PromptFile, PromptRequest,
     SessionCreateRequest, SessionListQuery, SessionUpdate,
 };
-use plasma_protocol::{AttemptStatus, LocationQuery};
 use plasma_tui_core::{CatalogPart, Effect, Msg};
 
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -446,45 +446,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 },
                 |()| Msg::IntegrationConnected { integration: name },
             ),
-        Effect::ConnectOAuth {
-            integration,
-            method,
-        } => client
-            .connect_oauth(location, &integration, &method)
-            .await
-            .map_or_else(
-                |error| Msg::ManageFailed {
-                    message: error.to_string(),
-                },
-                |attempt| {
-                    open_browser(&attempt.url);
-                    Msg::OAuthStarted {
-                        integration,
-                        attempt,
-                    }
-                },
-            ),
-        Effect::AwaitOAuth {
-            integration,
-            attempt,
-        } => {
-            let status =
-                poll_attempt(|| client.oauth_status(location, &integration, &attempt)).await;
-            attempt_outcome(integration, status)
-        }
-        Effect::CompleteOAuth {
-            integration,
-            attempt,
-            code,
-        } => match client
-            .complete_oauth(location, &integration, &attempt, Some(&code))
-            .await
-        {
-            Ok(()) => Msg::IntegrationConnected { integration },
-            Err(error) => Msg::ManageFailed {
-                message: error.to_string(),
-            },
-        },
         Effect::FetchForms {
             session_id,
             generation,
@@ -558,67 +519,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
     }
 }
 
-fn open_browser(url: &str) {
-    let browser = std::env::var("BROWSER").ok().filter(|v| !v.is_empty());
-    let opener = browser.clone().unwrap_or_else(|| {
-        if cfg!(target_os = "macos") {
-            "open"
-        } else if cfg!(target_os = "android") {
-            "termux-open-url"
-        } else if cfg!(windows) {
-            "rundll32"
-        } else {
-            "xdg-open"
-        }
-        .to_owned()
-    });
-    let mut opener = tokio::process::Command::new(opener);
-    if browser.is_none() && cfg!(windows) {
-        opener.arg("url.dll,FileProtocolHandler");
-    }
-    let _ = opener
-        .arg(url)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
-}
-
-const ATTEMPT_POLL: std::time::Duration = std::time::Duration::from_secs(1);
-const ATTEMPT_POLLS: u32 = 600;
-
-async fn poll_attempt<F, R>(status: F) -> plasma_protocol::Result<AttemptStatus>
-where
-    F: Fn() -> R,
-    R: std::future::Future<Output = plasma_protocol::Result<AttemptStatus>>,
-{
-    for _ in 0..ATTEMPT_POLLS {
-        let current = status().await?;
-        if current.status != "pending" {
-            return Ok(current);
-        }
-        tokio::time::sleep(ATTEMPT_POLL).await;
-    }
-    Ok(AttemptStatus {
-        status: "failed".to_string(),
-        message: Some("the connect attempt timed out".to_string()),
-    })
-}
-
-fn attempt_outcome(integration: String, status: plasma_protocol::Result<AttemptStatus>) -> Msg {
-    match status {
-        Ok(status) if status.status == "complete" => Msg::IntegrationConnected { integration },
-        Ok(status) => Msg::Notice {
-            text: format!(
-                "could not connect {integration}: {}",
-                status.message.as_deref().unwrap_or(&status.status)
-            ),
-            error: true,
-        },
-        Err(error) => failed(error.to_string()),
-    }
-}
-
 const FIND_LIMIT: u32 = 1_000;
 
 pub fn coalesce_key(effect: &Effect) -> Option<String> {
@@ -666,7 +566,6 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::FetchMcp
             | Effect::FetchMcpConfig { .. }
             | Effect::FetchIntegrations
-            | Effect::AwaitOAuth { .. }
             | Effect::FetchDiff { .. }
     )
 }

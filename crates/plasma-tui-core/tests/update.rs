@@ -1074,6 +1074,26 @@ fn a_failed_create_restores_the_prompt_and_surfaces_the_error() -> Test {
 }
 
 #[test]
+fn a_create_that_names_an_unknown_provider_keeps_the_prompt_and_opens_the_model_picker() -> Test {
+    let mut state = fresh();
+    submitted(&mut state, "Start the refactor");
+    update(
+        &mut state,
+        Msg::SessionCreateFailed {
+            text: "Start the refactor".to_string(),
+            message: "request rejected (400): unknown provider `chatgpt`: add `[providers.chatgpt]` in config.toml or pick another model".to_string(),
+        },
+    );
+    assert_eq!(state.composer.draft(), "Start the refactor");
+    assert_eq!(state.overlays.top(), Some(plasma_tui_core::Overlay::Models));
+    assert_eq!(
+        state.notice.as_ref().map(|notice| notice.text.as_str()),
+        Some("unknown provider: /models")
+    );
+    Ok(())
+}
+
+#[test]
 fn a_failed_create_restores_the_paste_marker() -> Test {
     let mut state = fresh();
     let pasted = (1..=40)

@@ -12,17 +12,7 @@ use crate::sse::Decoder;
 use crate::types::{Delta, ModelRequest};
 use crate::wire;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AnthropicEndpoint {
-    Models,
-    Messages,
-    MessagesManaged,
-}
-
-fn anthropic_version(host: &str, key: Option<&Key>) -> &'static str {
-    if key.is_some_and(Key::is_anthropic_oauth) {
-        return "2023-06-01";
-    }
+fn anthropic_version(host: &str) -> &'static str {
     let host = host.split(':').next().unwrap_or(host);
     if host == "anthropic.com" || host.ends_with(".anthropic.com") {
         "2026-10-21"
@@ -32,33 +22,11 @@ fn anthropic_version(host: &str, key: Option<&Key>) -> &'static str {
 }
 
 pub(crate) fn anthropic_headers(
-    mut rb: reqwest::RequestBuilder,
+    rb: reqwest::RequestBuilder,
     host: &str,
-    key: Option<&Key>,
-    endpoint: AnthropicEndpoint,
 ) -> reqwest::RequestBuilder {
-    let oauth = key.is_some_and(Key::is_anthropic_oauth);
-    rb = rb
-        .header("anthropic-version", anthropic_version(host, key))
-        .header("user-agent", concat!("plasma/", env!("CARGO_PKG_VERSION")));
-    let mut betas: Vec<&'static str> = Vec::new();
-    if oauth {
-        betas.push("oauth-2025-04-20");
-        if matches!(
-            endpoint,
-            AnthropicEndpoint::Messages | AnthropicEndpoint::MessagesManaged
-        ) {
-            betas.push("interleaved-thinking-2025-05-14");
-            betas.push("fine-grained-tool-streaming-2025-05-14");
-        }
-    }
-    if endpoint == AnthropicEndpoint::MessagesManaged {
-        betas.push("context-management-2025-06-27");
-    }
-    if !betas.is_empty() {
-        rb = rb.header("anthropic-beta", betas.join(","));
-    }
-    rb
+    rb.header("anthropic-version", anthropic_version(host))
+        .header("user-agent", concat!("plasma/", env!("CARGO_PKG_VERSION")))
 }
 
 pub type DeltaStream = Pin<Box<dyn Stream<Item = Result<Delta, Error>> + Send>>;
@@ -107,11 +75,7 @@ pub async fn stream(
     idle: Duration,
 ) -> Result<DeltaStream, Error> {
     let by_default = provider.defaults_to_responses(&req.model);
-    let wire = if key.is_some_and(Key::is_google_oauth) {
-        Wire::GoogleInteractions
-    } else {
-        provider.wire_of(&req.model)
-    };
+    let wire = provider.wire_of(&req.model);
     let res = open(http, provider, key, req, idle, wire).await;
     match res {
         Err(Error::Http { status, body, .. }) if by_default && lacks_responses(status, &body) => {
@@ -156,18 +120,13 @@ async fn open(
     log::debug!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.request", "wire": format!("{kind:?}"), "idle_ms": idle.as_millis()}));
     let (path, mut body) = wire::body(kind, provider.reasoning.style, req);
     if kind == Wire::OpenaiResponses
-        && (provider.auth == Auth::ChatGpt || !provider.levels(&req.model).efforts.is_empty())
+        && !provider.levels(&req.model).efforts.is_empty()
         && let Some(b) = body.as_object_mut()
     {
         b.entry("reasoning")
             .or_insert_with(|| json!({"summary": "auto"}));
         b.entry("include")
             .or_insert_with(|| json!(["reasoning.encrypted_content"]));
-    }
-    if provider.auth == Auth::ChatGpt
-        && let Some(b) = body.as_object_mut()
-    {
-        b.remove("max_output_tokens");
     }
     let url = if kind == Wire::Gemini {
         endpoint_url_with_query(&provider.base_url, &path, &[("alt", "sse")])
@@ -183,14 +142,10 @@ async fn open(
             .ok()
             .and_then(|u| u.host_str().map(str::to_owned))
             .unwrap_or_default();
-        let endpoint = if body.get("context_management").is_some() {
-            AnthropicEndpoint::MessagesManaged
-        } else {
-            AnthropicEndpoint::Messages
-        };
-        rb = anthropic_headers(rb, &host, key, endpoint);
-    } else if kind == Wire::GoogleInteractions {
-        rb = rb.header("user-agent", concat!("plasma/", env!("CARGO_PKG_VERSION")));
+        rb = anthropic_headers(rb, &host);
+        if body.get("context_management").is_some() {
+            rb = rb.header("anthropic-beta", "context-management-2025-06-27");
+        }
     }
     rb = authorize(rb, provider, key, kind);
     let res = match tokio::time::timeout(idle, rb.send()).await {
@@ -208,32 +163,8 @@ async fn open(
     if !res.status().is_success() {
         let status = res.status().as_u16();
         log::warn!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.http_error", "status": status}));
-        let now = SystemTime::now();
-        let retry_after = parse_retry_after(res.headers(), now);
-        let headers = res.headers().clone();
+        let retry_after = parse_retry_after(res.headers(), SystemTime::now());
         let raw_body = read_capped_text(res, 8000, 2000, idle).await;
-        if let Some(limit) = crate::error::plan_limit(status, &headers, &raw_body, now) {
-            return Err(limit);
-        }
-        if kind == Wire::GoogleInteractions {
-            let body = wire::google_interactions::classify_http_error(
-                status,
-                retry_after,
-                &raw_body,
-                &req.model,
-            );
-            if wire::google_interactions::is_non_retryable_quota_body(&body) {
-                return Err(Error::PlanLimit(body));
-            }
-            if matches!(status, 401..=403) {
-                return Err(Error::Auth(body));
-            }
-            return Err(Error::Http {
-                status,
-                body,
-                retry_after,
-            });
-        }
         if kind == Wire::Gemini {
             return Err(wire::gemini::http_error(status, retry_after, raw_body));
         }
@@ -265,37 +196,13 @@ pub(crate) fn authorize(
 ) -> reqwest::RequestBuilder {
     if let Some(k) = key {
         rb = match &provider.auth {
-            Auth::ChatGpt => {
-                let rb = rb
-                    .bearer_auth(&k.secret)
-                    .header("originator", "opencode")
-                    .header("x-codex-beta-features", "remote_compaction_v2");
-                match &k.account {
-                    Some(a) => rb.header("chatgpt-account-id", a.as_str()),
-                    None => rb,
-                }
-            }
-            Auth::Anthropic => {
-                if k.is_anthropic_oauth() {
-                    rb.bearer_auth(&k.secret)
-                } else {
-                    rb.header("x-api-key", k.secret.as_str())
-                }
-            }
             Auth::Key {
                 header: Some(h), ..
             } => rb.header(h.as_str(), k.secret.as_str()),
             Auth::Key { header: None, .. } if wire == Wire::Anthropic => {
-                if k.is_anthropic_oauth() {
-                    rb.bearer_auth(&k.secret)
-                } else {
-                    rb.header("x-api-key", k.secret.as_str())
-                }
+                rb.header("x-api-key", k.secret.as_str())
             }
             Auth::Key { header: None, .. } if wire == Wire::Gemini => {
-                rb.header("x-goog-api-key", k.secret.as_str())
-            }
-            Auth::Google { .. } if !k.is_google_oauth() => {
                 rb.header("x-goog-api-key", k.secret.as_str())
             }
             _ => rb.bearer_auth(&k.secret),

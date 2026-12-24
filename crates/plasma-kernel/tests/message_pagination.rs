@@ -15,7 +15,6 @@ fn local(kernel: &Kernel, dir: &std::path::Path) -> Local {
             dir: dir.to_string_lossy().into_owned(),
             model: None,
             config: None,
-            oauth: Default::default(),
         },
     )
 }

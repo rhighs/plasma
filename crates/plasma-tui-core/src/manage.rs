@@ -36,18 +36,8 @@ pub enum Kind {
     SubagentRows,
     McpAdd,
     McpEdit,
-    ConnectKey {
-        integration: String,
-    },
-    ConnectChoice {
-        integration: String,
-        oauth_method: String,
-    },
+    ConnectKey { integration: String },
     ConnectCustom,
-    ConnectOAuthCode {
-        integration: String,
-        attempt: String,
-    },
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -205,21 +195,6 @@ impl Form {
         }
     }
 
-    pub fn connect_choice(integration: &str, oauth_method: &str) -> Self {
-        let method = choice("type", "method", &["oauth", "api key"]);
-        let mut key = only(field("key", "api key", "API key or setup token"), "api key");
-        key.secret = true;
-        Self {
-            kind: Kind::ConnectChoice {
-                integration: integration.to_owned(),
-                oauth_method: oauth_method.to_owned(),
-            },
-            fields: vec![method, key],
-            error: None,
-            busy: false,
-        }
-    }
-
     pub fn connect_custom() -> Self {
         let name = field("name", "name", "letters, digits, - and _");
         let wire = choice(
@@ -242,27 +217,8 @@ impl Form {
         }
     }
 
-    pub fn connect_oauth_code(integration: &str, attempt: &str) -> Self {
-        let code = field("code", "code", "paste code#state from browser");
-        Self {
-            kind: Kind::ConnectOAuthCode {
-                integration: integration.to_owned(),
-                attempt: attempt.to_owned(),
-            },
-            fields: vec![code],
-            error: None,
-            busy: false,
-        }
-    }
-
     pub fn is_connect(&self) -> bool {
-        matches!(
-            self.kind,
-            Kind::ConnectKey { .. }
-                | Kind::ConnectChoice { .. }
-                | Kind::ConnectCustom
-                | Kind::ConnectOAuthCode { .. }
-        )
+        matches!(self.kind, Kind::ConnectKey { .. } | Kind::ConnectCustom)
     }
 
     fn val(&self, key: &str) -> &str {
@@ -332,21 +288,11 @@ impl Form {
             Kind::ConnectKey { integration } => {
                 format!("save key -> credentials/{integration}")
             }
-            Kind::ConnectChoice { integration, .. } => {
-                if self.val("type") == "oauth" {
-                    format!("open {integration} login in browser")
-                } else {
-                    format!("save key -> credentials/{integration}")
-                }
-            }
             Kind::ConnectCustom => {
                 let name = self.val("name");
                 let name = if name.is_empty() { "NAME" } else { name };
                 let wire = self.val("wire");
                 format!("[providers.{name}] ({wire}) -> ~/.plasma/config.toml")
-            }
-            Kind::ConnectOAuthCode { integration, .. } => {
-                format!("complete {integration} OAuth login")
             }
         }
     }
@@ -483,26 +429,8 @@ pub(crate) fn open_connect_key(state: &mut AppState, integration: &str) -> Vec<E
     push_overlay(state, Overlay::Form)
 }
 
-pub(crate) fn open_connect_choice(
-    state: &mut AppState,
-    integration: &str,
-    oauth_method: &str,
-) -> Vec<Effect> {
-    state.manage.form = Some(Form::connect_choice(integration, oauth_method));
-    push_overlay(state, Overlay::Form)
-}
-
 pub(crate) fn open_connect_custom(state: &mut AppState) -> Vec<Effect> {
     state.manage.form = Some(Form::connect_custom());
-    push_overlay(state, Overlay::Form)
-}
-
-pub(crate) fn open_connect_oauth_code(
-    state: &mut AppState,
-    integration: &str,
-    attempt: &str,
-) -> Vec<Effect> {
-    state.manage.form = Some(Form::connect_oauth_code(integration, attempt));
     push_overlay(state, Overlay::Form)
 }
 
@@ -598,10 +526,7 @@ pub(crate) fn accept_form(state: &mut AppState, row: usize) -> Vec<Effect> {
         return Vec::new();
     }
     let rows = form.visible().len();
-    let single_submit = matches!(
-        form.kind,
-        Kind::ConnectKey { .. } | Kind::ConnectOAuthCode { .. } | Kind::SubagentRows
-    );
+    let single_submit = matches!(form.kind, Kind::ConnectKey { .. } | Kind::SubagentRows);
     if row < rows && !single_submit {
         if let Some(s) = state.overlays.top_surface_mut() {
             s.move_selection(1, rows + 1);
@@ -630,27 +555,6 @@ pub(crate) fn accept_form(state: &mut AppState, row: usize) -> Vec<Effect> {
                 })
             }
         }
-        Kind::ConnectChoice {
-            integration,
-            oauth_method,
-        } => {
-            if form.val("type") == "oauth" {
-                Ok(Effect::ConnectOAuth {
-                    integration: integration.clone(),
-                    method: oauth_method.clone(),
-                })
-            } else {
-                let key = form.val("key").to_owned();
-                if key.is_empty() {
-                    Err("api key is required".into())
-                } else {
-                    Ok(Effect::ConnectKey {
-                        integration: integration.clone(),
-                        key,
-                    })
-                }
-            }
-        }
         Kind::ConnectCustom => {
             let name = form.val("name").to_owned();
             let base_url = form.val("url").to_owned();
@@ -666,21 +570,6 @@ pub(crate) fn accept_form(state: &mut AppState, row: usize) -> Vec<Effect> {
                     base_url,
                     key: (!key.is_empty()).then_some(key),
                     wire: Some(wire),
-                })
-            }
-        }
-        Kind::ConnectOAuthCode {
-            integration,
-            attempt,
-        } => {
-            let code = form.val("code").to_owned();
-            if code.is_empty() {
-                Err("authorization code is required".into())
-            } else {
-                Ok(Effect::CompleteOAuth {
-                    integration: integration.clone(),
-                    attempt: attempt.clone(),
-                    code,
                 })
             }
         }

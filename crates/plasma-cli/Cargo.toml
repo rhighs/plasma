@@ -26,7 +26,7 @@ plasma-store = { path = "../plasma-store", version = "=0.5.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = { version = "0.11", default-features = false }
-tokio = { version = "1", features = ["io-std", "io-util", "macros", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util = "0.7"
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
 

@@ -1,12 +1,11 @@
 use crate::error::{Error, Result};
 use crate::location::LocationQuery;
 use crate::types::{
-    AgentInfo, AttemptStatus, CommandInfo, CompactionSettings, ConfigEntry, FileDiff, FileEntry,
-    FormAnswer, FormInfo, InboxUser, IntegrationInfo, InterruptResponse, LocationInfo,
-    LocationList, McpConfig, McpDraft, McpLogin, McpSaved, McpServer, MessagePage, ModelInfo,
-    ModelRef, ModelSelection, ModelSelectionUpdate, OAuthAttempt, ResourceSettings,
-    ResourceSettingsPatch, ResourceStatus, RetryResponse, SessionInfo, SessionPage, SkillInfo,
-    SkillSettings, SkillSettingsPatch, TaskInfo, VcsInfo,
+    AgentInfo, CommandInfo, CompactionSettings, ConfigEntry, FileDiff, FileEntry, FormAnswer,
+    FormInfo, InboxUser, IntegrationInfo, InterruptResponse, LocationInfo, LocationList, McpConfig,
+    McpDraft, McpLogin, McpSaved, McpServer, MessagePage, ModelInfo, ModelRef, ModelSelection,
+    ModelSelectionUpdate, ResourceSettings, ResourceSettingsPatch, ResourceStatus, RetryResponse,
+    SessionInfo, SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsInfo,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -315,31 +314,6 @@ pub trait Backend: Send + Sync {
     ) -> BoxFuture<'a, Result<()>> {
         unimplemented("connect_custom")
     }
-    fn connect_oauth<'a>(
-        &'a self,
-        _location: Option<&'a LocationQuery>,
-        _integration: &'a str,
-        _method: &'a str,
-    ) -> BoxFuture<'a, Result<OAuthAttempt>> {
-        unimplemented("connect_oauth")
-    }
-    fn oauth_status<'a>(
-        &'a self,
-        _location: Option<&'a LocationQuery>,
-        _integration: &'a str,
-        _attempt: &'a str,
-    ) -> BoxFuture<'a, Result<AttemptStatus>> {
-        unimplemented("oauth_status")
-    }
-    fn complete_oauth<'a>(
-        &'a self,
-        _location: Option<&'a LocationQuery>,
-        _integration: &'a str,
-        _attempt: &'a str,
-        _code: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<()>> {
-        unimplemented("complete_oauth")
-    }
     fn session_diff<'a>(&'a self, _session_id: &'a str) -> BoxFuture<'a, Result<Vec<FileDiff>>> {
         unimplemented("session_diff")
     }
@@ -577,37 +551,6 @@ impl Client {
     ) -> Result<()> {
         self.backend
             .connect_custom(location, integration, base_url, key, wire)
-            .await
-    }
-    pub async fn connect_oauth(
-        &self,
-        location: Option<&LocationQuery>,
-        integration: &str,
-        method: &str,
-    ) -> Result<OAuthAttempt> {
-        self.backend
-            .connect_oauth(location, integration, method)
-            .await
-    }
-    pub async fn oauth_status(
-        &self,
-        location: Option<&LocationQuery>,
-        integration: &str,
-        attempt: &str,
-    ) -> Result<AttemptStatus> {
-        self.backend
-            .oauth_status(location, integration, attempt)
-            .await
-    }
-    pub async fn complete_oauth(
-        &self,
-        location: Option<&LocationQuery>,
-        integration: &str,
-        attempt: &str,
-        code: Option<&str>,
-    ) -> Result<()> {
-        self.backend
-            .complete_oauth(location, integration, attempt, code)
             .await
     }
     pub async fn session_diff(&self, session_id: &str) -> Result<Vec<FileDiff>> {

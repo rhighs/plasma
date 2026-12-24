@@ -47,11 +47,14 @@ fn legacy_global_update_table_still_loads() -> R {
 }
 
 #[test]
-fn doctor_distinguishes_broken_anthropic_login_from_missing_and_usable_keys() -> R {
+fn old_subscription_logins_are_ignored_and_a_chatgpt_model_is_an_unknown_provider() -> R {
     let env = common::TestEnv::new()?;
     let creds = env.home().join("data/plasma/credentials");
     std::fs::create_dir_all(&creds)?;
-    let row = |vars: &[(&str, &str)], ok: bool| -> R<String> {
+    for name in ["anthropic.toml", "chatgpt.toml"] {
+        std::fs::write(creds.join(name), "secret-marker = [")?;
+    }
+    let doctor = |vars: &[(&str, &str)], ok: bool| -> R<String> {
         let out = env
             .cmd()
             .arg("doctor")
@@ -59,27 +62,32 @@ fn doctor_distinguishes_broken_anthropic_login_from_missing_and_usable_keys() ->
             .envs(vars.iter().copied())
             .output()?;
         assert_eq!(out.status.success(), ok, "{out:?}");
-        let report = String::from_utf8(out.stdout)?;
-        assert!(!report.contains("secret-marker"), "{report}");
+        Ok(String::from_utf8(out.stdout)?)
+    };
+    let anthropic = |report: &str| -> R<String> {
         Ok(report
             .lines()
             .find(|line| line.trim_start().starts_with("anthropic "))
             .ok_or("missing provider row")?
             .to_owned())
     };
-    assert!(row(&[], true)?.contains("no key"));
-    std::fs::write(creds.join("anthropic.toml"), "secret-marker = [")?;
-    let broken = row(&[], false)?;
-    for expected in [
-        "anthropic.toml",
-        "invalid credential TOML",
-        "plasma login anthropic",
-    ] {
-        assert!(broken.contains(expected), "{broken}");
-    }
-    assert!(row(&[("ANTHROPIC_API_KEY", "env-key")], true)?.contains("key present"));
+    let report = doctor(&[], true)?;
+    assert!(!report.contains("secret-marker"), "{report}");
+    assert!(!report.contains("chatgpt"), "{report}");
+    assert!(anthropic(&report)?.contains("no key"), "{report}");
+    let report = doctor(&[("ANTHROPIC_API_KEY", "env-key")], true)?;
+    assert!(anthropic(&report)?.contains("key present"), "{report}");
     std::fs::write(creds.join("anthropic"), "file-key")?;
-    assert!(row(&[], true)?.contains("key present"));
+    let report = doctor(&[], true)?;
+    assert!(anthropic(&report)?.contains("key present"), "{report}");
+
+    let report = doctor(&[("PLASMA_MODEL", "chatgpt/gpt-6-astra")], false)?;
+    assert!(report.contains("unknown provider `chatgpt`"), "{report}");
+
+    plasma(&env, &["logout", "chatgpt"], &[])?;
+    assert!(!creds.join("chatgpt.toml").exists());
+    assert!(creds.join("anthropic.toml").exists());
+    assert!(creds.join("anthropic").exists());
     Ok(())
 }
 

@@ -433,34 +433,6 @@ async fn session_effects_reach_their_routes_and_answer() -> Test {
 }
 
 #[tokio::test]
-async fn an_oauth_attempt_polls_until_complete() -> Test {
-    let poll = |status: &str| {
-        json!({
-            "location": { "directory": "/work", "project": { "id": "p" } },
-            "data": { "status": status, "time": { "created": 1.0, "expires": 2.0 } }
-        })
-    };
-    let (client, recording) = backend(vec![poll("pending"), poll("complete")]);
-    let done = execute(
-        &client,
-        None,
-        Effect::AwaitOAuth {
-            integration: "copilot".to_string(),
-            attempt: "att_1".to_string(),
-        },
-    )
-    .await;
-    assert!(
-        matches!(&done, Msg::IntegrationConnected { integration } if integration == "copilot"),
-        "{done:?}"
-    );
-    let requests = recording.finish();
-    assert_eq!(requests[1].operation, "integration.oauth.status");
-    assert_eq!(requests[1].params, ["copilot", "att_1"]);
-    Ok(())
-}
-
-#[tokio::test]
 async fn cd_reaches_the_move_and_location_routes() -> Test {
     let (client, recording) = backend(vec![
         Value::Null,

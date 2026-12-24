@@ -1,6 +1,6 @@
 use std::path::{Component, Path, PathBuf};
 
-use plasma_provider::{Aspect, Auth, Tool};
+use plasma_provider::{Aspect, Tool};
 use plasma_tools::{Ctx, Error, Output};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -117,7 +117,7 @@ impl Kernel {
         let providers = self.providers();
         let cred = &self.inner.cfg.cred_dir;
         let default_for = |p: &plasma_provider::Provider| -> Option<String> {
-            if p.auth == Auth::ChatGpt || !p.has_credentials(cred) {
+            if !p.has_credentials(cred) {
                 return None;
             }
             match p.name.as_str() {
@@ -182,8 +182,7 @@ impl Kernel {
             with_extension(raw, "png")
         };
         let mut resolved = resolve_target(&ctx.root, &ctx.cwd, &initial_rel, ctx.confine_writes)?;
-        let key = plasma_provider::key(&self.inner.http, &provider, &self.inner.cfg.cred_dir)
-            .await
+        let key = plasma_provider::key(&provider, &self.inner.cfg.cred_dir)
             .map_err(|e| Error::Failed(e.to_string()))?;
         let img = tokio::select! {
             () = ctx.cancel.cancelled() => return Err(Error::Cancelled),

@@ -1025,7 +1025,6 @@ mod tests {
                 dir: tmp.path().to_string_lossy().into_owned(),
                 model: None,
                 config: None,
-                oauth: plasma_provider::OAuth::default(),
             },
         );
         let mut st = Run {

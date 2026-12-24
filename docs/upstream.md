@@ -7,6 +7,6 @@ Upstream commits are no longer merged. Treat any `upstream` remote purely as a r
 ## Key differences
 
 - **Separate namespace**: Binary, config, data paths, and environment variables all use `plasma` (`~/.plasma`, `~/.local/share/plasma`). Installed `opencode` data and `opencode.json` stay completely separate.
-- **External IDs**: Identifiers owned by outside services keep their upstream spelling (models.dev provider IDs, OAuth client IDs, and the Codex `originator`).
+- **External IDs**: Identifiers owned by outside services keep their upstream spelling (such as models.dev provider IDs).
 - **Native Anthropic wire**: Anthropic models talk directly to the Anthropic Messages API.
 - **No default hosted telemetry or backend**: Plasma makes no runtime calls to Anomaly or OpenCode endpoints. The two opt-in exceptions are the `opencode` (`https://opencode.ai/zen/v1`) and `opencode-go` (`https://opencode.ai/inference/go/openai/v1`) provider presets, which only contact `opencode.ai` if you explicitly connect them with `/connect opencode <key>`, `/connect opencode-go <key>`, or `OPENCODE_API_KEY`.

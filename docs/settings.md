@@ -182,14 +182,14 @@ Stdio memory servers work the same way with `command` and `args`. Inspect a serv
 
 ## Providers
 
-Built-in presets compiled into `plasma`: `anthropic` (Claude Pro/Max OAuth or API key), `chatgpt` (subscription OAuth), `openai`, `google` (Google account OAuth, see below, or a Gemini API key via `GEMINI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, or `GOOGLE_API_KEY`), `openrouter`, `opencode`, `opencode-go`, `deepseek`, `groq`, `mistral`, `xai`, `together`, `cerebras`, `fireworks`, `ollama` (`localhost:11434`), `lmstudio` (`localhost:1234`), and `openai-compatible` (`localhost:8000`).
+Built-in presets compiled into `plasma`: `anthropic`, `openai`, `google` (Gemini API key via `GEMINI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, or `GOOGLE_API_KEY`), `openrouter`, `opencode`, `opencode-go`, `deepseek`, `groq`, `mistral`, `xai`, `together`, `cerebras`, `fireworks`, `ollama` (`localhost:11434`), `lmstudio` (`localhost:1234`), and `openai-compatible` (`localhost:8000`).
 
 Add custom OpenAI-, Anthropic-, or Gemini-compatible gateways or override preset fields under `[providers.<name>]` in `~/.plasma/config.toml` (or interactively with `/connect custom`):
 
 ```toml
 # ~/.plasma/config.toml
 [providers.together]
-wire = "openai-chat"                    # "openai-chat", "openai-responses", "anthropic", "gemini", or "google-interactions"
+wire = "openai-chat"                    # "openai-chat", "openai-responses", "anthropic", or "gemini"
 base_url = "https://api.together.xyz/v1"
 auth = { env = "TOGETHER_API_KEY" }     # optional header = "api-key"
 headers = {}
@@ -223,7 +223,7 @@ To keep other models on chat, leave the provider on `openai-chat` and pin only C
 
 Preset overrides merge field by field; brand-new provider names require `wire` and `base_url`. Project `.plasma/config.toml` files cannot define `[providers]` so cloned repositories cannot redirect API keys.
 
-`openai-chat` providers pointing at `https://api.openai.com` automatically select `style = "openai"` (all other origins default to `"default"` unless overridden). Built-in `openai` and `chatgpt` use `openai-responses`; ChatGPT subscription calls omit `max_output_tokens`.
+`openai-chat` providers pointing at `https://api.openai.com` automatically select `style = "openai"` (all other origins default to `"default"` unless overridden). Built-in `openai` uses `openai-responses`.
 
 | Wire | Output limit field |
 | --- | --- |
@@ -232,40 +232,20 @@ Preset overrides merge field by field; brand-new provider names require `wire` a
 | `openai-responses` | `max_output_tokens` |
 | `anthropic` | `max_tokens` (always sent) |
 | `gemini` | `generationConfig.maxOutputTokens` |
-| `google-interactions` | `generation_config.max_output_tokens` |
 
 ### Reasoning levels and automatic Responses routing
 
 Effort labels (`[a-z0-9_-]`, max 32 chars; `off` aliases `none`) resolve in this order:
 
 1. `[[providers.<name>.models]]` in `~/.plasma/config.toml`.
-2. Background provider discovery cached 24 hours in `~/.local/share/plasma/discovery/<provider>.json` (OpenRouter `reasoning.supported_efforts`, ChatGPT `supported_reasoning_levels`, or LiteLLM `/model/info` auto-detected on custom hosts with a 5 s timeout). Startup loads saved discovery data, which remains usable while stale data refreshes in the background; discovery never blocks requests. Set `discovery = "litellm"` or `"none"` to override.
+2. Background provider discovery cached 24 hours in `~/.local/share/plasma/discovery/<provider>.json` (OpenRouter `reasoning.supported_efforts` or LiteLLM `/model/info` auto-detected on custom hosts with a 5 s timeout). Startup loads saved discovery data, which remains usable while stale data refreshes in the background; discovery never blocks requests. Set `discovery = "litellm"` or `"none"` to override.
 3. Built-in prefix table (GPT-5/6, o-series, gpt-oss, Claude, Gemini 2.5/3/3.1/3.8/4, Grok 4.6/4.7, DeepSeek V4). Unknown models receive no effort parameter or output cap.
 
 On non-OpenRouter `openai-chat` gateways, models matching `gpt-*`, `o1*`, `o3*`, or `o4*` (excluding `gpt-oss*`) route to `/responses` automatically so reasoning summaries work out of the box. If `/responses` returns `404`, `405`, or an unsupported-endpoint `400`, Plasma retries once on `/chat/completions` and stays on chat for the remainder of the process. Set `wire` on a model entry to pin either endpoint explicitly.
 
-Credentials resolve from the configured env var first, then `~/.local/share/plasma/credentials/<provider>` (mode `0600`, never logged). `plasma login chatgpt` / `/connect chatgpt` writes `credentials/chatgpt.toml`; `/connect <provider> <key>` saves `credentials/<provider>`; `plasma doctor` prints provider sources, wires, URLs, and credential status. When exposing providers with `plasma serve`, `PLASMA_GATEWAY_KEY` sets the gateway API key without passing `--key` on the command line (see [Gateway](serve.md)).
+Credentials resolve from the configured env var first, then `~/.local/share/plasma/credentials/<provider>` (mode `0600`, never logged). `plasma login <provider>` and `/connect <provider> <key>` save `credentials/<provider>`; `plasma logout <provider>` removes it; `plasma doctor` prints provider sources, wires, URLs, and credential status. When exposing providers with `plasma serve`, `PLASMA_GATEWAY_KEY` sets the gateway API key without passing `--key` on the command line (see [Gateway](serve.md)).
 
-### Google sign-in
-
-`google` signs in with OAuth (your Google AI Ultra plan) or a Gemini API key. A stored OAuth sign-in is used when no API key is set. With OAuth: Google sign-in with the `generative-language.peruserquota` scope, requests to `POST /v1beta/interactions:createPerUserQuota` (the Interactions API, `wire = "google-interactions"`), and a DPoP key bound to this machine for token refresh. Google only lets approved apps use the plan, so you supply your own approved `Desktop app` OAuth client (see [Use your Google AI plan in other apps](https://aistudio.google.com/docs/google-ai-plan-in-other-apps)).
-
-Getting a client, as of December 2026:
-
-1. Google runs this as a 30-day pilot through January 9, 2027, open only to the apps it lists (Amp, fx, Hermes Agent, omp, OpenClaw, OpenCode, Pi). Plasma is not on that list. Google warns that using the plan in unlisted apps "may result in permanent loss of access to this feature", so don't sign in until Google has approved your client.
-2. Google has no public application form yet. Developers ask in the [Gemini API forum](https://discuss.ai.google.dev/c/gemini-api/4).
-3. If Google approves you, create a `Desktop app` OAuth client in the [Google Cloud console](https://console.cloud.google.com/auth/clients), using the Google Cloud project Google approved, and ask Google to allow the `https://www.googleapis.com/auth/generative-language.peruserquota` scope and the `interactions:createPerUserQuota` method for it. Never reuse another app's client ID or secret.
-4. Sign in with a personal `@gmail.com` account that pays for its own Google AI Ultra plan. Workspace or Education accounts, family members on a shared plan, and Google AI Pro or Plus don't qualify. You must be 18 or older, with your age verified, and in a supported region.
-
-Then add the client:
-
-```toml
-# ~/.plasma/config.toml
-[providers.google]
-oauth = { client_id = "...apps.googleusercontent.com", client_secret = "GOCSPX-..." }
-```
-
-Then run `plasma login google` or `/connect google`, sign in in the browser (or paste the final redirect URL), and pick a model such as `google/gemini-4-hydrogen`. The sign-in, refresh token and DPoP key are saved to `credentials/google.toml` (mode `0600`); `plasma logout google` removes them. Usage counts against the plan's allowance, so it shows no cost. Errors name the cause: an allowance that ran out (with its reset time), a model not on the plan, an ineligible account, or a sign-in that needs renewing. Requests on the plan fall under Google's [Unpaid Services terms](https://ai.google.dev/gemini-api/terms#unpaid-services).
+Providers take API keys only; Plasma has no sign-in with a subscription plan. Claude Max, Ultra, and Team plans (not Pro) include monthly API credits that work with a Claude Console API key: see [API credits for subscribers](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers).
 
 ## Skills
 

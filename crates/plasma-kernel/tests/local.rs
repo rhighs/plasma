@@ -194,31 +194,21 @@ impl Harness {
             }],
             reasoning: Reasoning::default(),
         };
-        Self::boot_with_store(
-            vec![provider],
-            Some("fake/m"),
-            Default::default(),
-            bodies,
-            tune,
-            seed,
-        )
-        .await
+        Self::boot_with_store(vec![provider], Some("fake/m"), bodies, tune, seed).await
     }
 
     async fn boot(
         providers: Vec<Provider>,
         model: Option<&str>,
-        oauth: plasma_provider::OAuth,
         bodies: Bodies,
         tune: impl FnOnce(&mut Config),
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        Self::boot_with_store(providers, model, oauth, bodies, tune, |_, _| Ok(())).await
+        Self::boot_with_store(providers, model, bodies, tune, |_, _| Ok(())).await
     }
 
     async fn boot_with_store(
         providers: Vec<Provider>,
         model: Option<&str>,
-        oauth: plasma_provider::OAuth,
         bodies: Bodies,
         tune: impl FnOnce(&mut Config),
         seed: impl FnOnce(&std::path::Path, &std::path::Path) -> Test,
@@ -238,7 +228,6 @@ impl Harness {
                 dir: work.to_string_lossy().into_owned(),
                 model: model.map(Into::into),
                 config: Some(tmp.path().join("config.toml")),
-                oauth,
             },
         );
         Ok(Self {
@@ -421,14 +410,7 @@ async fn signed_reasoning_stream_matches_retained_history() -> Test {
         }],
         reasoning: Reasoning::default(),
     };
-    let h = Harness::boot(
-        vec![provider],
-        Some("fake/m"),
-        Default::default(),
-        bodies,
-        |_| {},
-    )
-    .await?;
+    let h = Harness::boot(vec![provider], Some("fake/m"), bodies, |_| {}).await?;
 
     let result = AssertUnwindSafe(assert_reasoning_stream_matches_retained_history(
         &h,
@@ -831,6 +813,72 @@ async fn interrupt_during_provider_retry_backoff_finalizes_once() -> Test {
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_saved_with_the_removed_chatgpt_provider_opens_and_takes_another_model() -> Test {
+    use plasma_protocol::Error;
+
+    const SID: &str = "ses_old_chatgpt";
+    let h = Harness::start_seeded(
+        vec![text(&["hello again"])],
+        |_| {},
+        |data, work| {
+            plasma_store::Store::open(data)?.append(vec![plasma_store::NewEvent {
+                id: "old-chatgpt-session-created".into(),
+                aggregate_id: SID.into(),
+                kind: plasma_store::kind::SESSION_CREATED.into(),
+                version: 1,
+                data: json!({"title": "Old", "directory": work, "model": "chatgpt/gpt-6-astra#high"}),
+            }])?;
+            Ok(())
+        },
+    )
+    .await?;
+    let model = h.client.session(SID).await?.model.ok_or("no saved model")?;
+    assert_eq!(model.provider_id, "chatgpt");
+
+    let refused = h
+        .prompt(SID, "p1", "hi")
+        .await
+        .err()
+        .ok_or("expected a rejection")?;
+    assert!(
+        matches!(refused.downcast_ref::<Error>(), Some(Error::Rejected { status: 400, message })
+            if message.starts_with("unknown provider `chatgpt`")),
+        "{refused:?}"
+    );
+
+    h.client
+        .select_model(&plasma_protocol::ModelSelectionUpdate {
+            session_id: Some(SID.into()),
+            model: Some(ModelRef {
+                id: "m".into(),
+                provider_id: "fake".into(),
+                variant: None,
+            }),
+            effort: None,
+        })
+        .await?;
+    let mut ev = h.events().await?;
+    h.prompt(SID, "p2", "hi").await?;
+    until(&mut ev, "session.execution.succeeded").await?;
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_default_model_of_an_unknown_provider_is_not_offered() -> Test {
+    let h = Harness::boot(
+        vec![],
+        Some("chatgpt/gpt-6-astra"),
+        Bodies::default(),
+        |_| {},
+    )
+    .await?;
+    assert!(h.client.models(None).await?.is_empty());
+    h.shutdown().await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn prompt_preflight_rejects_unknown_session_and_model_provider() -> Test {
     use plasma_protocol::Error;
@@ -844,7 +892,6 @@ async fn prompt_preflight_rejects_unknown_session_and_model_provider() -> Test {
     let h = Harness::boot_with_store(
         vec![],
         Some(DEFAULT_MODEL),
-        Default::default(),
         Bodies::default(),
         |_| {},
         |data, work| {
@@ -992,7 +1039,6 @@ async fn parallel_tools(interrupt: bool) -> Test {
     let h = Harness::boot(
         vec![provider("slow", url), provider("fast", fast)],
         Some("slow/m"),
-        Default::default(),
         bodies,
         |_| {},
     )
@@ -1357,14 +1403,7 @@ async fn model_listing_refreshes_when_a_gateway_adds_a_model() -> Test {
         models: Vec::new(),
         reasoning: Reasoning::default(),
     };
-    let h = Harness::boot(
-        vec![provider],
-        None,
-        Default::default(),
-        Bodies::default(),
-        |_| {},
-    )
-    .await?;
+    let h = Harness::boot(vec![provider], None, Bodies::default(), |_| {}).await?;
     assert_eq!(h.client.models(None).await?.len(), 1);
     ids.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1599,64 +1638,6 @@ async fn json_server(path: &str, body: Value) -> std::io::Result<String> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn chatgpt_logs_in_through_the_browser_callback() -> Test {
-    let chatgpt = plasma_provider::builtins()
-        .into_iter()
-        .find(|c| c.auth == Auth::ChatGpt)
-        .ok_or("no chatgpt provider")?;
-    let port = TcpListener::bind("127.0.0.1:0").await?.local_addr()?.port();
-    let token = json!({ "access_token": "acc", "refresh_token": "ref", "expires_in": 3600 });
-    let oauth = plasma_provider::OAuth {
-        token_url: json_server("/oauth/token", token).await?,
-        redirect: format!("http://localhost:{port}/auth/callback"),
-        ..plasma_provider::OAuth::default()
-    };
-    let h = Harness::boot(
-        vec![chatgpt.clone()],
-        None,
-        oauth,
-        Bodies::default(),
-        |_| {},
-    )
-    .await?;
-    let (client, id) = (&h.client, chatgpt.name.as_str());
-
-    let list = client.integrations(None).await?;
-    assert_eq!(list.len(), 2, "chatgpt and custom");
-    assert_eq!(list[0].id, id);
-    assert!(list[0].connections.is_empty());
-    let method = list[0].methods[0].id.clone().ok_or("no method id")?;
-
-    let attempt = client.connect_oauth(None, id, &method).await?;
-    assert_eq!(attempt.mode, "code");
-    let state = attempt
-        .url
-        .split("state=")
-        .nth(1)
-        .and_then(|s| s.split('&').next())
-        .ok_or("no state")?;
-    let redirect = format!("http://127.0.0.1:{port}/auth/callback?code=c&state={state}");
-    let http = reqwest::Client::new();
-    eventually("the browser callback", || async {
-        Ok(http.get(&redirect).send().await.is_ok())
-    })
-    .await?;
-    eventually("the attempt to complete", || async {
-        Ok(client
-            .oauth_status(None, id, &attempt.attempt_id)
-            .await?
-            .status
-            == "complete")
-    })
-    .await?;
-    assert_eq!(client.integrations(None).await?[0].connections.len(), 1);
-
-    assert!(h.tmp.path().join("creds/chatgpt.toml").is_file());
-    h.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_key_or_a_custom_provider_logs_in_and_lists_its_models() -> Test {
     let base = json_server("/v1", json!({ "data": [{ "id": "m1" }] })).await?;
     let provider = |name: &str, auth: Auth| Provider {
@@ -1676,14 +1657,7 @@ async fn a_key_or_a_custom_provider_logs_in_and_lists_its_models() -> Test {
         },
     );
     let providers = vec![keyed, provider("local", Auth::None)];
-    let h = Harness::boot(
-        providers,
-        None,
-        Default::default(),
-        Bodies::default(),
-        |_| {},
-    )
-    .await?;
+    let h = Harness::boot(providers, None, Bodies::default(), |_| {}).await?;
     let creds = h.tmp.path().join("creds");
     let client = &h.client;
     let slugs = || async {
@@ -1842,96 +1816,29 @@ auth = { env = "CORP_API_KEY", header = "x-api-key" }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn anthropic_supports_oauth_and_api_key_switching() -> Test {
-    let token_url = json_server(
-        "/v1/oauth/token",
-        json!({ "access_token": "sk-ant-oat-acc", "refresh_token": "ref-1", "expires_in": 3600 }),
-    )
-    .await?;
-    let anthropic = plasma_provider::builtins()
+async fn anthropic_and_google_offer_only_an_api_key() -> Test {
+    let presets = plasma_provider::builtins()
         .into_iter()
-        .find(|p| p.name == "anthropic")
-        .ok_or("missing anthropic preset")?;
-    let opencode = plasma_provider::builtins()
-        .into_iter()
-        .find(|p| p.name == "opencode")
-        .ok_or("missing opencode preset")?;
-    let tmp = tempfile::tempdir()?;
-    let work = tmp.path().join("work");
-    std::fs::create_dir_all(&work)?;
-    let cfg = Config::new(vec![anthropic, opencode], tmp.path().join("creds"));
-    let kernel = Kernel::open(&tmp.path().join("data"), cfg)?;
-    let local = Local::with_anthropic_oauth(
-        kernel.clone(),
-        Opts {
-            dir: work.to_string_lossy().into_owned(),
-            model: None,
-            config: Some(tmp.path().join("config.toml")),
-            oauth: Default::default(),
-        },
-        plasma_provider::OAuth {
-            token_url,
-            ..plasma_provider::OAuth::anthropic()
-        },
-    );
-    let client = local.client();
-
-    let list = client.integrations(None).await?;
-    let ant = list
+        .filter(|p| ["anthropic", "google"].contains(&p.name.as_str()))
+        .collect();
+    let h = Harness::boot(presets, None, Bodies::default(), |_| {}).await?;
+    let list = h.client.integrations(None).await?;
+    let kinds: Vec<(&str, Vec<&str>)> = list
         .iter()
-        .find(|i| i.id == "anthropic")
-        .ok_or("no anthropic integration")?;
-    let method_kinds: Vec<&str> = ant.methods.iter().map(|m| m.kind.as_str()).collect();
-    assert_eq!(method_kinds, ["oauth", "key"]);
-    assert!(ant.connections.is_empty());
-
-    let method_id = ant.methods[0].id.clone().ok_or("no oauth method id")?;
-    let attempt = client.connect_oauth(None, "anthropic", &method_id).await?;
-    assert_eq!(attempt.mode, "code");
-    assert!(!attempt.instructions.is_empty());
-    let state = attempt
-        .url
-        .split("state=")
-        .nth(1)
-        .and_then(|s| s.split('&').next())
-        .ok_or("no state")?;
-    client
-        .complete_oauth(
-            None,
-            "anthropic",
-            &attempt.attempt_id,
-            Some(&format!("code123#{state}")),
-        )
-        .await?;
+        .map(|i| {
+            let kinds = i.methods.iter().map(|m| m.kind.as_str()).collect();
+            (i.id.as_str(), kinds)
+        })
+        .collect();
     assert_eq!(
-        client
-            .oauth_status(None, "anthropic", &attempt.attempt_id)
-            .await?
-            .status,
-        "complete"
+        kinds,
+        [
+            ("anthropic", vec!["key"]),
+            ("google", vec!["key"]),
+            ("custom", vec!["custom"]),
+        ]
     );
-    assert!(tmp.path().join("creds/anthropic.toml").is_file());
-    let list = client.integrations(None).await?;
-    let ant = list
-        .iter()
-        .find(|i| i.id == "anthropic")
-        .ok_or("no anthropic integration")?;
-    assert_eq!(ant.connections.len(), 1);
-
-    client
-        .connect_key(None, "anthropic", "sk-ant-api03-test")
-        .await?;
-    assert!(tmp.path().join("creds/anthropic").is_file());
-    assert!(!tmp.path().join("creds/anthropic.toml").exists());
-
-    client.connect_key(None, "opencode", "oc-key-1").await?;
-    assert_eq!(
-        std::fs::read_to_string(tmp.path().join("creds/opencode"))?,
-        "oc-key-1"
-    );
-
-    drop(local);
-    kernel.shutdown().await;
+    h.shutdown().await;
     Ok(())
 }
 
@@ -2885,7 +2792,6 @@ async fn resource_settings_persist_validate_and_emit_live_updates() -> Test {
             dir: h.work.display().to_string(),
             model: None,
             config: Some(cfg_path.clone()),
-            oauth: plasma_provider::OAuth::default(),
         },
     );
     let client = local.client();
@@ -2948,7 +2854,6 @@ async fn resource_settings_persist_validate_and_emit_live_updates() -> Test {
             dir: h.work.display().to_string(),
             model: None,
             config: None,
-            oauth: plasma_provider::OAuth::default(),
         },
     );
     let session_saved = session_only_local

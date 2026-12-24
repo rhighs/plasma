@@ -1072,7 +1072,6 @@ pub struct AppState {
     pub keybinds: BTreeMap<String, String>,
     pub model_selection: Option<plasma_protocol::ModelSelection>,
     pub model_retry: Option<String>,
-    pub oauth: Option<OAuthCode>,
     pub manage: crate::manage::Manage,
     pub stop_ask: Option<StopAsk>,
     pub system_stats: Option<(String, crate::footer::SystemStats, f64)>,
@@ -1085,13 +1084,6 @@ pub struct AppState {
 pub struct StopAsk {
     pub tasks: Vec<String>,
     pub label: String,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct OAuthCode {
-    pub integration: String,
-    pub attempt: String,
-    pub expires: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]

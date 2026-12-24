@@ -137,14 +137,10 @@ pub fn view_in(
                 plasma_tui_core::manage::Kind::SubagentRows => "edit subagent rows".to_string(),
                 plasma_tui_core::manage::Kind::McpAdd => "add mcp server".to_string(),
                 plasma_tui_core::manage::Kind::McpEdit => "edit mcp server".to_string(),
-                plasma_tui_core::manage::Kind::ConnectKey { integration }
-                | plasma_tui_core::manage::Kind::ConnectChoice { integration, .. } => {
+                plasma_tui_core::manage::Kind::ConnectKey { integration } => {
                     format!("connect {integration}")
                 }
                 plasma_tui_core::manage::Kind::ConnectCustom => "add custom provider".to_string(),
-                plasma_tui_core::manage::Kind::ConnectOAuthCode { integration, .. } => {
-                    format!("{integration} authorization code")
-                }
             },
             None => "form".to_string(),
         },

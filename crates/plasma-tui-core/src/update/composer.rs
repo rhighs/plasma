@@ -25,6 +25,9 @@ pub(super) fn session_create_failed(
         editor.replace_range(0, 0, &format!("{text}\n"));
         editor.set_cursor(editor.text().chars().count());
     }
+    if let Some(effects) = ask_for_model(state, message, None) {
+        return effects;
+    }
     state.set_notice(Notice::error(format!(
         "could not create a session: {message}"
     )));
@@ -481,19 +484,26 @@ pub(super) fn reject_prompt(state: &mut AppState, client_id: &str, reason: &str)
         entry.files,
         entry.prompt_id,
     );
-    if !reason.contains("no model selected") {
-        return Vec::new();
-    }
+    ask_for_model(state, reason, Some(rejection)).unwrap_or_default()
+}
+
+fn ask_for_model(state: &mut AppState, reason: &str, retry: Option<String>) -> Option<Vec<Effect>> {
+    let notice = if reason.contains("no model selected") {
+        "no model: /models"
+    } else if reason.contains("unknown provider `") {
+        "unknown provider: /models"
+    } else {
+        return None;
+    };
     if state.catalog.models.loaded && !state.catalog.models.items.iter().any(|m| m.enabled) {
         state.set_notice(Notice::error(
-            "no provider is connected: /connect chatgpt, or /connect <provider> <key>, then retry"
-                .to_string(),
+            "no provider is connected: /connect <provider> <key>, then retry".to_string(),
         ));
-        return Vec::new();
+        return Some(Vec::new());
     }
-    state.model_retry = Some(rejection);
-    state.set_notice(Notice::info("no model: /models".to_string()));
-    super::overlay::push_overlay(state, Overlay::Models)
+    state.model_retry = retry;
+    state.set_notice(Notice::info(notice.to_string()));
+    Some(super::overlay::push_overlay(state, Overlay::Models))
 }
 
 pub(super) fn retry_prompt(state: &mut AppState, rejection_id: &str) -> Vec<Effect> {

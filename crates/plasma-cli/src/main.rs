@@ -1,4 +1,4 @@
-use std::io::{IsTerminal, Write};
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -8,7 +8,6 @@ use plasma_kernel::local::{Local, Opts};
 use plasma_kernel::{Buffer, Kernel, Provider as SearchProvider, Search, Web};
 use plasma_provider::{Effort, Provider};
 use serde::Deserialize;
-use tokio::io::{AsyncBufReadExt, BufReader};
 
 mod acp;
 mod diagnostics;
@@ -57,7 +56,7 @@ fn main() -> ExitCode {
             Some("ask") => run::ask(&args[1..]).await,
             Some("acp") => acp::exec(&args[1..]).await,
             Some("serve") => serve::exec(&args[1..]).await,
-            Some("login") => login(&args[1..]).await,
+            Some("login") => login(&args[1..]),
             Some("logout") => logout(&args[1..]),
             Some("doctor") => {
                 if let Some(extra) = args.get(1) {
@@ -950,7 +949,6 @@ fn start_with_recovery(l: &Loaded, recover: bool) -> Result<Running, String> {
             dir: l.dir.clone(),
             model: l.model.clone(),
             config: Some(l.paths.file()),
-            oauth: plasma_provider::OAuth::default(),
         },
     );
     Ok(Running { kernel, local })
@@ -987,182 +985,16 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn parse_login_args(args: &[String]) -> Result<(&str, bool), String> {
-    const LOGIN_USAGE: &str = "usage: plasma login <provider> [--key]";
-    match args {
-        [] => Err(LOGIN_USAGE.into()),
-        [flag] if flag == "--key" => Err(format!("missing provider; {LOGIN_USAGE}")),
-        [flag] if flag.starts_with('-') => Err(format!("unknown argument `{flag}`; {LOGIN_USAGE}")),
-        [p] => Ok((p.as_str(), false)),
-        [p, flag] | [flag, p] if flag == "--key" && !p.starts_with('-') => Ok((p.as_str(), true)),
-        [flag, p, extra, ..] if flag == "--key" && !p.starts_with('-') => {
-            Err(format!("unknown argument `{extra}`; {LOGIN_USAGE}"))
-        }
-        [flag, other, ..] if flag == "--key" => {
-            Err(format!("unknown argument `{other}`; {LOGIN_USAGE}"))
-        }
-        [first, ..] if first.starts_with('-') => {
-            Err(format!("unknown argument `{first}`; {LOGIN_USAGE}"))
-        }
-        [_, flag, extra, ..] if flag == "--key" => {
-            Err(format!("unknown argument `{extra}`; {LOGIN_USAGE}"))
-        }
-        [_, extra, ..] => Err(format!("unknown argument `{extra}`; {LOGIN_USAGE}")),
-    }
-}
-
-async fn login(args: &[String]) -> Result<u8, String> {
-    let (provider, force_key) = parse_login_args(args)?;
-    if provider == "anthropic" && !force_key {
-        let paths = Paths::get()?;
-        let oauth = plasma_provider::OAuth::anthropic();
-        let login = plasma_provider::anthropic_login_url(&oauth).map_err(|e| e.to_string())?;
-        println!(
-            "Open this URL to sign in with Claude, then paste the code shown on the callback page:\n\n  {}\n",
-            login.url
-        );
-        plasma_kernel::open_url(&login.url);
-        let tty = std::io::stdin().is_terminal();
-        if tty {
-            eprint!("Code: ");
-            let _ = std::io::stderr().flush();
-        }
-        let mut line = String::new();
-        let mut stdin = BufReader::new(tokio::io::stdin());
-        let n = stdin
-            .read_line(&mut line)
-            .await
-            .map_err(|e| e.to_string())?;
-        if n == 0 {
-            if tty {
-                eprintln!();
-            }
-            return Ok(1);
-        }
-        let input = line.trim();
-        if input.is_empty() && tty {
-            return Ok(1);
-        }
-        let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
-        plasma_provider::complete_anthropic_login(&http, &oauth, &login, input, &paths.creds())
-            .await
-            .map_err(|e| e.to_string())?;
-        println!("Logged in to anthropic. Use model anthropic/<model>.");
-        return Ok(0);
-    }
-    if !force_key
-        && let Ok(l) = load()
-        && let Some(spec) = l.providers.iter().find(|p| p.name == provider)
-        && matches!(spec.auth, plasma_provider::Auth::Google { .. })
-    {
-        return login_google(spec, &l.paths.creds()).await;
-    }
-    if provider != "chatgpt" || force_key {
-        return login_key(provider);
-    }
-    let paths = Paths::get()?;
-    let oauth = plasma_provider::OAuth::default();
-    let login = plasma_provider::login_url(&oauth).map_err(|e| e.to_string())?;
-    println!(
-        "Open this URL to log in, or paste the redirect URL here:\n\n  {}\n",
-        login.url
-    );
-    plasma_kernel::open_url(&login.url);
-    let mut stdin = BufReader::new(tokio::io::stdin());
-    let read_pasted = async {
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match stdin.read_line(&mut line).await {
-                Ok(0) => return std::future::pending::<Result<String, String>>().await,
-                Ok(_) => {
-                    let trimmed = line.trim();
-                    if !trimmed.is_empty() {
-                        return Ok(trimmed.to_owned());
-                    }
-                }
-                Err(e) => return Err(e.to_string()),
-            }
-        }
+fn login(args: &[String]) -> Result<u8, String> {
+    let [provider] = args else {
+        return Err("usage: plasma login <provider>".into());
     };
-    let input = tokio::select! {
-        r = plasma_provider::callback(&oauth, &login) => r.map_err(|e| e.to_string())?,
-        r = read_pasted => r?,
-    };
-    let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
-    let cred = plasma_provider::complete_login(&http, &oauth, &login, &input, &paths.creds())
-        .await
-        .map_err(|e| e.to_string())?;
-    println!(
-        "Logged in{}. Use model chatgpt/<model>.",
-        cred.account()
-            .map(|a| format!(" as {a}"))
-            .unwrap_or_default()
-    );
-    Ok(0)
-}
-
-async fn login_google(
-    spec: &plasma_provider::Provider,
-    creds: &std::path::Path,
-) -> Result<u8, String> {
-    let client = plasma_provider::google_client(spec).map_err(|e| e.to_string())?;
-    let oauth = plasma_provider::OAuth::google().map_err(|e| e.to_string())?;
-    let login = plasma_provider::google_login_url(&oauth, &client).map_err(|e| e.to_string())?;
-    println!(
-        "{}\n\nOpen this URL to sign in with Google, or paste the redirect URL here:\n\n  {}\n",
-        plasma_provider::GOOGLE_TERMS_NOTICE,
-        login.url
-    );
-    plasma_kernel::open_url(&login.url);
-    let mut stdin = BufReader::new(tokio::io::stdin());
-    let read_pasted = async {
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match stdin.read_line(&mut line).await {
-                Ok(0) => return std::future::pending::<Result<String, String>>().await,
-                Ok(_) if !line.trim().is_empty() => return Ok(line.trim().to_owned()),
-                Ok(_) => {}
-                Err(e) => return Err(e.to_string()),
-            }
-        }
-    };
-    let input = tokio::select! {
-        r = plasma_provider::callback(&oauth, &login) => r.map_err(|e| e.to_string())?,
-        r = read_pasted => r?,
-    };
-    let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
-    let cred = plasma_provider::complete_google_login(
-        &http, &oauth, &client, &login, &input, creds, &spec.name,
-    )
-    .await
-    .map_err(|e| e.to_string())?;
-    println!(
-        "Logged in{}. Next: plasma --model {}/gemini-4-hydrogen",
-        cred.account()
-            .map(|a| format!(" as {a}"))
-            .unwrap_or_default(),
-        spec.name
-    );
-    Ok(0)
-}
-
-fn login_key(provider: &str) -> Result<u8, String> {
     let l = load()?;
-    let Some(spec) = l.providers.iter().find(|p| p.name == provider) else {
+    let Some(spec) = l.providers.iter().find(|p| p.name == *provider) else {
         return Err(format!("no provider named {provider}"));
     };
-    match spec.auth {
-        plasma_provider::Auth::Key { .. }
-        | plasma_provider::Auth::Anthropic
-        | plasma_provider::Auth::Google { .. } => {}
-        plasma_provider::Auth::ChatGpt => {
-            return Err("chatgpt uses OAuth; run `plasma login chatgpt` without --key".into());
-        }
-        plasma_provider::Auth::None => {
-            return Err(format!("{provider} does not use an API key"));
-        }
+    if spec.auth == plasma_provider::Auth::None {
+        return Err(format!("{provider} does not use an API key"));
     }
     let Some(key) = secret::read_secret(&format!("{provider} API key: "))? else {
         return Ok(1);
@@ -1247,25 +1079,16 @@ async fn doctor() -> Result<u8, String> {
     }
     let mcp_ok = mcp_status(&l).await?;
     println!("{}", p.bold("providers:"));
-    let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
-    let mut auth_err = false;
     for c in &l.providers {
         let source = if l.configured_providers.contains(&c.name) {
             "config"
         } else {
             "preset"
         };
-        let auth = match plasma_provider::key(&http, c, &l.paths.creds()).await {
+        let auth = match plasma_provider::key(c, &l.paths.creds()) {
             Ok(Some(_)) => p.green("key present"),
             Ok(None) => p.dim("no key needed"),
-            Err(plasma_provider::Error::MissingKey { .. }) => p.yellow("no key"),
-            Err(plasma_provider::Error::Auth(msg)) if msg.ends_with("is not logged in") => {
-                p.yellow("not logged in")
-            }
-            Err(e) => {
-                auth_err = true;
-                p.red(&format!("auth error: {e}"))
-            }
+            Err(_) => p.yellow("no key"),
         };
         println!(
             "  {} {} {} {} {auth} {}",
@@ -1280,7 +1103,7 @@ async fn doctor() -> Result<u8, String> {
         );
     }
     effort_status(&l, model.as_ref().ok().and_then(|m| m.as_deref())).await;
-    Ok(u8::from(!mcp_ok || model.is_err() || auth_err))
+    Ok(u8::from(!mcp_ok || model.is_err()))
 }
 
 async fn effort_status(l: &Loaded, model: Option<&str>) {
@@ -1295,7 +1118,7 @@ async fn effort_status(l: &Loaded, model: Option<&str>) {
     let Some(provider) = l.providers.iter().find(|c| c.name == name) else {
         return;
     };
-    if let Ok(key) = plasma_provider::key(&http, provider, &l.paths.creds()).await {
+    if let Ok(key) = plasma_provider::key(provider, &l.paths.creds()) {
         let _ = tokio::time::timeout(
             Duration::from_secs(5),
             plasma_provider::discover(&http, provider, key.as_ref(), None),
@@ -1485,38 +1308,6 @@ mod config_tests {
         assert!(!loaded.skills.enabled);
         assert!(!loaded.skills.model);
         Ok(())
-    }
-
-    #[test]
-    fn parse_login_args_accepts_both_key_positions_and_rejects_flag_as_provider() {
-        let a = |xs: &[&str]| xs.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-        assert_eq!(
-            super::parse_login_args(&a(&["openai"])),
-            Ok(("openai", false))
-        );
-        assert_eq!(
-            super::parse_login_args(&a(&["anthropic", "--key"])),
-            Ok(("anthropic", true))
-        );
-        assert_eq!(
-            super::parse_login_args(&a(&["--key", "anthropic"])),
-            Ok(("anthropic", true))
-        );
-        assert!(super::parse_login_args(&a(&[])).is_err());
-        let bare = super::parse_login_args(&a(&["--key"])).unwrap_err();
-        assert!(bare.contains("missing provider"), "{bare}");
-        for bad in [
-            &["--bogus"][..],
-            &["--bogus", "openai"],
-            &["openai", "--bogus"],
-            &["--key", "--key"],
-            &["--key", "--bogus"],
-            &["--key", "openai", "extra"],
-            &["openai", "--key", "extra"],
-        ] {
-            let err = super::parse_login_args(&a(bad)).unwrap_err();
-            assert!(err.contains("unknown argument"), "{bad:?}: {err}");
-        }
     }
 
     #[test]

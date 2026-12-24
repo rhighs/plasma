@@ -600,7 +600,6 @@ async fn launch(
             dir: directory.clone(),
             model,
             config: None,
-            oauth: plasma_provider::OAuth::default(),
         },
     );
     let args = plasma_tui::wiring::LaunchArgs {

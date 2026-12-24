@@ -4,12 +4,11 @@ use std::time::Duration;
 use futures_util::stream::{self, StreamExt};
 use serde_json::{Value, json};
 
-use crate::effort::{self, Levels, Source, Think};
+use crate::effort::{self, Levels};
 use crate::error::Error;
-use crate::provider::{Auth, Key, Price, Provider, Wire};
+use crate::provider::{Key, Price, Provider, Wire};
 use crate::stream::{
-    AnthropicEndpoint, anthropic_headers, authorize, endpoint_url, endpoint_url_with_query,
-    read_capped_text, root_url,
+    anthropic_headers, authorize, endpoint_url, endpoint_url_with_query, read_capped_text, root_url,
 };
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -81,12 +80,7 @@ async fn fetch(
     let get = |url: String| async move {
         let rb = http.get(url).timeout(REQUEST_TIMEOUT);
         let rb = if provider.wire == Wire::Anthropic {
-            authorize(
-                anthropic_headers(rb, host, key, AnthropicEndpoint::Models),
-                provider,
-                key,
-                provider.wire,
-            )
+            authorize(anthropic_headers(rb, host), provider, key, provider.wire)
         } else {
             authorize(rb, provider, key, provider.wire)
         };
@@ -102,28 +96,6 @@ async fn fetch(
         Ok::<Value, Error>(res.json().await?)
     };
     let mut out = match host {
-        _ if key.is_some_and(Key::is_google_oauth) || provider.wire == Wire::GoogleInteractions => {
-            google_oauth_models()
-        }
-        _ if provider.auth == Auth::ChatGpt => {
-            let v = get(endpoint_url_with_query(
-                base,
-                "/models",
-                &[("client_version", "99.0.0")],
-            ))
-            .await?;
-            let mut all: Vec<&Value> = list(&v, "models")
-                .filter(|m| m["visibility"].as_str().is_none_or(|s| s == "list"))
-                .collect();
-            all.sort_by_key(|m| m["priority"].as_i64().unwrap_or(i64::MAX));
-            all.into_iter()
-                .filter_map(|m| {
-                    let mut l = listed(&m["slug"], &m["context_window"], &Value::Null)?;
-                    l.levels = effort::codex(m);
-                    Some(l)
-                })
-                .collect()
-        }
         "openrouter.ai" => {
             let (mut out, mut offset) = (Vec::new(), 0usize);
             for _ in 0..MAX_PAGES {
@@ -230,9 +202,6 @@ async fn fetch(
                     Wire::OpenaiResponses => m["api"].is_null() || !m["api"]["responses"].is_null(),
                     Wire::Anthropic => m["api"].is_null() || !m["api"]["messages"].is_null(),
                     Wire::Gemini => m["api"].is_null() || !m["api"]["gemini"].is_null(),
-                    Wire::GoogleInteractions => {
-                        m["api"].is_null() || !m["api"]["google-interactions"].is_null()
-                    }
                 }
         })
         .filter_map(|m| listed(&m["id"], &m["limit"]["context"], &m["limit"]["output"]))
@@ -435,44 +404,6 @@ fn openrouter_price(v: &Value) -> Option<Price> {
         cache_read: per_million("input_cache_read").unwrap_or_default(),
         cache_write: per_million("input_cache_write").unwrap_or_default(),
     })
-}
-
-fn google_oauth_models() -> Vec<Listed> {
-    const MODELS: &[(&str, &[&str], &str)] = &[
-        (
-            "gemini-4-hydrogen",
-            &["low", "medium", "high", "xhigh"],
-            "high",
-        ),
-        ("gemini-4-neon", &["low", "medium", "high", "xhigh"], "high"),
-        ("gemini-4-carbon", &["low", "medium", "high"], "medium"),
-        (
-            "gemini-3.5-flash-lite",
-            &["minimal", "low", "medium", "high"],
-            "minimal",
-        ),
-        (
-            "gemini-flash-lite-latest",
-            &["minimal", "low", "medium", "high"],
-            "minimal",
-        ),
-    ];
-    MODELS
-        .iter()
-        .map(|(id, efforts, default)| Listed {
-            id: (*id).to_owned(),
-            context: Some(1_048_576),
-            output: Some(65_536),
-            levels: Some(Levels {
-                efforts: efforts.iter().filter_map(|l| l.parse().ok()).collect(),
-                default: default.parse().ok(),
-                mandatory: true,
-                think: Some(Think::Adaptive),
-                source: Source::Api,
-            }),
-            price: None,
-        })
-        .collect()
 }
 
 fn gemini_chat_id(id: &str) -> bool {

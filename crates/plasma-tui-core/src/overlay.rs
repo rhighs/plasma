@@ -1077,7 +1077,6 @@ pub fn integration_rows(state: &AppState) -> Vec<Row> {
                 .methods
                 .iter()
                 .map(|method| match method.kind.as_str() {
-                    "oauth" => "oauth",
                     "command" => "login command",
                     "key" => "api key",
                     "custom" => "base url and key",

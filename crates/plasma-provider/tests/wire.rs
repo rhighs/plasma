@@ -90,7 +90,6 @@ fn fixture_for(wire: Wire) -> &'static str {
     match wire {
         Wire::Anthropic => "anthropic.sse",
         Wire::Gemini => "gemini.sse",
-        Wire::GoogleInteractions => "google_interactions.sse",
         Wire::OpenaiChat => "openai_chat.sse",
         Wire::OpenaiResponses => "openai_responses.sse",
     }
@@ -198,24 +197,6 @@ async fn tool_result_images_reach_every_wire() -> Test {
         json!({ "role": "user", "parts": [{ "text": "next" }] })
     );
 
-    let body = sent(Wire::GoogleInteractions, &req).await?;
-    let steps = body["input"].as_array().ok_or("input")?;
-    let fr = steps
-        .iter()
-        .position(|s| s["type"] == "function_result")
-        .ok_or("function_result")?;
-    assert_eq!(
-        steps[fr + 1],
-        json!({
-            "type": "user_input",
-            "content": [
-                { "type": "image", "data": "iVBORw0K", "mime_type": "image/png" },
-                { "type": "text", "text": "next" },
-            ],
-        }),
-        "{body}"
-    );
-    assert_eq!(steps.len(), fr + 2, "{body}");
     Ok(())
 }
 
@@ -409,92 +390,8 @@ async fn missing_usage_is_not_a_reported_zero() -> Test {
 async fn every_wire_yields_the_same_deltas() -> Test {
     let (c, _) = run(Wire::OpenaiChat, fixture_for(Wire::OpenaiChat)).await?;
     let (r, _) = run(Wire::OpenaiResponses, fixture_for(Wire::OpenaiResponses)).await?;
-    let (g, _) = run(
-        Wire::GoogleInteractions,
-        fixture_for(Wire::GoogleInteractions),
-    )
-    .await?;
     assert_eq!(ok(c)?, expected());
     assert_eq!(ok(r)?, expected());
-    assert_eq!(ok(g)?, expected());
-    Ok(())
-}
-
-#[tokio::test]
-async fn google_interactions_sends_steps_to_the_per_user_quota_endpoint() -> Test {
-    let req = ModelRequest {
-        effort: Some(Effort::HIGH),
-        ..request()
-    };
-    let (_, raw) = replay(
-        Wire::GoogleInteractions,
-        fixture(fixture_for(Wire::GoogleInteractions))?,
-        &req,
-    )
-    .await?;
-    assert!(
-        raw.starts_with("POST /v1/interactions:createPerUserQuota "),
-        "{raw}"
-    );
-    let body: Value = serde_json::from_str(raw.split("\r\n\r\n").nth(1).ok_or("no body")?)?;
-    assert_eq!(body["model"], "m");
-    assert_eq!(body["store"], false);
-    assert_eq!(body["system_instruction"], "be brief");
-    assert_eq!(body["generation_config"]["thinking_level"], "high");
-    assert_eq!(body["tools"][0]["type"], "function");
-    let kinds: Vec<&str> = body["input"]
-        .as_array()
-        .ok_or("no input")?
-        .iter()
-        .filter_map(|s| s["type"].as_str())
-        .collect();
-    assert_eq!(
-        kinds,
-        [
-            "user_input",
-            "model_output",
-            "thought",
-            "function_call",
-            "function_result",
-            "user_input"
-        ]
-    );
-    assert_eq!(body["input"][4]["name"], "read");
-    assert_eq!(body["input"][4]["call_id"], "c0");
-    Ok(())
-}
-
-#[tokio::test]
-async fn google_interactions_explains_plan_errors() -> Test {
-    let quota = r#"{"error":{"code":429,"message":"You have reached your monthly Google AI Ultra allowance.","status":"RESOURCE_EXHAUSTED"}}"#;
-    for (status, body, want, retry) in [
-        (429, quota, "ai.dev/connect", false),
-        (
-            401,
-            r#"{"error":{"message":"bad token"}}"#,
-            "plasma login google",
-            false,
-        ),
-        (
-            403,
-            r#"{"error":{"message":"denied"}}"#,
-            "eligible Google AI Ultra plan",
-            false,
-        ),
-    ] {
-        let head = format!(
-            "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        let (url, _server) = serve(&head, Vec::new(), Duration::ZERO).await?;
-        let provider = provider(Wire::GoogleInteractions, &format!("{url}/v1"));
-        let err = match stream(&http_client()?, &provider, None, &request(), IDLE).await {
-            Err(e) => e,
-            Ok(_) => return Err("expected an HTTP error".into()),
-        };
-        assert!(err.to_string().contains(want), "{status}: {err}");
-        assert_eq!(err.retryable(), retry, "{status}: {err}");
-    }
     Ok(())
 }
 
@@ -550,56 +447,6 @@ async fn gemini_quota_429s_are_plan_limits_and_rate_429s_wait_for_retry_delay() 
         matches!(err, Error::Http { status: 429, retry_after: Some(d), .. } if d == Duration::from_secs(2)),
         "{err}"
     );
-    Ok(())
-}
-
-#[tokio::test]
-async fn subscription_plan_limits_are_not_retried_and_say_when_they_reset() -> Test {
-    let chatgpt = r#"{"error":{"type":"usage_limit_reached","message":"The usage limit has been reached","plan_type":"plus","resets_in_seconds":5400}}"#;
-    let reset_at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)?
-        .as_secs()
-        + 2 * 86_400
-        + 3 * 3600
-        + 30;
-    let cases = [
-        (
-            Wire::OpenaiResponses,
-            String::new(),
-            chatgpt.to_owned(),
-            "ChatGPT plan usage limit reached (plus). Resets in 1h 30m.",
-        ),
-        (
-            Wire::Anthropic,
-            format!(
-                "anthropic-ratelimit-unified-status: rejected\r\nanthropic-ratelimit-unified-reset: {reset_at}\r\n"
-            ),
-            r#"{"type":"error","error":{"type":"rate_limit_error","message":"Error"}}"#.to_owned(),
-            "Claude plan usage limit reached. Resets in 2d 3h.",
-        ),
-    ];
-    for (wire, extra, body, want) in cases {
-        let head = format!(
-            "HTTP/1.1 429 X\r\ncontent-type: application/json\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        let (url, _server) = serve(&head, Vec::new(), Duration::ZERO).await?;
-        let provider = provider(wire, &format!("{url}/v1"));
-        let err = match stream(&http_client()?, &provider, None, &request(), IDLE).await {
-            Err(e) => e,
-            Ok(_) => return Err("expected a plan limit error".into()),
-        };
-        assert_eq!(err.to_string(), want, "{wire:?}");
-        assert!(!err.retryable(), "{wire:?}");
-    }
-    let head = "HTTP/1.1 429 X\r\ncontent-type: application/json\r\nanthropic-ratelimit-unified-status: allowed_warning\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
-    let (url, _server) = serve(head, Vec::new(), Duration::ZERO).await?;
-    let provider = provider(Wire::Anthropic, &format!("{url}/v1"));
-    let err = match stream(&http_client()?, &provider, None, &request(), IDLE).await {
-        Err(e) => e,
-        Ok(_) => return Err("expected an HTTP error".into()),
-    };
-    assert!(err.retryable(), "a plain 429 still retries: {err}");
     Ok(())
 }
 
