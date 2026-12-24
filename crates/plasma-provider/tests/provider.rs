@@ -87,13 +87,14 @@ fn openai_context_windows_follow_the_models_guide() -> Test {
         .find(|c| c.name == "openai")
         .ok_or("openai")?;
     for (model, context) in [
-        ("gpt-5.2", 400_000),
+        ("gpt-5.2", 272_000),
         ("gpt-5.4", 1_050_000),
-        ("gpt-5.4-mini", 400_000),
-        ("gpt-5.4-nano", 400_000),
+        ("gpt-5.4-mini", 272_000),
+        ("gpt-5.4-nano", 272_000),
         ("gpt-5.5", 1_050_000),
-        ("gpt-5.6-sol", 1_050_000),
-        ("gpt-6.2-astra", 1_050_000),
+        ("gpt-5.6-sol", 922_000),
+        ("gpt-6-sol", 922_000),
+        ("gpt-6.2-astra", 922_000),
     ] {
         assert_eq!(provider.spec(model).context, Some(context), "{model}");
     }
@@ -405,11 +406,12 @@ fn openai_reasoning_levels_follow_the_models_guide() -> Test {
         ("gpt-5.6-sol", &to_max, "medium"),
         ("gpt-5.6-luna", &to_max, "medium"),
         ("openai/gpt-5.6-terra", &to_max, "medium"),
-        (
-            "gpt-6.2-astra",
-            &["low", "medium", "high", "xhigh", "max"],
-            "medium",
-        ),
+        ("gpt-6-sol", &to_max, "medium"),
+        ("gpt-6-luna", &to_max, "medium"),
+        ("openai/gpt-6.1-terra", &to_max, "medium"),
+        ("gpt-6.1-sol", &to_max[1..], "medium"),
+        ("gpt-6-astra", &to_max[1..], "medium"),
+        ("gpt-6.2-astra", &to_max[1..], "medium"),
     ] {
         check(&openai, model, want, default);
     }

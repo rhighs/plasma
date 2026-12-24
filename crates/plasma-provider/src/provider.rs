@@ -135,8 +135,6 @@ const GEMINI: &[Known] = &[
     Known("gemini-3-", 65_536, 1_048_576),
     Known("gemini-2.5-", 65_536, 1_048_576),
     Known("gemini-2.0-", 8_192, 1_048_576),
-    Known("gemini-1.5-pro", 8_192, 2_097_152),
-    Known("gemini-1.5-", 8_192, 1_048_576),
     Known("gemini-", 65_536, 1_048_576),
 ];
 
@@ -145,13 +143,13 @@ const OPENAI: &[Known] = &[
     Known("gpt-5.1-chat-latest", 16_384, 128_000),
     Known("gpt-5.2-chat-latest", 16_384, 128_000),
     Known("gpt-5.3-chat-latest", 16_384, 128_000),
-    Known("gpt-6", 128_000, 1_050_000),
-    Known("gpt-5.4-mini", 128_000, 400_000),
-    Known("gpt-5.4-nano", 128_000, 400_000),
+    Known("gpt-6", 128_000, 922_000),
+    Known("gpt-5.4-mini", 128_000, 272_000),
+    Known("gpt-5.4-nano", 128_000, 272_000),
     Known("gpt-5.4", 128_000, 1_050_000),
     Known("gpt-5.5", 128_000, 1_050_000),
-    Known("gpt-5.6", 128_000, 1_050_000),
-    Known("gpt-5", 128_000, 400_000),
+    Known("gpt-5.6", 128_000, 922_000),
+    Known("gpt-5", 128_000, 272_000),
 ];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -411,7 +409,7 @@ const PRESETS: &[Preset] = &[
     Preset(
         "opencode",
         Wire::OpenaiChat,
-        "https://opencode.ai/zen/v1",
+        "https://opencode.ai/inference/openai/v1",
         By::Env("OPENCODE_API_KEY"),
     ),
     Preset(

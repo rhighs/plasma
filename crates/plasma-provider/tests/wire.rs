@@ -1007,7 +1007,7 @@ async fn openai_chat_latest_models_send_their_smaller_output_limit() -> Test {
         ("gpt-5.1-chat-latest", 16_384, 128_000),
         ("gpt-5.2-chat-latest", 16_384, 128_000),
         ("gpt-5.3-chat-latest", 16_384, 128_000),
-        ("gpt-5", 128_000, 400_000),
+        ("gpt-5", 128_000, 272_000),
         ("gpt-5.5", 128_000, 1_050_000),
     ] {
         let mut req = ModelRequest {
