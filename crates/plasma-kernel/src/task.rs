@@ -1855,52 +1855,35 @@ impl Kernel {
         let k = self.clone();
         let id = t.id.clone();
         let h = tokio::spawn(async move {
-            let res = run.await;
-            match res {
-                Ok(r) => {
-                    let had_live = k.live_tasks().contains_key(&t.id);
-                    if had_live {
-                        let mut synthetic = t.clone();
-                        synthetic.attempt = r.attempt;
-                        synthetic.status = r.status;
-                        synthetic.result = Some(r.text);
-                        synthetic.error = r.error;
-                        synthetic.stats = r.stats;
-                        k.notify(&t.parent_id, agent_completion_note(&synthetic));
-                        k.live_tasks().remove(&t.id);
-                        k.sync_task_lock(&t.parent_id);
-                        k.sync_task_lock(&t.session_id);
-                    }
-                }
-                Err(e) => {
-                    let mut failed = k
-                        .live_tasks()
-                        .get(&t.id)
-                        .map_or_else(|| t.clone(), |l| l.task.clone());
-                    if !failed.done() {
-                        let at = now();
-                        failed.status = "failed".into();
-                        failed.error = Some(e.to_string());
-                        failed.completed = Some(at);
-                        failed.updated = at;
-                        let _ = k.append(vec![snapshot(&failed)]).await;
-                    }
-                    k.notify(
-                        &t.parent_id,
-                        Note {
-                            id: t.id.clone(),
-                            attempt: failed.attempt,
-                            title: t.title.clone(),
-                            status: "failed".into(),
-                            body: e.to_string(),
-                            row: None,
-                        },
-                    );
-                    k.live_tasks().remove(&t.id);
-                    k.sync_task_lock(&failed.parent_id);
-                    k.sync_task_lock(&failed.session_id);
-                }
+            let Err(e) = run.await else {
+                return;
+            };
+            let mut failed = k
+                .live_tasks()
+                .get(&t.id)
+                .map_or_else(|| t.clone(), |l| l.task.clone());
+            if !failed.done() {
+                let at = now();
+                failed.status = "failed".into();
+                failed.error = Some(e.to_string());
+                failed.completed = Some(at);
+                failed.updated = at;
+                let _ = k.append(vec![snapshot(&failed)]).await;
             }
+            k.notify(
+                &t.parent_id,
+                Note {
+                    id: t.id.clone(),
+                    attempt: failed.attempt,
+                    title: t.title.clone(),
+                    status: "failed".into(),
+                    body: e.to_string(),
+                    row: None,
+                },
+            );
+            k.live_tasks().remove(&t.id);
+            k.sync_task_lock(&failed.parent_id);
+            k.sync_task_lock(&failed.session_id);
         });
         self.track_waiter(&id, h);
     }
@@ -2377,8 +2360,8 @@ mod tests {
 #[cfg(test)]
 mod worktree_tests {
     use super::{
-        AgentResult, CancellationToken, Error, Kernel, NewSession, Task, Usage, create_worktree,
-        git, now, plan_tagged_worktree, remove_worktree, worktree,
+        CancellationToken, Error, Kernel, NewSession, Task, create_worktree, git, now,
+        plan_tagged_worktree, remove_worktree, worktree,
     };
 
     async fn committed_repo() -> Result<(tempfile::TempDir, String), Box<dyn std::error::Error>> {
@@ -2666,68 +2649,6 @@ mod worktree_tests {
             !k.live_tasks().contains_key(&t.id),
             "live_tasks must be rolled back on save error"
         );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn finish_background_notifies_with_settled_attempt()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let dir = tempfile::tempdir()?;
-        let k = Kernel::open(
-            dir.path(),
-            crate::Config::new(Vec::new(), dir.path().join("cred")),
-        )?;
-        let parent = k
-            .create(NewSession {
-                directory: dir.path().display().to_string(),
-                ..Default::default()
-            })
-            .await?;
-        let at = now();
-        let t = Task {
-            id: "task_att".into(),
-            parent_id: parent.clone(),
-            session_id: "ses_child".into(),
-            agent: None,
-            slug: None,
-            kind: "agent".into(),
-            title: "worker".into(),
-            prompt: "work".into(),
-            model: None,
-            background: true,
-            status: "running".into(),
-            attempt: 1,
-            result: None,
-            error: None,
-            log: None,
-            call_id: None,
-            worktree: None,
-            created: at,
-            updated: at,
-            started: Some(at),
-            completed: None,
-            stats: None,
-        };
-        k.track(&t, &CancellationToken::new());
-        k.finish_background(t.clone(), async move {
-            Ok(AgentResult {
-                task_id: t.id,
-                session_id: t.session_id,
-                attempt: 2,
-                status: "completed".into(),
-                text: "done".into(),
-                error: None,
-                usage: Usage::default(),
-                cost: 0.0,
-                stats: None,
-            })
-        });
-        let bg = k.live_tasks().get_mut("task_att").and_then(|l| l.bg.take());
-        if let Some(h) = bg {
-            let _ = h.await;
-        }
-        assert_eq!(k.pending_attempts(&parent), vec![("task_att".into(), 2)]);
-        k.shutdown().await;
         Ok(())
     }
 

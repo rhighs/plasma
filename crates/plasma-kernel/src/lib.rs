@@ -1238,31 +1238,7 @@ impl Kernel {
                 .map(|d| d.name.clone());
             job.steer &= job.agent.is_none();
         }
-        let mut data = json!({
-            "request_id": request_id, "text": text,
-            "files": job.files, "steer": job.steer, "agent": job.agent, "intent": intent,
-        });
-        if !job.images.is_empty() {
-            data["images"] = json!(job.images);
-        }
-        if let Some(blocks) = &job.acp_prompt {
-            data["acp_prompt"] = blocks.clone();
-        }
-        if let Some(c) = &job.command {
-            data["command"] = json!({ "name": c.name, "args": c.args });
-        }
-        if let Some(s) = &job.synthetic {
-            data["synthetic"] = json!(true);
-            data["description"] = json!(s.description);
-            data["metadata"] = json!(s.metadata);
-        }
-        let queued = NewEvent {
-            id: event_id,
-            aggregate_id: sid.to_owned(),
-            kind: kind::PROMPT_QUEUED.to_owned(),
-            version: 1,
-            data,
-        };
+        let queued = prompt_queued(event_id, sid, request_id, text, &job, intent);
         let mut events = vec![queued];
         events.extend(job.question_resolution.take());
         match self.append(events).await {
@@ -1300,25 +1276,7 @@ impl Kernel {
         let s = self.session(sid)?;
         self.model_for(&s).await?;
         let event_id = format!("prompt:{sid}:{request_id}");
-        let mut data = json!({
-            "request_id": request_id, "text": text,
-            "files": job.files, "steer": job.steer, "agent": job.agent, "intent": "steer",
-        });
-        if !job.images.is_empty() {
-            data["images"] = json!(job.images);
-        }
-        if let Some(s) = &job.synthetic {
-            data["synthetic"] = json!(true);
-            data["description"] = json!(s.description);
-            data["metadata"] = json!(s.metadata);
-        }
-        let queued = NewEvent {
-            id: event_id,
-            aggregate_id: sid.to_owned(),
-            kind: kind::PROMPT_QUEUED.to_owned(),
-            version: 1,
-            data,
-        };
+        let queued = prompt_queued(event_id, sid, request_id, text, &job, "steer");
         match self.append(vec![queued]).await {
             Err(Error::Store(plasma_store::Error::Duplicate(_))) => return Ok(true),
             r => r?,
@@ -2390,6 +2348,41 @@ fn invocation(c: &Value) -> Option<Invocation> {
             .unwrap_or_default()
             .to_owned(),
     })
+}
+
+fn prompt_queued(
+    id: String,
+    sid: &str,
+    request_id: &str,
+    text: &str,
+    job: &Job,
+    intent: &str,
+) -> NewEvent {
+    let mut data = json!({
+        "request_id": request_id, "text": text,
+        "files": job.files, "steer": job.steer, "agent": job.agent, "intent": intent,
+    });
+    if !job.images.is_empty() {
+        data["images"] = json!(job.images);
+    }
+    if let Some(blocks) = &job.acp_prompt {
+        data["acp_prompt"] = blocks.clone();
+    }
+    if let Some(c) = &job.command {
+        data["command"] = json!({ "name": c.name, "args": c.args });
+    }
+    if let Some(s) = &job.synthetic {
+        data["synthetic"] = json!(true);
+        data["description"] = json!(s.description);
+        data["metadata"] = json!(s.metadata);
+    }
+    NewEvent {
+        id,
+        aggregate_id: sid.to_owned(),
+        kind: kind::PROMPT_QUEUED.to_owned(),
+        version: 1,
+        data,
+    }
 }
 
 fn ev(sid: &str, kind: &str, data: Value) -> NewEvent {
