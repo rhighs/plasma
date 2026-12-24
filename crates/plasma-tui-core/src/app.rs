@@ -1037,7 +1037,7 @@ pub struct AppState {
     pub retry_statuses: HashMap<String, RetryStatus>,
     pub retry_notices: HashMap<String, (Option<String>, Notice, RetryClock)>,
     pub last_progress: HashMap<String, f64>,
-    pub turn_started: HashMap<String, f64>,
+    pub turns: HashMap<String, Turn>,
     pub message_fetches: BTreeMap<String, u64>,
     pub message_positions: BTreeMap<String, u64>,
     pub older_fetches: BTreeMap<String, String>,
@@ -1079,6 +1079,19 @@ pub struct Creating {
 pub struct StopAsk {
     pub tasks: Vec<String>,
     pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Turn {
+    pub started: f64,
+    pub calls: HashSet<(String, String)>,
+    pub end: Option<TurnEnd>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TurnEnd {
+    pub at: f64,
+    pub succeeded: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1204,15 +1217,32 @@ impl AppState {
     }
 
     pub fn turn_since(&self, session_id: &str) -> Option<f64> {
-        self.turn_started.get(session_id).copied().or_else(|| {
-            let messages = self.transcript.messages(session_id);
-            messages
-                .iter()
-                .rev()
-                .find(|message| matches!(message.kind, MessageKind::User { .. }))
-                .or_else(|| messages.last())
-                .map(|message| message.created)
-        })
+        self.turns
+            .get(session_id)
+            .filter(|turn| turn.end.is_none())
+            .map(|turn| turn.started)
+            .or_else(|| {
+                let messages = self.transcript.messages(session_id);
+                messages
+                    .iter()
+                    .rev()
+                    .find(|message| matches!(message.kind, MessageKind::User { .. }))
+                    .or_else(|| messages.last())
+                    .map(|message| message.created)
+            })
+    }
+
+    pub fn finished_turn(&self) -> Option<(&Turn, TurnEnd)> {
+        let session_id = self.active_session()?;
+        let prompted = self
+            .composer
+            .pending()
+            .any(|entry| entry.direct && entry.session_id == session_id);
+        if prompted || self.sessions.is_running(session_id) {
+            return None;
+        }
+        let turn = self.turns.get(session_id)?;
+        Some((turn, turn.end?))
     }
 
     pub(crate) fn start_turn(&mut self, session_id: &str, at: f64) {
@@ -1230,8 +1260,14 @@ impl AppState {
                         })
             })
             .map(|entry| entry.created);
-        self.turn_started
-            .insert(session_id.to_string(), prompted.unwrap_or(at));
+        self.turns.insert(
+            session_id.to_string(),
+            Turn {
+                started: prompted.unwrap_or(at),
+                calls: HashSet::new(),
+                end: None,
+            },
+        );
     }
 
     pub(crate) fn set_retry_status(&mut self, session_id: &str, status: RetryStatus) {
@@ -1323,7 +1359,13 @@ impl AppState {
 
     pub(crate) fn clear_progress(&mut self, session_id: &str) {
         self.last_progress.remove(session_id);
-        self.turn_started.remove(session_id);
+        if self
+            .turns
+            .get(session_id)
+            .is_some_and(|turn| turn.end.is_none())
+        {
+            self.turns.remove(session_id);
+        }
         self.activity.remove(session_id);
     }
 

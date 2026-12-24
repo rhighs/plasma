@@ -890,6 +890,23 @@ pub fn working_hint(
     Some(clip_line(Line::from(spans), width, theme))
 }
 
+pub fn finished_line(state: &AppState, width: u16, theme: Theme) -> Option<Line<'static>> {
+    let (turn, end) = state.finished_turn()?;
+    let mark = if end.succeeded {
+        theme.check()
+    } else {
+        theme.cross()
+    };
+    let mut text = format!(" {mark} {}", duration((end.at - turn.started).max(0.0)));
+    let calls = turn.calls.len();
+    if calls > 0 {
+        let noun = if calls == 1 { "tool" } else { "tools" };
+        text.push_str(&format!(" {} {calls} {noun}", theme.separator()));
+    }
+    let line = Line::from(Span::styled(text, theme.style(TextRole::Faint)));
+    Some(clip_line(line, width, theme))
+}
+
 struct TurnStatus {
     label: String,
     role: TextRole,

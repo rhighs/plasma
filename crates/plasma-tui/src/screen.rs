@@ -97,6 +97,27 @@ pub(crate) fn dialog_height(
     )
 }
 
+pub(crate) fn closing_row_fits(
+    width: u16,
+    height: u16,
+    prompt_rows: u16,
+    agents: u16,
+    pending_rows: u16,
+) -> bool {
+    let rows = |live| {
+        let view = layout::viewport_with_pending(
+            Rect::new(0, 0, width, height),
+            prompt_rows,
+            0,
+            live,
+            agents,
+            pending_rows,
+        );
+        (view.prompt.height, view.pending.height, view.agents.height)
+    };
+    rows(true) == rows(false)
+}
+
 pub fn composer_contents(
     state: &AppState,
     width: u16,
@@ -488,6 +509,21 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn the_closing_row_never_takes_rows_from_the_draft_or_the_agents() {
+        let inline = layout::inline_height(24);
+        assert!(closing_row_fits(80, inline, 1, 0, 0));
+        assert!(!closing_row_fits(80, inline, 4, 0, 0));
+        assert!(!closing_row_fits(80, inline, 1, 2, 0));
+        assert!(closing_row_fits(80, 24, 4, 2, 0));
+        assert_eq!(dialog_height(80, inline, false, 0, 0), 4);
+        for height in 1..layout::MIN_VIEWPORT {
+            let view =
+                |live| layout::viewport_with_pending(Rect::new(0, 0, 80, height), 1, 0, live, 0, 0);
+            assert_eq!(view(true), view(false));
+        }
     }
 
     #[test]

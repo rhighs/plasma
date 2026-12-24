@@ -3,12 +3,13 @@ mod common;
 use plasma_protocol::TaskStatus;
 use plasma_tui::agents;
 use plasma_tui::layout;
-use plasma_tui::runtime::{Screen, render_screen};
+use plasma_tui::runtime::{Screen, fullscreen_tail, render_screen, tick_redraws};
 use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme};
 use plasma_tui::transcript::{self, Renderer};
 use plasma_tui_core::{AppState, Msg, update};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use ratatui::layout::Rect;
 use ratatui::text::Line;
 use serde_json::{Value, json};
 
@@ -802,5 +803,119 @@ fn a_turn_without_a_prompt_starts_its_clock_at_zero_in_both_rows() -> Test {
         (panel.agents[0].name.as_str(), panel.agents[0].started),
         ("main", Some(26_000.0))
     );
+    Ok(())
+}
+
+fn fullscreen_frame(
+    state: &mut AppState,
+    renderer: &mut Renderer,
+    (width, height): (u16, u16),
+    now: f64,
+    theme: Theme,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let live = agents::working(state, now, "esc", width, theme)
+        .or_else(|| agents::finished_line(state, width, theme));
+    let area = Rect::new(0, 0, width, height);
+    let view = layout::viewport_layout(area, 1, 0, live.is_some(), 0);
+    let rows = usize::from(view.tail.height);
+    let tail = fullscreen_tail(renderer, state, now, width, rows);
+    let screen = Screen {
+        tail: tail.lines,
+        tail_from_top: tail.rows <= rows,
+        live,
+        prompt: vec![Line::from("prompt")],
+        ..Screen::default()
+    };
+    let mut terminal = Terminal::new(TestBackend::new(width, height))?;
+    terminal.draw(|frame| render_screen(frame, &screen, theme))?;
+    let buffer = terminal.backend().buffer();
+    Ok((0..height)
+        .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
+        .collect())
+}
+
+#[test]
+fn a_finished_turn_keeps_its_row_until_the_next_prompt() -> Test {
+    let text = (0..40)
+        .map(|n| format!("Paragraph number {n:02}."))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let part = |extra: Value| {
+        let mut data = json!({ "ordinal": 0 });
+        if let (Some(data), Some(extra)) = (data.as_object_mut(), extra.as_object()) {
+            data.extend(extra.clone());
+        }
+        data
+    };
+    for color in [ColorTier::TrueColor, ColorTier::Mono] {
+        for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            for size in [(80, 24), (200, 50)] {
+                let theme = Theme::new(color, glyph);
+                let finished = |state: &AppState| agents::finished_line(state, size.0, theme);
+                let mut state = common::ready();
+                let mut renderer = Renderer::new(theme);
+                assert_eq!(finished(&state), None);
+
+                begin(&mut state);
+                step(&mut state, "session.text.started", 1_200.0, part(json!({})));
+                step(
+                    &mut state,
+                    "session.text.delta",
+                    1_300.0,
+                    part(json!({ "delta": text })),
+                );
+                let called = json!({ "id": "c1", "input": {}, "executed": true });
+                step(&mut state, "session.tool.called", 1_400.0, called.clone());
+                step(&mut state, "session.tool.called", 1_500.0, called);
+                assert_eq!(finished(&state), None);
+                let streaming = fullscreen_frame(&mut state, &mut renderer, size, 42_000.0, theme)?;
+
+                step(
+                    &mut state,
+                    "session.text.ended",
+                    42_000.0,
+                    part(json!({ "text": text })),
+                );
+                send(
+                    &mut state,
+                    "session.execution.succeeded",
+                    42_000.0,
+                    json!({}),
+                );
+                send(&mut state, "session.idle", 42_000.0, json!({}));
+                let settled = fullscreen_frame(&mut state, &mut renderer, size, 42_000.0, theme)?;
+                let line = finished(&state).ok_or("closing line")?;
+                let joint = theme.separator();
+                assert_eq!(
+                    row_text(&line),
+                    format!(" {} 41s {joint} 1 tool", theme.check())
+                );
+                assert!(
+                    line.spans
+                        .iter()
+                        .all(|span| span.style == theme.style(TextRole::Faint))
+                );
+                let row = settled
+                    .iter()
+                    .position(|row| row.starts_with(&row_text(&line)))
+                    .ok_or("closing row")?;
+                assert!(streaming[row].contains("esc interrupt"), "{streaming:#?}");
+                assert!(settled[..row].iter().any(|row| row.contains("number 39")));
+                assert_eq!(streaming[..row], settled[..row]);
+                assert!(!tick_redraws(&state));
+
+                state.composer.set_draft("next");
+                update(&mut state, Msg::SubmitPrompt);
+                assert_eq!(finished(&state), None);
+                assert!(agents::working(&state, 42_000.0, "esc", size.0, theme).is_some());
+            }
+            let theme = Theme::new(color, glyph);
+            let mut state = common::ready();
+            begin(&mut state);
+            send(&mut state, "session.execution.failed", 3_000.0, json!({}));
+            let line = agents::finished_line(&state, 80, theme).ok_or("failed line")?;
+            assert_eq!(row_text(&line), format!(" {} 2.0s", theme.cross()));
+        }
+    }
     Ok(())
 }
