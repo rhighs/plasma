@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use plasma_mcp::{CallError, ServerCfg, Servers, Transport};
+use plasma_mcp::{CallError, OauthClient, ServerCfg, Servers, Transport};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -35,6 +35,16 @@ struct St {
     no_refresh: bool,
     expires_in: Option<u64>,
     readers: Option<mpsc::UnboundedSender<oneshot::Receiver<std::io::Result<usize>>>>,
+    client: String,
+    no_register: bool,
+    registrations: Vec<Value>,
+    supported: Vec<String>,
+    challenge_scope: Option<String>,
+    granted: String,
+    needs: Option<String>,
+    forbid: bool,
+    sends_issuer: bool,
+    callback: String,
 }
 
 struct Oauth {
@@ -78,30 +88,40 @@ async fn handle(base: &str, st: &Mutex<St>, mut sock: TcpStream) {
         .to_owned();
     match (r.method.as_str(), path.as_str()) {
         ("GET", "/.well-known/oauth-protected-resource") => {
-            let resource = st
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .resource
-                .clone()
-                .unwrap_or_else(|| format!("{base}/mcp"));
-            let b = json!({ "resource": resource, "authorization_servers": [base] });
+            let b = {
+                let s = st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let resource = s.resource.clone().unwrap_or_else(|| format!("{base}/mcp"));
+                json!({
+                    "resource": resource,
+                    "authorization_servers": [base],
+                    "scopes_supported": s.supported,
+                })
+            };
             send(&mut sock, "200 OK", &[], &b.to_string()).await;
         }
         ("GET", "/.well-known/oauth-authorization-server") => {
-            let b = json!({
-                "issuer": base,
-                "authorization_endpoint": format!("{base}/authorize"),
-                "token_endpoint": format!("{base}/token"),
-                "registration_endpoint": format!("{base}/register"),
-                "code_challenge_methods_supported": ["S256"],
-            });
+            let b = {
+                let s = st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut b = json!({
+                    "issuer": base,
+                    "authorization_endpoint": format!("{base}/authorize"),
+                    "token_endpoint": format!("{base}/token"),
+                    "code_challenge_methods_supported": ["S256"],
+                    "authorization_response_iss_parameter_supported": s.sends_issuer,
+                });
+                if !s.no_register {
+                    b["registration_endpoint"] = json!(format!("{base}/register"));
+                }
+                b
+            };
             send(&mut sock, "200 OK", &[], &b.to_string()).await;
         }
         ("POST", "/register") => {
-            let redirect = r.body["redirect_uris"][0].as_str().unwrap_or("").to_owned();
-            st.lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .redirect = redirect;
+            {
+                let mut s = st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                s.redirect = r.body["redirect_uris"][0].as_str().unwrap_or("").to_owned();
+                s.registrations.push(r.body);
+            }
             send(&mut sock, "201 Created", &[], r#"{"client_id":"cid"}"#).await;
         }
         ("POST", "/token") => token(st, &r.raw, &mut sock).await,
@@ -153,7 +173,7 @@ async fn token(st: &Mutex<St>, body: &str, sock: &mut TcpStream) {
             let ok = f.get("code").map(String::as_str) == Some("the-code")
                 && URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())) == s.challenge
                 && f.get("redirect_uri") == Some(&s.redirect)
-                && f.get("client_id").map(String::as_str) == Some("cid");
+                && f.get("client_id") == Some(&s.client);
             if ok { Ok(()) } else { Err(400) }
         }
         .map(|()| {
@@ -189,9 +209,32 @@ async fn mcp(base: &str, st: &Mutex<St>, auth: &str, v: &Value, sock: &mut TcpSt
         s.bearers.push(auth.to_owned());
         s.access.contains(auth)
     };
+    let (scope, needs, forbid) = {
+        let s = st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let missing = |n: &String| !s.granted.split(' ').any(|g| g == n);
+        (
+            s.challenge_scope.clone(),
+            s.needs.clone().filter(missing),
+            s.forbid,
+        )
+    };
     if !ok {
-        let h = format!("Bearer resource_metadata=\"{base}/.well-known/oauth-protected-resource\"");
+        let mut h =
+            format!("Bearer resource_metadata=\"{base}/.well-known/oauth-protected-resource\"");
+        if let Some(scope) = scope {
+            h.push_str(&format!(", scope=\"{scope}\""));
+        }
         return send(sock, "401 Unauthorized", &[("www-authenticate", &h)], "{}").await;
+    }
+    if v["method"] == "tools/call" {
+        if let Some(scope) = needs {
+            let h = format!("Bearer error=\"insufficient_scope\", scope=\"{scope}\"");
+            return send(sock, "403 Forbidden", &[("www-authenticate", &h)], "{}").await;
+        }
+        if forbid {
+            let h = "Bearer error=\"access_denied\"";
+            return send(sock, "403 Forbidden", &[("www-authenticate", h)], "{}").await;
+        }
     }
     match logic::handle(&mut logic::Scenario::default(), v)
         .send
@@ -205,7 +248,10 @@ async fn mcp(base: &str, st: &Mutex<St>, auth: &str, v: &Value, sock: &mut TcpSt
 async fn serve() -> R<Oauth> {
     let l = TcpListener::bind("127.0.0.1:0").await?;
     let base = format!("http://{}", l.local_addr()?);
-    let st = Arc::new(Mutex::new(St::default()));
+    let st = Arc::new(Mutex::new(St {
+        client: "cid".into(),
+        ..St::default()
+    }));
     let (b, s) = (base.clone(), Arc::clone(&st));
     tokio::spawn(async move {
         while let Ok((sock, _)) = l.accept().await {
@@ -222,6 +268,7 @@ fn cfg(o: &Oauth) -> ServerCfg {
         transport: Transport::Http {
             url: format!("{}/mcp", o.base),
             headers: Vec::new(),
+            oauth: None,
         },
         tools: None,
         timeout: Duration::from_secs(20),
@@ -230,8 +277,21 @@ fn cfg(o: &Oauth) -> ServerCfg {
 }
 
 async fn start(o: &Oauth, dir: &std::path::Path) -> R<Servers> {
+    start_cfg(cfg(o), dir).await
+}
+
+async fn start_client(o: &Oauth, dir: &std::path::Path, client: OauthClient) -> R<Servers> {
+    o.st().client = client.client_id.clone();
+    let mut cfg = cfg(o);
+    if let Transport::Http { oauth, .. } = &mut cfg.transport {
+        *oauth = Some(client);
+    }
+    start_cfg(cfg, dir).await
+}
+
+async fn start_cfg(cfg: ServerCfg, dir: &std::path::Path) -> R<Servers> {
     let s = Servers::start_with(
-        vec![cfg(o)],
+        vec![cfg],
         &plasma_provider::http_client()?,
         std::env::temp_dir(),
         Some(dir.to_owned()),
@@ -240,12 +300,17 @@ async fn start(o: &Oauth, dir: &std::path::Path) -> R<Servers> {
     Ok(s)
 }
 
+fn query(url: &str) -> R<HashMap<String, String>> {
+    Ok(form(url::Url::parse(url)?.query().unwrap_or("")))
+}
+
 async fn browse(o: &Oauth, url: &str) -> R {
-    let u = url::Url::parse(url)?;
-    let q: HashMap<String, String> = u
-        .query_pairs()
-        .map(|(k, v)| (k.into_owned(), v.into_owned()))
-        .collect();
+    assert!(visit(o, url).await?.is_success());
+    Ok(())
+}
+
+async fn visit(o: &Oauth, url: &str) -> R<reqwest::StatusCode> {
+    let q = query(url)?;
     assert_eq!(q["code_challenge_method"], "S256");
     assert_eq!(
         q["resource"],
@@ -254,12 +319,21 @@ async fn browse(o: &Oauth, url: &str) -> R {
             .clone()
             .unwrap_or_else(|| format!("{}/mcp", o.base))
     );
-    assert_eq!(q["client_id"], "cid");
-    o.st().challenge = q["code_challenge"].clone();
-    let back = format!("{}?code=the-code&state={}", q["redirect_uri"], q["state"]);
+    let back = {
+        let mut s = o.st();
+        assert_eq!(q["client_id"], s.client);
+        s.challenge = q["code_challenge"].clone();
+        s.granted = q.get("scope").cloned().unwrap_or_default();
+        if s.registrations.is_empty() {
+            s.redirect = q["redirect_uri"].clone();
+        }
+        format!(
+            "{}?code=the-code&state={}{}",
+            q["redirect_uri"], q["state"], s.callback
+        )
+    };
     let res = plasma_provider::http_client()?.get(back).send().await?;
-    assert!(res.status().is_success());
-    Ok(())
+    Ok(res.status())
 }
 
 async fn login(o: &Oauth, s: &Servers) -> R {
@@ -619,5 +693,171 @@ async fn relogin_closes_the_previous_http_reader_and_replaces_the_connection() -
         Err(err) if err.kind() == std::io::ErrorKind::ConnectionReset => {}
         Err(err) => return Err(err.into()),
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_configured_client_logs_in_where_the_server_registers_none() -> R {
+    let o = serve().await?;
+    o.st().no_register = true;
+    let dir = tempfile::tempdir()?;
+    let s = start(&o, dir.path()).await?;
+    let err = s.login("remote").await.err().ok_or("login started")?;
+    assert!(err.contains("oauth = { client_id = "), "{err}");
+    drop(s);
+
+    let client = OauthClient {
+        client_id: "app".into(),
+        client_secret: Some("app-secret".into()),
+        callback_port: None,
+    };
+    let s = start_client(&o, dir.path(), client).await?;
+    login(&o, &s).await?;
+    assert_eq!(echo(&s, "hi").await?, "echo:hi");
+    o.expire();
+    assert_eq!(echo(&s, "refreshed").await?, "echo:refreshed");
+    let st = o.st();
+    assert!(st.registrations.is_empty());
+    assert_eq!(st.token_requests.len(), 2);
+    for f in &st.token_requests {
+        assert_eq!(f["client_id"], "app");
+        assert_eq!(f["client_secret"], "app-secret");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_second_login_reuses_the_fixed_callback_port_of_a_pending_one() -> R {
+    let o = serve().await?;
+    let port = TcpListener::bind("127.0.0.1:0").await?.local_addr()?.port();
+    let dir = tempfile::tempdir()?;
+    let client = OauthClient {
+        client_id: "app".into(),
+        client_secret: None,
+        callback_port: Some(port),
+    };
+    let s = start_client(&o, dir.path(), client).await?;
+    let first = s.login("remote").await?;
+    let second = s.login("remote").await?;
+    for url in [&first, &second] {
+        assert_eq!(
+            query(url)?["redirect_uri"],
+            format!("http://127.0.0.1:{port}/callback")
+        );
+    }
+    browse(&o, &second).await?;
+    until("the server to connect", || s.status()[0].state == "ready").await?;
+    assert!(!o.st().token_requests[0].contains_key("client_secret"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_login_asks_for_the_challenge_scope_or_else_every_supported_one() -> R {
+    for (challenge, supported, want) in [
+        (None, vec!["read", "write"], Some("read write")),
+        (Some("read"), vec!["read", "write"], Some("read")),
+        (None, vec![], None),
+    ] {
+        let o = serve().await?;
+        {
+            let mut st = o.st();
+            st.challenge_scope = challenge.map(str::to_owned);
+            st.supported = supported.into_iter().map(str::to_owned).collect();
+        }
+        let dir = tempfile::tempdir()?;
+        let s = start(&o, dir.path()).await?;
+        let q = query(&s.login("remote").await?)?;
+        assert_eq!(q.get("scope").map(String::as_str), want);
+        assert_eq!(o.st().registrations[0]["application_type"], "native");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_login_callback_must_name_the_issuer_that_was_asked() -> R {
+    for (sends_issuer, callback) in [
+        (false, "&iss=https%3A%2F%2Fevil.example"),
+        (true, ""),
+        (
+            true,
+            "&iss=https%3A%2F%2Fevil.example&error=denied&error_description=evil-text",
+        ),
+    ] {
+        let o = serve().await?;
+        {
+            let mut st = o.st();
+            st.sends_issuer = sends_issuer;
+            st.callback = callback.into();
+        }
+        let dir = tempfile::tempdir()?;
+        let s = start(&o, dir.path()).await?;
+        let url = s.login("remote").await?;
+        assert_eq!(visit(&o, &url).await?.as_u16(), 400);
+        until("the login to fail", || s.status()[0].error.is_some()).await?;
+        let st = s.status().remove(0);
+        assert_eq!(st.state, "needs_auth");
+        assert_eq!(
+            st.error,
+            Some(format!(
+                "the login callback does not name the expected issuer {}",
+                o.base
+            ))
+        );
+        assert!(o.st().token_requests.is_empty());
+    }
+
+    let o = serve().await?;
+    {
+        let mut st = o.st();
+        st.sends_issuer = true;
+        st.callback = format!("&iss={}", o.base);
+    }
+    let dir = tempfile::tempdir()?;
+    let s = start(&o, dir.path()).await?;
+    login(&o, &s).await
+}
+
+#[tokio::test]
+async fn a_403_for_a_missing_scope_leads_to_a_login_that_adds_it_after_a_restart() -> R {
+    let o = serve().await?;
+    o.st().challenge_scope = Some("read".into());
+    let dir = tempfile::tempdir()?;
+    let s = start(&o, dir.path()).await?;
+    login(&o, &s).await?;
+    assert_eq!(echo(&s, "allowed").await?, "echo:allowed");
+
+    o.st().needs = Some("write".into());
+    let mut credentials = saved(dir.path());
+    credentials["refresh"] = json!("rotated-elsewhere");
+    std::fs::write(file(dir.path()), toml::to_string(&credentials)?)?;
+    let err = echo(&s, "refused").await.err().ok_or("call succeeded")?;
+    assert!(
+        err.to_string().contains("plasma mcp login remote"),
+        "{err:?}"
+    );
+    assert_eq!(s.status()[0].state, "needs_auth");
+    assert_eq!(saved(dir.path())["refresh"], "rotated-elsewhere");
+    drop(s);
+
+    let s = start(&o, dir.path()).await?;
+    assert_eq!(s.status()[0].state, "ready");
+    let url = s.login("remote").await?;
+    assert_eq!(query(&url)?["scope"], "read write");
+    browse(&o, &url).await?;
+    until("the server to connect", || s.status()[0].state == "ready").await?;
+    assert_eq!(echo(&s, "wider").await?, "echo:wider");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_403_for_another_reason_is_reported_and_keeps_the_server() -> R {
+    let o = serve().await?;
+    let dir = tempfile::tempdir()?;
+    let s = start(&o, dir.path()).await?;
+    login(&o, &s).await?;
+    o.st().forbid = true;
+    let err = echo(&s, "refused").await.err().ok_or("call succeeded")?;
+    assert!(err.to_string().starts_with("HTTP 403"), "{err:?}");
+    assert_eq!(s.status()[0].state, "ready");
     Ok(())
 }

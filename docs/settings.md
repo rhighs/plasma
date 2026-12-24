@@ -155,11 +155,27 @@ enabled = true                                 # false disables an outer layer's
 
 Every server defines either `command` or `url`. Server names cannot include `__` or end with `_` (single internal underscores are fine) so `mcp__<server>__<tool>` names stay unambiguous.
 
-In `env` and `headers`, `${NAME}` reads an environment variable (unset variables error naming the server) and `${file:PATH}` reads a trimmed secret from a regular mode-`0600` file (`~/` expands to home). `plasma mcp add` and `/mcp` automatically save entered secrets under `<data>/credentials` and write `${file:PATH}` into TOML.
+In `env`, `headers`, `oauth.client_id` and `oauth.client_secret`, `${NAME}` reads an environment variable (unset variables error naming the server) and `${file:PATH}` reads a trimmed secret from a regular mode-`0600` file (`~/` expands to home). `plasma mcp add` and `/mcp` automatically save entered secrets under `<data>/credentials` and write `${file:PATH}` into TOML.
 
 Servers connect lazily: nothing starts at launch, so a session that never needs tools spawns no MCP processes and exits at once. They connect in the background when a turn first runs, when `/mcp` opens, or on an explicit connect (shared across sessions in the process; first turns wait up to 10 s, subsequent turns up to 2 s). `plasma ask` skips MCP unless you pass `--mcp`. When tools join or leave between turns, the next request includes a brief synthetic notice naming the changes. Plasma negotiates MCP `2026-07-28` first and falls back to `initialize` revisions (`2025-11-25`, `2025-06-18`, `2025-03-26`); `plasma doctor` shows negotiated versions, tool counts, and prompt token costs. With `instructions = true`, the server's `instructions` (capped at 2,000 characters) join the system prompt while the server is connected and the agent can use at least one of its tools. Tool results that return `resource_link` blocks are read with `resources/read` (up to 8 per result); a failed read keeps the link and its error. Prompts, sampling, roots, elicitation, tasks, and resource listing are unsupported.
 
-Remote servers returning HTTP `401` with `WWW-Authenticate` appear as `needs auth`. Run `plasma mcp login <name>` (or press `l` in `/mcp`) for OAuth PKCE discovery, dynamic client registration, and loopback browser callback. Tokens bind to the exact endpoint URL and resource, store under `<data>/credentials/mcp-oauth-<name>.toml` (`0600`), and refresh automatically. Run `plasma mcp logout <name>` (or `x` in `/mcp`) to clear tokens. Servers with an explicit `Authorization` header skip OAuth.
+Remote servers returning HTTP `401` with `WWW-Authenticate` appear as `needs auth`. Run `plasma mcp login <name>` (or press `l` in `/mcp`) for OAuth PKCE discovery, client registration, and loopback browser callback. Tokens bind to the exact endpoint URL and resource, store under `<data>/credentials/mcp-oauth-<name>.toml` (`0600`), and refresh automatically. Run `plasma mcp logout <name>` (or `x` in `/mcp`) to clear tokens. Servers with an explicit `Authorization` header skip OAuth.
+
+Plasma registers itself with servers that offer dynamic client registration. For a server that does not (such as GitHub), register an OAuth app with the provider and give Plasma its id:
+
+```toml
+[mcp.github]
+url = "https://api.githubcopilot.com/mcp/"
+
+[mcp.github.oauth]
+client_id = "your-client-id"
+client_secret = "${file:~/.secrets/github-oauth}"  # only if the provider issues one
+callback_port = 8765                               # only if the provider needs an exact redirect URI
+```
+
+With `callback_port`, the redirect URI is `http://127.0.0.1:<port>/callback`; without it, each login uses a free port. Editing the server in `/mcp` keeps its `oauth` table.
+
+A login asks for the scope in the server's challenge, or else for every scope in its `scopes_supported`, plus the scopes of the login it replaces. When a call returns HTTP `403` with `insufficient_scope`, the server becomes `needs auth` and the next login also asks for the scope it named. A login fails if the callback's `iss` is not the discovered issuer, or is missing when the authorization server says it sends one.
 
 Inside the TUI, `/mcp` manages servers live:
 

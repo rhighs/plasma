@@ -13,7 +13,7 @@ use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::oauth::{Auth, Refresh};
+use crate::oauth::{self, Auth, Refresh};
 use crate::rpc::{self, Fail, Kind};
 
 const SESSION: &str = "mcp-session-id";
@@ -36,6 +36,16 @@ pub(crate) struct Link {
     dead: Arc<AtomicBool>,
     gone: Arc<Notify>,
     why: Arc<Mutex<String>>,
+}
+
+fn challenge(res: &Response) -> String {
+    res.headers()
+        .get_all(WWW_AUTHENTICATE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 impl Link {
@@ -165,14 +175,7 @@ impl Link {
             if status == StatusCode::UNAUTHORIZED
                 && let Some(a) = &self.auth
             {
-                let challenge = res
-                    .headers()
-                    .get_all(WWW_AUTHENTICATE)
-                    .iter()
-                    .filter_map(|v| v.to_str().ok())
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(", ");
+                let challenge = challenge(&res);
                 if let Some(t) = sent.filter(|_| !refreshed) {
                     refreshed = true;
                     match a.refresh(&t).await {
@@ -189,6 +192,17 @@ impl Link {
                     }
                 }
                 return Err(Fail::Auth(challenge));
+            }
+            if status == StatusCode::FORBIDDEN
+                && let Some(a) = &self.auth
+            {
+                let challenge = challenge(&res);
+                if oauth::param(&challenge, "error").as_deref() == Some("insufficient_scope") {
+                    if let Some(scope) = oauth::param(&challenge, "scope") {
+                        a.widen(&scope).await;
+                    }
+                    return Err(Fail::Auth(challenge));
+                }
             }
             if status == StatusCode::NOT_FOUND
                 && self

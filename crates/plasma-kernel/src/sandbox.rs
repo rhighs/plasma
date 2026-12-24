@@ -298,6 +298,7 @@ mod tests {
             transport: Transport::Http {
                 url: "https://example.invalid".into(),
                 headers: vec![("Authorization".into(), "test-canary".into())],
+                oauth: None,
             },
             tools: Some(vec!["echo".into()]),
             ..base
@@ -355,6 +356,7 @@ mod tests {
                 plasma_mcp::Transport::Http {
                     url: "https://example.invalid".into(),
                     headers: vec![("Authorization".into(), "test-canary".into())],
+                    oauth: None,
                 },
             ),
             (

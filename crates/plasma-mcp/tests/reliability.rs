@@ -57,6 +57,7 @@ fn http_server_cfg(name: &str, url: &str, timeout: Duration) -> ServerCfg {
         transport: Transport::Http {
             url: url.to_owned(),
             headers: Vec::new(),
+            oauth: None,
         },
         tools: None,
         timeout,

@@ -1911,6 +1911,7 @@ async fn mcp_servers_list_log_in_and_toggle_locally_without_secrets() -> Test {
             transport: plasma_mcp::Transport::Http {
                 url: format!("{url}?key=sekret"),
                 headers: vec![("Authorization".into(), "Bearer sekret".into())],
+                oauth: None,
             },
             tools: None,
             timeout: Duration::from_secs(10),

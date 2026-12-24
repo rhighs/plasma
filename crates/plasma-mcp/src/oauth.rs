@@ -16,6 +16,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use url::{Host, Url};
 
+use crate::{OauthClient, rpc};
+
 const SKEW: u64 = 60;
 const STEP: Duration = Duration::from_secs(15);
 const BODY_MAX: usize = 1024 * 1024;
@@ -33,6 +35,7 @@ struct Saved {
     access: String,
     refresh: Option<String>,
     expires: Option<u64>,
+    scope: Option<String>,
 }
 
 pub(crate) enum Refresh {
@@ -176,6 +179,10 @@ impl Auth {
         self.store().saved.as_ref().map(|s| s.access.clone())
     }
 
+    pub(crate) fn scope(&self) -> Option<String> {
+        self.store().saved.as_ref().and_then(|s| s.scope.clone())
+    }
+
     pub(crate) fn expiring(&self) -> bool {
         self.store()
             .saved
@@ -200,27 +207,28 @@ impl Auth {
         store.dirty = false;
     }
 
+    fn latest(&self) -> Option<Saved> {
+        let mut store = self.store();
+        if !store.dirty {
+            store.saved = read(&self.path, &self.endpoint);
+        }
+        store.saved.clone()
+    }
+
+    pub(crate) async fn widen(&self, scope: &str) {
+        let _turn = self.gate.lock().await;
+        if let Some(cur) = self.latest() {
+            let scope = union(cur.scope.as_deref(), Some(scope));
+            let _ = self.install(Saved { scope, ..cur });
+        }
+    }
+
     pub(crate) async fn refresh(&self, stale: &str) -> Refresh {
         let _turn = self.gate.lock().await;
-        let cur = {
-            let mut store = self.store();
-            if store.dirty {
-                let Some(s) = store.saved.clone() else {
-                    store.dirty = false;
-                    return Refresh::Gone;
-                };
-                s
-            } else {
-                let Some(disk) = read(&self.path, &self.endpoint) else {
-                    store.saved = None;
-                    return Refresh::Gone;
-                };
-                disk
-            }
+        let Some(cur) = self.latest() else {
+            return Refresh::Gone;
         };
         if cur.access != stale {
-            let mut store = self.store();
-            store.saved = Some(cur);
             return Refresh::Ok;
         }
         let Some(rt) = cur.refresh.clone() else {
@@ -412,6 +420,16 @@ pub(crate) fn param(challenge: &str, key: &str) -> Option<String> {
     None
 }
 
+fn union(a: Option<&str>, b: Option<&str>) -> Option<String> {
+    let mut all: Vec<&str> = Vec::new();
+    for s in a.into_iter().chain(b).flat_map(str::split_whitespace) {
+        if !all.contains(&s) {
+            all.push(s);
+        }
+    }
+    (!all.is_empty()).then(|| all.join(" "))
+}
+
 async fn get_json(http: &Client, url: &str) -> Option<Value> {
     let res = http
         .get(url)
@@ -428,6 +446,8 @@ async fn get_json(http: &Client, url: &str) -> Option<Value> {
 }
 
 struct Meta {
+    issuer: String,
+    sends_issuer: bool,
     authorize: String,
     token: String,
     register: Option<String>,
@@ -618,11 +638,16 @@ async fn discover(http: &Client, server: &str, challenge: &str) -> Result<Meta, 
     {
         return Err("the authorization server does not support PKCE S256".into());
     }
+    let supported = rpc::strings(found.as_ref().and_then(|v| v.get("scopes_supported")));
     Ok(Meta {
+        issuer,
+        sends_issuer: m["authorization_response_iss_parameter_supported"] == true,
         authorize,
         token,
         register,
-        scope: param(challenge, "scope"),
+        scope: param(challenge, "scope")
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| Some(supported.join(" "))),
         resource: found
             .as_ref()
             .and_then(|v| v["resource"].as_str())
@@ -637,6 +662,7 @@ async fn register(
 ) -> Result<(String, Option<String>), String> {
     let body = json!({
         "client_name": "plasma",
+        "application_type": "native",
         "redirect_uris": [redirect],
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],
@@ -686,22 +712,33 @@ pub(crate) struct Flow {
     state: String,
 }
 
-pub(crate) async fn begin(server: &str, challenge: &str) -> Result<(String, Flow), String> {
+pub(crate) async fn begin(
+    server: &str,
+    challenge: &str,
+    client: Option<&OauthClient>,
+    earlier: Option<&str>,
+) -> Result<(String, Flow), String> {
     let http = oauth_client()?;
-    let meta = discover(&http, server, challenge).await?;
+    let mut meta = discover(&http, server, challenge).await?;
+    meta.scope = union(earlier, meta.scope.as_deref());
     let allow_loopback = Url::parse(server).is_ok_and(|u| is_loopback(&u));
-    let listener = TcpListener::bind(("127.0.0.1", 0))
+    let port = client.and_then(|c| c.callback_port).unwrap_or(0);
+    let listener = TcpListener::bind(("127.0.0.1", port))
         .await
-        .map_err(|e| format!("cannot listen for the login callback: {e}"))?;
+        .map_err(|e| format!("cannot listen for the login callback on 127.0.0.1:{port}: {e}"))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let redirect = format!("http://127.0.0.1:{port}/callback");
-    let registration = meta
-        .register
-        .as_deref()
-        .ok_or("the server offers no dynamic client registration, which plasma needs")?;
     validate_url(&meta.token, allow_loopback)?;
-    let reg_url = validate_url(registration, allow_loopback)?;
-    let (client_id, secret) = register(&http, reg_url.as_str(), &redirect).await?;
+    let (client_id, secret) = match client {
+        Some(c) => (c.client_id.clone(), c.client_secret.clone()),
+        None => {
+            let registration = meta.register.as_deref().ok_or(
+                "the server offers no dynamic client registration; register an OAuth app with it and set `oauth = { client_id = \"...\" }` on the server in config.toml",
+            )?;
+            let reg_url = validate_url(registration, allow_loopback)?;
+            register(&http, reg_url.as_str(), &redirect).await?
+        }
+    };
     let verifier = URL_SAFE_NO_PAD.encode(random::<48>()?);
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let state = URL_SAFE_NO_PAD.encode(random::<24>()?);
@@ -806,6 +843,18 @@ impl Flow {
                 .await;
                 continue;
             }
+            let issuer = &self.meta.issuer;
+            if q("iss").map_or(self.meta.sends_issuer, |iss| iss != *issuer) {
+                answer(
+                    &mut sock,
+                    "400 Bad Request",
+                    "Login failed. Return to Plasma.",
+                )
+                .await;
+                return Err(format!(
+                    "the login callback does not name the expected issuer {issuer}"
+                ));
+            }
             if let Some(e) = q("error") {
                 answer(
                     &mut sock,
@@ -863,6 +912,7 @@ impl Flow {
             access: t.access,
             refresh: t.refresh,
             expires: t.expires_in.map(|n| now().saturating_add(n)),
+            scope: self.meta.scope,
         })
         .map_err(|e| format!("cannot save login: {e}"))?;
         Ok(())
@@ -889,6 +939,7 @@ mod tests {
             access: "at".into(),
             refresh: None,
             expires: None,
+            scope: None,
         };
         write(&p, &saved)?;
         assert_eq!(
@@ -1150,6 +1201,7 @@ mod tests {
             access: "at".into(),
             refresh: None,
             expires: Some(now() + 10),
+            scope: None,
         };
         auth.install(base.clone())?;
         assert!(
@@ -1202,6 +1254,7 @@ mod tests {
             access: "at2".into(),
             refresh: Some("rt2".into()),
             expires: Some(now() + 3600),
+            scope: None,
         };
         assert!(auth.install(s2.clone()).is_err());
         assert_eq!(auth.token().as_deref(), Some("at2"));
@@ -1240,6 +1293,8 @@ mod tests {
             http: oauth_client()?,
             listener,
             meta: Meta {
+                issuer: "http://127.0.0.1".into(),
+                sends_issuer: false,
                 authorize: "http://127.0.0.1/authorize".into(),
                 token: "http://127.0.0.1/token".into(),
                 register: None,

@@ -37,6 +37,7 @@ pub fn http_cfg(url: &str, token: Option<&str>) -> ServerCfg {
             headers: token
                 .map(|t| vec![("Authorization".to_owned(), t.to_owned())])
                 .unwrap_or_default(),
+            oauth: None,
         },
         tools: None,
         timeout: Duration::from_secs(20),

@@ -7,6 +7,14 @@ use serde::Deserialize;
 const DEFAULT_TIMEOUT_S: u64 = 60;
 const NAME_MAX: usize = 24;
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OauthClient {
+    pub client_id: String,
+    pub client_secret: Option<String>,
+    pub callback_port: Option<u16>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct File {
@@ -19,6 +27,7 @@ pub struct File {
     pub url: Option<String>,
     #[serde(default)]
     pub headers: BTreeMap<String, String>,
+    pub oauth: Option<OauthClient>,
     pub enabled: Option<bool>,
     pub tools: Option<Vec<String>>,
     pub timeout_s: Option<u64>,
@@ -41,6 +50,7 @@ pub enum Transport {
     Http {
         url: String,
         headers: Vec<(String, String)>,
+        oauth: Option<OauthClient>,
     },
 }
 
@@ -182,6 +192,9 @@ pub fn parse_with(
             if !f.headers.is_empty() {
                 return Err(at("`headers` applies only to a `url` server"));
             }
+            if f.oauth.is_some() {
+                return Err(at("`oauth` applies only to a `url` server"));
+            }
             let mut vars = Vec::new();
             for (k, v) in &f.env {
                 vars.push((k.clone(), subst(&format!("env.{k}"), v)?));
@@ -206,9 +219,17 @@ pub fn parse_with(
             for (k, v) in &f.headers {
                 headers.push((k.clone(), subst(&format!("headers.{k}"), v)?));
             }
+            let mut oauth = f.oauth;
+            if let Some(c) = &mut oauth {
+                c.client_id = subst("oauth.client_id", &c.client_id)?;
+                if let Some(s) = &mut c.client_secret {
+                    *s = subst("oauth.client_secret", s)?;
+                }
+            }
             Transport::Http {
                 url: url.clone(),
                 headers,
+                oauth,
             }
         }
     };
@@ -249,6 +270,7 @@ mod tests {
             Transport::Http {
                 url: "https://x.test/mcp".into(),
                 headers: vec![("Authorization".into(), "Bearer s3".into())],
+                oauth: None,
             }
         );
         assert_eq!(s.timeout, Duration::from_secs(60));
@@ -285,6 +307,7 @@ mod tests {
             Transport::Http {
                 url: "https://x.test/mcp".into(),
                 headers: vec![("Authorization".into(), "Bearer s3cret".into())],
+                oauth: None,
             }
         );
         let skipped =
@@ -300,6 +323,48 @@ mod tests {
         assert!(
             err.contains("chmod 600") && !err.contains("s3cret"),
             "{err}"
+        );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_oauth_client_reads_its_secret_from_a_file_and_needs_a_url_server()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir()?;
+        let f = dir.path().join("secret");
+        std::fs::write(&f, "s3cret\n")?;
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600))?;
+        let client = OauthClient {
+            client_id: "${TOKEN}".into(),
+            client_secret: Some(format!("${{file:{}}}", f.display())),
+            callback_port: Some(8765),
+        };
+        let remote = File {
+            oauth: Some(client.clone()),
+            ..http(&[])
+        };
+        assert_eq!(
+            parse("gh", remote, &env)?.ok_or("disabled")?.transport,
+            Transport::Http {
+                url: "https://x.test/mcp".into(),
+                headers: Vec::new(),
+                oauth: Some(OauthClient {
+                    client_id: "s3".into(),
+                    client_secret: Some("s3cret".into()),
+                    callback_port: Some(8765),
+                }),
+            }
+        );
+        let local = File {
+            command: Some("x".into()),
+            oauth: Some(client),
+            ..File::default()
+        };
+        assert_eq!(
+            parse("gh", local, &env),
+            Err("mcp.gh: `oauth` applies only to a `url` server".into())
         );
         Ok(())
     }

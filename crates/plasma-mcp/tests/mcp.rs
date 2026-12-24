@@ -48,6 +48,7 @@ fn transport_labels_carry_no_secrets() {
         Transport::Http {
             url: url.into(),
             headers: vec![("Authorization".into(), "Bearer sekret".into())],
+            oauth: None,
         }
         .label()
     };

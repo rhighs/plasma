@@ -117,6 +117,7 @@ async fn disconnect_with_stalled_http_reader(send_headers: bool) -> Result {
                 transport: Transport::Http {
                     url,
                     headers: Vec::new(),
+                    oauth: None,
                 },
                 tools: None,
                 timeout: deadline,
