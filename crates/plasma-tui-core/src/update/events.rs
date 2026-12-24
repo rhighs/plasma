@@ -5,10 +5,8 @@ use crate::app::{AppState, RetryStatus, TurnEnd};
 use crate::msg::Effect;
 use crate::overlay::Overlay;
 use crate::session::SessionStatus;
-use crate::transcript::TranscriptMessage;
-use crate::transcript::{
-    MESSAGE_WINDOW, MessageKind, SkillLoadStatus, TURN_FAILED, ToolInput, ToolStatus,
-};
+use crate::transcript::{FailedTurn, TranscriptMessage};
+use crate::transcript::{MESSAGE_WINDOW, MessageKind, SkillLoadStatus, ToolInput, ToolStatus};
 use plasma_protocol::{
     Event, FinishReason, FormInfo, ModelRef, SessionMessage, StructuredError, TaskInfo, TaskStatus,
     TokenUsage, ToolContent,
@@ -690,13 +688,14 @@ fn turn_ended(state: &mut AppState, event: &Event, data: TurnEnded) {
             .transcript
             .settle_open_tools(&data.session_id, event.created, &err);
     }
-    if let Some(err) = err_text
-        && !state.transcript.failed_since(&data.session_id, since, &err)
-    {
-        state.transcript.append_notice(
+    if let Some(error) = err_text {
+        state.transcript.turn_failed(
             &data.session_id,
-            event.created,
-            &format!("{TURN_FAILED}{err}"),
+            FailedTurn {
+                since,
+                at: event.created,
+                error,
+            },
         );
     }
 }

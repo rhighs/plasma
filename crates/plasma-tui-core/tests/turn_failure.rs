@@ -100,6 +100,48 @@ fn loaded_history_replaces_the_notice_for_the_same_failure() -> Test {
 }
 
 #[test]
+fn a_failed_compact_keeps_its_reason_over_a_refetch() -> Test {
+    let failed_step: SessionMessage = serde_json::from_value(json!({
+        "type": "assistant", "id": "msg_a", "agent": "main",
+        "model": { "id": "m", "providerID": "p" },
+        "time": { "created": 1_001.0, "completed": 1_002.0 }, "content": [], "finish": "error",
+        "error": { "type": "provider", "message": ERROR }
+    }))?;
+    let failed_turn = failed_outside_a_step("msg_err_1", 1_001.0)?;
+    let summary = json!({
+        "sessionID": "ses_1",
+        "message": {
+            "type": "compaction", "id": "msg_c", "status": "failed",
+            "time": { "created": 2_000.0 }
+        }
+    });
+    for (failure, summary) in [
+        (&failed_step, Some(&summary)),
+        (&failed_step, None),
+        (&failed_turn, None),
+    ] {
+        let mut state = ready();
+        let history = vec![user_message("msg_u1", "go", 1_000.0)?, failure.clone()];
+        load_messages(&mut state, "ses_1", history.clone());
+        if let Some(summary) = summary {
+            send_json(
+                &mut state,
+                "compaction",
+                "session.compaction.updated",
+                2_000.0,
+                summary.clone(),
+            )?;
+        }
+        turn(&mut state, 2_000.0, None)?;
+        let expected = [format!("row: {ERROR}"), format!("turn failed: {ERROR}")];
+        assert_eq!(failures(&state), expected);
+        load_messages(&mut state, "ses_1", history);
+        assert_eq!(failures(&state), expected, "summary {}", summary.is_some());
+    }
+    Ok(())
+}
+
+#[test]
 fn a_turn_failure_without_a_message_is_an_error_row_after_a_reload() -> Test {
     let mut state = ready();
     load_messages(

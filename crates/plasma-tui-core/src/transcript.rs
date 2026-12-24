@@ -7,7 +7,6 @@ use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 pub const MESSAGE_WINDOW: usize = 100_000;
-pub(crate) const TURN_FAILED: &str = "turn failed: ";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum AssistantPart {
@@ -675,6 +674,13 @@ impl SessionBlockCache {
     }
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct FailedTurn {
+    pub since: Option<f64>,
+    pub at: f64,
+    pub error: String,
+}
+
 #[derive(Debug, Clone, Default)]
 struct SessionTranscript {
     messages: Vec<TranscriptMessage>,
@@ -683,6 +689,7 @@ struct SessionTranscript {
     undelivered: BTreeSet<String>,
     delivered: BTreeSet<String>,
     hidden: BTreeSet<String>,
+    failed_turns: HashMap<String, FailedTurn>,
     cache: Arc<SessionBlockCache>,
 }
 
@@ -692,22 +699,24 @@ impl SessionTranscript {
             && (message.local || self.undelivered.contains(&message.id))
     }
 
+    fn records(&self, turn: &FailedTurn) -> bool {
+        self.messages.iter().any(|message| {
+            turn.since.is_none_or(|since| message.created >= since)
+                && message.created <= turn.at
+                && message.failure() == Some(turn.error.as_str())
+        })
+    }
+
     fn drop_repeated_failures(&mut self) {
-        let undelivered = &self.undelivered;
-        let mut failed: Option<String> = None;
-        self.messages.retain(|message| {
-            if let Some(error) = message.failure() {
-                failed = Some(error.to_owned());
+        let mut failed_turns = std::mem::take(&mut self.failed_turns);
+        failed_turns.retain(|notice, turn| {
+            let repeated = self.records(turn);
+            if repeated {
+                self.messages.retain(|message| message.id != *notice);
             }
-            match &message.kind {
-                MessageKind::User { .. } if !undelivered.contains(&message.id) => failed = None,
-                MessageKind::Notice { text } if message.local && failed.is_some() => {
-                    return text.strip_prefix(TURN_FAILED) != failed.as_deref();
-                }
-                _ => {}
-            }
-            true
+            !repeated
         });
+        self.failed_turns = failed_turns;
     }
 
     fn invalidate_cache(&mut self) {
@@ -1180,10 +1189,19 @@ impl Transcript {
         }
     }
 
-    pub(crate) fn failed_since(&self, session_id: &str, since: Option<f64>, error: &str) -> bool {
-        self.messages(session_id).iter().any(|message| {
-            since.is_none_or(|at| message.created >= at) && message.failure() == Some(error)
-        })
+    pub(crate) fn turn_failed(&mut self, session_id: &str, turn: FailedTurn) {
+        if self
+            .sessions
+            .get(session_id)
+            .is_some_and(|session| session.records(&turn))
+        {
+            return;
+        }
+        let text = format!("turn failed: {}", turn.error);
+        let notice = self.append_notice(session_id, turn.at, &text);
+        if let Some(session) = self.sessions.get_mut(session_id) {
+            session.failed_turns.insert(notice, turn);
+        }
     }
 
     pub fn append_notice(&mut self, session_id: &str, created: f64, text: &str) -> String {
