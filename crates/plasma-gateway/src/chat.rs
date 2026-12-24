@@ -316,7 +316,10 @@ impl Enc {
                 self.finish = f;
                 String::new()
             }
-            Delta::Signature(_) | Delta::Redacted(_) | Delta::ToolExtra { .. } => String::new(),
+            Delta::Signature(_)
+            | Delta::Redacted(_)
+            | Delta::Phase(_)
+            | Delta::ToolExtra { .. } => String::new(),
         }
     }
 

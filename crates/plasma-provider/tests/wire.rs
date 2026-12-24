@@ -209,7 +209,7 @@ async fn prompt_images_reach_the_responses_wire() -> Test {
     });
     let body = sent(Wire::OpenaiResponses, &req).await?;
     assert_eq!(
-        body["input"][0],
+        body["input"][1],
         json!({
             "role": "user",
             "content": [
@@ -1162,9 +1162,16 @@ async fn responses_request_summaries_without_overriding_default_effort() -> Test
 }
 
 #[tokio::test]
-async fn responses_get_back_this_turns_encrypted_reasoning() -> Test {
+async fn responses_get_back_every_turns_encrypted_reasoning() -> Test {
     let mut messages = vec![said("first")];
     messages.extend(step("summary", Some("enc-old"), "c0"));
+    messages.push(Message {
+        role: Role::Assistant,
+        parts: vec![Part::Reasoning {
+            text: "cut off".into(),
+            signature: Some("enc-alone".into()),
+        }],
+    });
     messages.push(said("second"));
     messages.extend(step("summary", Some("enc-new"), "c1"));
     let req = ModelRequest {
@@ -1187,9 +1194,51 @@ async fn responses_get_back_this_turns_encrypted_reasoning() -> Test {
         .iter()
         .filter(|i| i["type"] == "reasoning")
         .collect();
-    assert_eq!(items.len(), 1, "{body}");
-    assert_eq!(items[0]["encrypted_content"], "enc-new");
-    assert_eq!(items[0]["summary"][0]["text"], "summary");
+    assert_eq!(items.len(), 2, "{body}");
+    assert_eq!(items[0]["encrypted_content"], "enc-old");
+    assert_eq!(items[1]["encrypted_content"], "enc-new");
+    assert_eq!(items[1]["summary"][0]["text"], "summary");
+    Ok(())
+}
+
+#[tokio::test]
+async fn responses_round_trip_the_phase_of_an_assistant_message() -> Test {
+    let data = concat!(
+        "data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"Looking.\"}\n\n",
+        "data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"role\":\"assistant\",\"phase\":\"commentary\"}}\n\n",
+        "data: {\"type\":\"response.completed\",\"response\":{}}\n\n",
+    );
+    let (out, _) = replay(
+        Wire::OpenaiResponses,
+        vec![data.as_bytes().to_vec()],
+        &request(),
+    )
+    .await?;
+    assert_eq!(
+        ok(out)?,
+        [
+            Delta::Text("Looking.".into()),
+            Delta::Phase("commentary".into()),
+            Delta::Finish(Finish::Stop),
+        ]
+    );
+
+    let mut req = request();
+    for m in &mut req.messages {
+        m.parts.push(Part::Phase("commentary".into()));
+    }
+    let body = sent(Wire::OpenaiResponses, &req).await?;
+    let phased: Vec<_> = body["input"]
+        .as_array()
+        .ok_or("no input")?
+        .iter()
+        .filter(|i| i.get("phase").is_some())
+        .collect();
+    assert_eq!(
+        phased,
+        [&json!({ "role": "assistant", "content": "ok", "phase": "commentary" })],
+        "{body}"
+    );
     Ok(())
 }
 

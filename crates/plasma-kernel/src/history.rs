@@ -105,7 +105,13 @@ fn render(
         for p in &m.parts {
             let s = |k: &str| p.data.get(k).and_then(Value::as_str).map(str::to_owned);
             match p.kind.as_str() {
-                "text" => parts.extend(s("text").filter(|t| !t.is_empty()).map(Part::Text)),
+                "text" => {
+                    let Some(text) = s("text").filter(|t| !t.is_empty()) else {
+                        continue;
+                    };
+                    parts.push(Part::Text(text));
+                    parts.extend(s("phase").filter(|_| own).map(Part::Phase));
+                }
                 "file" => parts.push(Part::Text(format!(
                     "<file path=\"{}\">\n{}\n</file>",
                     s("path").unwrap_or_default(),
@@ -191,7 +197,7 @@ pub(crate) fn retained(msgs: &[Message]) -> u64 {
                     + crate::prompt::estimate(&input.to_string()) as u64
             }
             Part::Image { .. } => 1600,
-            Part::Reasoning { .. } | Part::Redacted(_) => 0,
+            Part::Reasoning { .. } | Part::Redacted(_) | Part::Phase(_) => 0,
         })
         .sum()
 }
@@ -360,6 +366,25 @@ mod tests {
             })
             .collect();
         assert_eq!(kept, ["sig"]);
+    }
+
+    #[test]
+    fn phase_goes_back_only_to_the_model_that_wrote_it() {
+        let mut msg = assistant("openai/gpt", "enc");
+        msg.parts[1].data["phase"] = json!("commentary");
+        let sent = |model: &str| -> Vec<Part> {
+            request(std::slice::from_ref(&msg), false, model, &Thinking::Omit)
+                .into_iter()
+                .filter(|m| m.role == Role::Assistant)
+                .flat_map(|m| m.parts)
+                .collect()
+        };
+        let text = Part::Text("ok".into());
+        assert_eq!(
+            sent("openai/gpt"),
+            [text.clone(), Part::Phase("commentary".into())]
+        );
+        assert_eq!(sent("openrouter/claude"), [text]);
     }
 
     #[test]

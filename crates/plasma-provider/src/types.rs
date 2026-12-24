@@ -55,6 +55,7 @@ pub enum Part {
         signature: Option<String>,
     },
     Redacted(String),
+    Phase(String),
     ToolCall {
         id: String,
         name: String,
@@ -165,6 +166,7 @@ pub enum Delta {
     Reasoning(String),
     Signature(String),
     Redacted(String),
+    Phase(String),
     ToolStart { idx: u32, id: String, name: String },
     ToolArgs { idx: u32, fragment: String },
     ToolExtra { idx: u32, extra: Value },
