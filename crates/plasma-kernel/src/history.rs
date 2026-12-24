@@ -350,11 +350,13 @@ mod tests {
                     id: "reasoning".into(),
                     kind: "reasoning".into(),
                     data: json!({ "text": "plan", "signature": enc }),
+                    updated: 0,
                 },
                 plasma_store::Part {
                     id: "text".into(),
                     kind: "text".into(),
                     data: json!({ "text": "ok" }),
+                    updated: 0,
                 },
             ],
         }
@@ -437,6 +439,7 @@ mod tests {
             id: "text".into(),
             kind: "text".into(),
             data: json!({ "text": format!("step {i} {}", "t".repeat(i % 7 * 9)) }),
+            updated: 0,
         }];
         parts.extend((0..tools).map(|j| {
             let name = names[(i + j) % names.len()];
@@ -450,6 +453,7 @@ mod tests {
                     "status": "completed",
                     "output": "o".repeat(30 + (i * 53 + j * 17) % 900),
                 }),
+                updated: 0,
             }
         }));
         plasma_store::Message {
@@ -492,6 +496,7 @@ mod tests {
             id: "image:0".into(),
             kind: "image".into(),
             data: json!({ "media_type": "image/png", "data": "iVBORw0K" }),
+            updated: 0,
         });
         let parts: Vec<_> = request(&[msg], false, "m", &Thinking::Own)
             .into_iter()
@@ -541,6 +546,7 @@ mod tests {
                     id: "summary".into(),
                     kind: "summary".into(),
                     data: json!({ "text": "so far" }),
+                    updated: 0,
                 }],
                 ..turn("user", 1, 0)
             },

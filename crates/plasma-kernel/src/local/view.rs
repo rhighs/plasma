@@ -309,7 +309,7 @@ fn assistant(m: &Message, step: Option<&Event>) -> Value {
         .parts
         .iter()
         .filter_map(|p| {
-            let mut rendered = part(p, m.created)?;
+            let mut rendered = part(p)?;
             if p.kind == "reasoning" {
                 if rendered.get("hidden").is_some() {
                     rendered["ordinal"] = p.data["ordinal"].clone();
@@ -360,7 +360,7 @@ pub(crate) fn visible_reasoning(data: &Value) -> Option<&str> {
     data.get("text")?.as_str().filter(|text| !text.is_empty())
 }
 
-fn part(p: &Part, created: i64) -> Option<Value> {
+fn part(p: &Part) -> Option<Value> {
     let d = &p.data;
     match p.kind.as_str() {
         "text" => Some(json!({ "type": "text", "text": d.get("text")? })),
@@ -371,14 +371,20 @@ fn part(p: &Part, created: i64) -> Option<Value> {
             }
             None => None,
         },
-        "tool" => Some(json!({
-            "type": "tool",
-            "id": d.get("call_id")?,
-            "name": d.get("name")?,
-            "executed": true,
-            "state": tool_state(d),
-            "time": { "created": created },
-        })),
+        "tool" => {
+            let elapsed = d.get("elapsed_ms").and_then(Value::as_i64);
+            Some(json!({
+                "type": "tool",
+                "id": d.get("call_id")?,
+                "name": d.get("name")?,
+                "executed": true,
+                "state": tool_state(d),
+                "time": {
+                    "created": p.updated - elapsed.unwrap_or(0),
+                    "completed": elapsed.map(|_| p.updated),
+                },
+            }))
+        }
         _ => None,
     }
 }
@@ -612,6 +618,7 @@ mod tests {
                     } else {
                         json!({ "text": text })
                     },
+                    updated: 0,
                 })
                 .collect(),
         }
@@ -654,6 +661,29 @@ mod tests {
         ]));
         assert_eq!(v["type"], "user");
         assert_eq!(v["text"], "hello");
+    }
+
+    #[test]
+    fn a_tool_ends_at_its_last_event_and_has_no_end_without_a_stored_duration() {
+        let time = |data: Value| {
+            let tool = Part {
+                id: "tool:c1".into(),
+                kind: "tool".into(),
+                data,
+                updated: 5_000,
+            };
+            part(&tool).map(|row| row["time"].clone())
+        };
+        let mut data = json!({ "call_id": "c1", "name": "shell", "status": "completed" });
+        assert_eq!(
+            time(data.clone()),
+            Some(json!({ "created": 5_000, "completed": null }))
+        );
+        data["elapsed_ms"] = json!(1_200);
+        assert_eq!(
+            time(data),
+            Some(json!({ "created": 3_800, "completed": 5_000 }))
+        );
     }
 
     fn fail(id: &str, data: Value) -> Event {
@@ -705,11 +735,13 @@ mod tests {
                     id: "text".into(),
                     kind: "text".into(),
                     data: json!({ "text": "fix bug" }),
+                    updated: 0,
                 },
                 plasma_store::Part {
                     id: "file:0".into(),
                     kind: "file".into(),
                     data: json!({ "path": "a.rs", "text": "RAW FILE BODY" }),
+                    updated: 0,
                 },
             ],
         };
@@ -730,6 +762,7 @@ mod tests {
                 id: "text".into(),
                 kind: "text".into(),
                 data: json!({ "text": id }),
+                updated: 0,
             }],
         };
         let mk_ev = |seq: i64, id: &str, kind: &str, data: Value| Event {

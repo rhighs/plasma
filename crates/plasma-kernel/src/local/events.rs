@@ -390,6 +390,7 @@ impl Translator {
                                 "content": [{ "type": "text", "text": p.get("output") }],
                                 "metadata": view::tool_metadata(p),
                                 "executed": true,
+                                "elapsed": p.get("elapsed_ms"),
                             })),
                         )]
                     }
@@ -413,6 +414,7 @@ impl Translator {
                                 "error": view::error("tool", p.get("output")),
                                 "metadata": view::tool_metadata(p),
                                 "executed": true,
+                                "elapsed": p.get("elapsed_ms"),
                             })),
                         ));
                         out

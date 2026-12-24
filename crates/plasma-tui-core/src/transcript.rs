@@ -1357,7 +1357,7 @@ impl Transcript {
         self.next_revision
     }
 
-    fn local_id(&mut self, prefix: &str) -> String {
+    pub(crate) fn local_id(&mut self, prefix: &str) -> String {
         self.next_local = self.next_local.saturating_add(1);
         format!("{prefix}-{}", self.next_local)
     }

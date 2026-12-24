@@ -82,14 +82,15 @@ pub(super) fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
         if command.is_empty() {
             return Vec::new();
         }
-        let now = state.connection.now();
-        state
-            .transcript
-            .append_notice(&session_id, now, &format!("$ {command}"));
+        let queued = state
+            .sessions
+            .is_running(&session_id)
+            .then(|| queue_shell(state, &session_id, command));
         return vec![Effect::RunShell {
             session_id,
             command: command.to_owned(),
             background,
+            queued,
         }];
     }
     if state.composer.mode() == Mode::Prompt
@@ -117,6 +118,53 @@ pub(super) fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
         text: submitted.text,
         files: submitted.files,
     }]
+}
+
+fn queue_shell(state: &mut AppState, session_id: &str, command: &str) -> String {
+    let id = state.transcript.local_id("shell");
+    state.queued.insert(
+        id.clone(),
+        crate::app::QueuedItem {
+            created: state.connection.now(),
+            files: Vec::new(),
+            session_id: session_id.to_owned(),
+            synthetic: false,
+            text: format!("$ {command}"),
+            description: None,
+            source: None,
+            status: None,
+        },
+    );
+    id
+}
+
+pub(super) fn shell_started(state: &mut AppState, session_id: &str, command: &str) {
+    let text = format!("$ {command}");
+    let id = state
+        .queued
+        .iter()
+        .find(|(id, item)| {
+            id.starts_with("shell-") && item.session_id == session_id && item.text == text
+        })
+        .map(|(id, _)| id.clone());
+    if let Some(id) = id {
+        state.queued.remove(&id);
+    }
+}
+
+pub(super) fn shell_finished(
+    state: &mut AppState,
+    session_id: String,
+    queued: Option<String>,
+    result: Result<(), String>,
+) -> Vec<Effect> {
+    if let Some(id) = queued {
+        state.queued.remove(&id);
+    }
+    match result {
+        Ok(()) => Vec::new(),
+        Err(message) => super::session::action_failed(state, Some(session_id), &message),
+    }
 }
 
 fn stamp_prompt(state: &mut AppState, client_id: &str, now: f64) {

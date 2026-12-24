@@ -72,9 +72,15 @@ pub(crate) fn intercept(effect: &Effect) -> Option<Msg> {
         Effect::FetchCommands => Msg::CommandsLoaded(vec![]),
         Effect::FetchSkills => catalog(CatalogPart::Skills),
         Effect::FetchIntegrations => catalog(CatalogPart::Integrations),
+        Effect::RunShell {
+            session_id, queued, ..
+        } => Msg::ShellFinished {
+            session_id: session_id.clone(),
+            queued: queued.clone(),
+            result: Err(DENIED.into()),
+        },
         Effect::FindFiles { .. }
         | Effect::RunCommand { .. }
-        | Effect::RunShell { .. }
         | Effect::FetchDiff { .. }
         | Effect::MoveSession { .. }
         | Effect::ChangeLocation { .. }
@@ -209,12 +215,28 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_shell_command_names_its_session_and_its_pending_row() {
+        let msg = intercept(&Effect::RunShell {
+            session_id: "s".into(),
+            command: "echo test".into(),
+            background: false,
+            queued: Some("shell-1".into()),
+        });
+        assert!(
+            matches!(&msg, Some(Msg::ShellFinished { session_id, queued: Some(row), result: Err(_) })
+                if session_id == "s" && row == "shell-1"),
+            "{msg:?}"
+        );
+    }
+
+    #[test]
     fn host_shell_discovery_and_setup_never_reach_the_client() {
         for effect in [
             Effect::RunShell {
                 session_id: "s".into(),
                 command: "echo test".into(),
                 background: false,
+                queued: None,
             },
             Effect::FindFiles {
                 query: "example".into(),

@@ -167,6 +167,7 @@ pub struct Part {
     pub id: String,
     pub kind: String,
     pub data: Value,
+    pub updated: i64,
 }
 
 #[derive(Debug, Clone)]

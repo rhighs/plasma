@@ -1135,22 +1135,18 @@ impl Kernel {
                 let (input, res) = out?;
                 self.close_asks(sid, &c.id).await?;
                 let answered = c.name == "question" && res.is_ok();
-                if cancel.is_cancelled()
+                let interrupted = cancel.is_cancelled()
                     && !answered
-                    && !(self.inner.sandbox.is_some() && res.is_err())
-                {
-                    self.append(vec![tool_error_part(
+                    && !(self.inner.sandbox.is_some() && res.is_err());
+                let mut done = match &res {
+                    _ if interrupted => tool_error_part(
                         sid,
                         mid,
                         c,
                         &input,
                         "interrupted",
                         &plasma_tools::Error::Cancelled,
-                    )])
-                    .await?;
-                    continue;
-                }
-                let mut done = match &res {
+                    ),
                     Ok(o) => tool_output_part(sid, mid, c, &input, o),
                     Err(e) => tool_error_part(sid, mid, c, &input, &e.to_string(), e),
                 };
@@ -1850,6 +1846,7 @@ impl Kernel {
                 arguments: input.clone(),
             },
         };
+        let started = Instant::now();
         let res = self
             .run_tool(
                 &mid,
@@ -1859,18 +1856,20 @@ impl Kernel {
                 Some(background),
             )
             .await;
+        let took = started.elapsed();
         let interrupted = if background {
             matches!(&res, Err(plasma_tools::Error::Cancelled))
         } else {
             cancel.is_cancelled()
         };
-        let done = match &res {
+        let mut done = match &res {
             Ok(o) => tool_output_part(sid, &mid, &call, &input, o),
             Err(e) if interrupted && self.inner.sandbox.is_none() => {
                 tool_error_part(sid, &mid, &call, &input, "interrupted", e)
             }
             Err(e) => tool_error_part(sid, &mid, &call, &input, &e.to_string(), e),
         };
+        done.data["data"]["elapsed_ms"] = json!(took.as_millis());
         let step = if interrupted {
             json!({ "turn_id": turn_id, "step": 1, "message_id": mid, "error": "Step interrupted", "aborted": true, "retryable": false })
         } else {
@@ -1949,13 +1948,16 @@ impl Kernel {
             dir: None,
             name: None,
         };
+        let started = Instant::now();
         let res = self.delegate(sid, spec, false, false, cancel).await;
+        let took = started.elapsed();
         let interrupted = cancel.is_cancelled();
-        let done = match &res {
+        let mut done = match &res {
             Ok(o) => tool_part(sid, &mid, &call, &input, "completed", Some(&o.text)),
             Err(e) if interrupted => tool_error_part(sid, &mid, &call, &input, "interrupted", e),
             Err(e) => tool_error_part(sid, &mid, &call, &input, &e.to_string(), e),
         };
+        done.data["data"]["elapsed_ms"] = json!(took.as_millis());
         let step = if interrupted {
             ev(
                 sid,
@@ -2326,6 +2328,7 @@ fn tool_error_part(
     e: &plasma_tools::Error,
 ) -> NewEvent {
     let mut done = tool_part(sid, mid, c, input, "error", Some(text));
+    done.data["data"]["elapsed_ms"] = json!(0);
     let metadata = e.metadata();
     if !metadata.is_null() {
         done.data["data"]["metadata"] = metadata;
