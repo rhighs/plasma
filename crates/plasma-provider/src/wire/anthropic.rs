@@ -111,7 +111,7 @@ fn message(m: &Message) -> Option<Value> {
 fn part(p: &Part) -> Option<Value> {
     Some(match p {
         Part::Text(t) if !t.is_empty() => json!({ "type": "text", "text": t }),
-        Part::Text(_) => return None,
+        Part::Text(_) | Part::Phase(_) => return None,
         Part::Reasoning { text, signature } => {
             json!({ "type": "thinking", "thinking": text, "signature": signature.as_ref()? })
         }

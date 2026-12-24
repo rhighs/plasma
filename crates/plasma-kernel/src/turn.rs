@@ -1004,7 +1004,11 @@ impl Kernel {
             })
             .collect();
         if !acc.text.is_empty() {
-            parts.push(part(sid, mid, "text", "text", json!({ "text": acc.text })));
+            let mut data = json!({ "text": acc.text });
+            if let Some(phase) = &acc.phase {
+                data["phase"] = json!(phase);
+            }
+            parts.push(part(sid, mid, "text", "text", data));
         }
         match end {
             End::Cancelled => {

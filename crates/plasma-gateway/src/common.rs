@@ -73,6 +73,7 @@ impl Reply {
             Delta::Finish(f) => self.finish = f,
             Delta::Signature(_)
             | Delta::Redacted(_)
+            | Delta::Phase(_)
             | Delta::ToolExtra { .. }
             | Delta::ToolEnd { .. } => {}
         }

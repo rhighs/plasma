@@ -9,12 +9,10 @@ use crate::types::{Delta, Finish, ModelRequest, Part, Role, Usage};
 
 pub(super) fn body(req: &ModelRequest) -> Value {
     let mut input = Vec::new();
-    let turn = req
-        .messages
-        .iter()
-        .rposition(|m| m.role == Role::User && !joined_text(&m.parts).is_empty())
-        .unwrap_or(0);
-    for (i, m) in req.messages.iter().enumerate() {
+    if let Some(s) = req.system.as_ref().filter(|s| !s.is_empty()) {
+        input.push(json!({ "role": "developer", "content": s }));
+    }
+    for m in &req.messages {
         let text = joined_text(&m.parts);
         let mut items: Vec<Value> = Vec::new();
         let mut loose: Vec<Value> = Vec::new();
@@ -58,7 +56,7 @@ pub(super) fn body(req: &ModelRequest) -> Value {
             Role::User => "user",
             Role::Assistant => "assistant",
         };
-        let thoughts = m.parts.iter().filter(|_| i > turn).filter_map(|p| match p {
+        let thoughts = m.parts.iter().filter_map(|p| match p {
             Part::Reasoning {
                 text,
                 signature: Some(enc),
@@ -73,7 +71,7 @@ pub(super) fn body(req: &ModelRequest) -> Value {
             })),
             _ => None,
         });
-        let msg = if loose.is_empty() {
+        let mut msg = if loose.is_empty() {
             (!text.is_empty()).then(|| json!({ "role": role, "content": text }))
         } else {
             let mut content = Vec::new();
@@ -89,7 +87,16 @@ pub(super) fn body(req: &ModelRequest) -> Value {
                 input.extend(msg);
             }
             Role::Assistant => {
-                input.extend(thoughts);
+                let phase = m.parts.iter().find_map(|p| match p {
+                    Part::Phase(p) => Some(p),
+                    _ => None,
+                });
+                if let Some((msg, phase)) = msg.as_mut().zip(phase) {
+                    msg["phase"] = json!(phase);
+                }
+                if msg.is_some() || !items.is_empty() {
+                    input.extend(thoughts);
+                }
                 input.extend(msg);
                 input.extend(items);
             }
@@ -103,9 +110,6 @@ pub(super) fn body(req: &ModelRequest) -> Value {
     ]);
     if let Some(key) = req.cache_key.as_deref().filter(|k| !k.is_empty()) {
         b.insert("prompt_cache_key".into(), json!(key));
-    }
-    if let Some(s) = &req.system {
-        b.insert("instructions".into(), json!(s));
     }
     if let Some(n) = req.max_tokens {
         b.insert("max_output_tokens".into(), json!(n));
@@ -167,6 +171,9 @@ impl State {
                 if !enc.is_empty() {
                     out.push_back(Delta::Signature(enc.to_owned()));
                 }
+            }
+            "response.output_item.done" if text(&v, "/item/type") == "message" => {
+                emit(out, text(&v, "/item/phase"), Delta::Phase);
             }
             "response.output_item.done" => {
                 if let Some((idx, seen)) = self.tools.remove(&item) {
