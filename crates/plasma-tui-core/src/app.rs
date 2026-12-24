@@ -991,19 +991,6 @@ pub enum CatalogPart {
     Integrations,
 }
 
-impl CatalogPart {
-    pub fn overlay(self) -> crate::overlay::Overlay {
-        match self {
-            Self::Sessions => crate::overlay::Overlay::Sessions,
-            Self::Models => crate::overlay::Overlay::Models,
-            Self::Skills => crate::overlay::Overlay::Skills,
-            Self::Mcp => crate::overlay::Overlay::Mcp,
-            Self::Integrations => crate::overlay::Overlay::Connect,
-            Self::Commands | Self::Agents => crate::overlay::Overlay::Palette,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct Catalog {
     pub models: Loaded<ModelInfo>,
@@ -1042,10 +1029,7 @@ pub struct AppState {
     pub overlays: Overlays,
     pub requests: Requests,
     pub tasks: TaskState,
-    pub creating: Option<String>,
-    pub creating_intent: Option<plasma_protocol::InputIntent>,
-    pub creating_since: Option<f64>,
-    pub creating_draft: Option<crate::composer::Snapshot>,
+    pub creating: Option<Creating>,
     pub notice: Option<Notice>,
     pub notice_until: Option<f64>,
     pub retry_notice: Option<(Option<String>, Notice, RetryClock)>,
@@ -1082,6 +1066,13 @@ pub struct AppState {
     pub resource_status: Option<plasma_protocol::ResourceStatus>,
     pub resources_live_seen: bool,
     pub sandbox: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Creating {
+    pub intent: plasma_protocol::InputIntent,
+    pub since: f64,
+    pub draft: crate::composer::Snapshot,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1431,7 +1422,7 @@ impl AppState {
             return None;
         }
         let Some(session_id) = self.active_session() else {
-            return self.creating_since;
+            return self.creating.as_ref().map(|creating| creating.since);
         };
         if self.sessions.is_running(session_id) {
             return None;

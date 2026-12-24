@@ -1,5 +1,4 @@
 use super::composer::{history_messages, retry_prompt};
-use super::overlay::settle;
 use crate::app::{AppState, Notice, StopAsk};
 use crate::msg::Effect;
 use crate::overlay::Overlay;
@@ -182,9 +181,6 @@ pub(super) fn tasks_loaded(
         }
     }
     state.tasks.replace_tasks(&session_id, tasks);
-    if !state.sessions.loading() || !crate::overlay::agent_rows(state).is_empty() {
-        settle(state, Overlay::Agents);
-    }
     let children: Vec<_> = state
         .tasks
         .tasks()
@@ -251,8 +247,6 @@ pub(super) fn sessions_loaded(state: &mut AppState, sessions: &[SessionInfo]) ->
         }
     }
     state.sessions.succeed();
-    settle(state, Overlay::Sessions);
-    settle(state, Overlay::Agents);
     if state.connection.is_connected() {
         let mut effects = fetch_new_ancestors(state, &before);
         effects.extend(fetch_task_requests(state, &before_scope, None));
@@ -295,10 +289,22 @@ pub(super) fn action_failed(
     session_id: Option<String>,
     message: &str,
 ) -> Vec<Effect> {
-    warn(state, &format!("failed: {message}"));
-    let Some(session_id) = session_id.or_else(|| state.active_session.clone()) else {
+    let Some(session_id) = session_id else {
+        warn(state, &format!("failed: {message}"));
         return Vec::new();
     };
+    let notice = if state.active_session() == Some(session_id.as_str()) {
+        format!("failed: {message}")
+    } else {
+        let title = state
+            .sessions
+            .get(&session_id)
+            .and_then(|session| session.title.as_deref())
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or("another session");
+        format!("failed in {title}: {message}")
+    };
+    warn(state, &notice);
     let now = state.connection.now();
     state
         .transcript

@@ -10,8 +10,6 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     match msg {
         Msg::ModelsLoaded(models) => {
             state.catalog.models.succeed(models);
-            settle(state, Overlay::Models);
-            settle(state, Overlay::Effort);
             Vec::new()
         }
         Msg::AgentsLoaded(agents) => {
@@ -20,21 +18,17 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::CommandsLoaded(commands) => {
             state.catalog.commands.succeed(commands);
-            settle(state, Overlay::Palette);
             Vec::new()
         }
         Msg::CatalogFailed { part, error } => {
             match part {
-                CatalogPart::Sessions => state.sessions.fail(error.clone()),
-                CatalogPart::Models => state.catalog.models.fail(error.clone()),
-                CatalogPart::Agents => state.catalog.agents.fail(error.clone()),
-                CatalogPart::Commands => state.catalog.commands.fail(error.clone()),
-                CatalogPart::Skills => state.catalog.skills.fail(error.clone()),
-                CatalogPart::Mcp => state.catalog.mcp.fail(error.clone()),
-                CatalogPart::Integrations => state.catalog.integrations.fail(error.clone()),
-            }
-            if let Some(surface) = state.overlays.surface_mut(part.overlay()) {
-                surface.fail(error);
+                CatalogPart::Sessions => state.sessions.fail(error),
+                CatalogPart::Models => state.catalog.models.fail(error),
+                CatalogPart::Agents => state.catalog.agents.fail(error),
+                CatalogPart::Commands => state.catalog.commands.fail(error),
+                CatalogPart::Skills => state.catalog.skills.fail(error),
+                CatalogPart::Mcp => state.catalog.mcp.fail(error),
+                CatalogPart::Integrations => state.catalog.integrations.fail(error),
             }
             Vec::new()
         }
@@ -102,7 +96,6 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::SkillsLoaded(skills) => {
             state.catalog.skills.succeed(skills);
-            settle(state, Overlay::Skills);
             Vec::new()
         }
         Msg::CompactionAtSaved(result) => {
@@ -179,12 +172,10 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::McpLoaded(servers) => {
             state.catalog.mcp.succeed(servers);
-            settle(state, Overlay::Mcp);
             Vec::new()
         }
         Msg::IntegrationsLoaded(integrations) => {
             state.catalog.integrations.succeed(integrations);
-            settle(state, Overlay::Connect);
             Vec::new()
         }
         Msg::McpConfigLoaded(cfg) => crate::manage::open_mcp(state, Some(&cfg)),
@@ -218,9 +209,6 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             None => Vec::new(),
         },
         Msg::McpChanged => {
-            if let Some(surface) = state.overlays.surface_mut(Overlay::Mcp) {
-                surface.begin();
-            }
             state.catalog.mcp.begin();
             vec![Effect::FetchMcp]
         }
@@ -302,9 +290,6 @@ fn mcp_saved(state: &mut AppState, name: &str, edit: bool) -> Vec<Effect> {
         state,
         &format!("{} {name}", if edit { "updated" } else { "added" }),
     );
-    if let Some(surface) = state.overlays.surface_mut(Overlay::Mcp) {
-        surface.begin();
-    }
     state.catalog.mcp.begin();
     vec![Effect::FetchMcp]
 }
@@ -611,35 +596,21 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
     match overlay {
         Overlay::Sessions => {
             if !state.sessions.loading() {
-                if !state.sessions.loaded()
-                    && let Some(surface) = state.overlays.surface_mut(overlay)
-                {
-                    surface.begin();
-                }
                 state.sessions.begin();
                 effects.push(Effect::FetchSessions { usage_limit: 50 });
                 effects.push(fetch_active(state));
             }
         }
         Overlay::Models | Overlay::Effort => {
-            if overlay == Overlay::Models || !state.catalog.models.loaded {
-                if !state.catalog.models.loaded {
-                    state.catalog.models.begin();
-                    if let Some(surface) = state.overlays.surface_mut(overlay) {
-                        surface.begin();
-                    }
-                }
+            let models = &mut state.catalog.models;
+            if overlay == Overlay::Models || !models.loaded || models.error.is_some() {
+                models.begin();
                 effects.push(Effect::FetchModels);
             }
         }
         Overlay::Agents => {
             if !state.sessions.loaded() {
                 state.sessions.begin();
-                if crate::overlay::agent_rows(state).is_empty()
-                    && let Some(surface) = state.overlays.surface_mut(overlay)
-                {
-                    surface.begin();
-                }
                 effects.push(Effect::FetchSessions { usage_limit: 50 });
             }
             if let Some(active) = state.active_session() {
@@ -649,35 +620,24 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
             }
         }
         Overlay::Palette => {
-            if !state.catalog.commands.loaded {
-                state.catalog.commands.begin();
-                if let Some(surface) = state.overlays.surface_mut(overlay) {
-                    surface.begin();
-                }
+            let commands = &mut state.catalog.commands;
+            if !commands.loaded || commands.error.is_some() {
+                commands.begin();
                 effects.push(Effect::FetchCommands);
             }
         }
         Overlay::Skills => {
             state.catalog.skills.begin();
-            if let Some(surface) = state.overlays.surface_mut(overlay) {
-                surface.begin();
-            }
             effects.push(Effect::FetchSkills);
             state.catalog.commands.begin();
             effects.push(Effect::FetchCommands);
         }
         Overlay::Mcp => {
             state.catalog.mcp.begin();
-            if let Some(surface) = state.overlays.surface_mut(overlay) {
-                surface.begin();
-            }
             effects.push(Effect::FetchMcp);
         }
         Overlay::Connect => {
             state.catalog.integrations.begin();
-            if let Some(surface) = state.overlays.surface_mut(overlay) {
-                surface.begin();
-            }
             effects.push(Effect::FetchIntegrations);
         }
         Overlay::Help => {
@@ -706,12 +666,6 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
         skip_titles(state, 1, rows);
     }
     effects
-}
-
-pub(super) fn settle(state: &mut AppState, overlay: Overlay) {
-    if let Some(surface) = state.overlays.surface_mut(overlay) {
-        surface.complete();
-    }
 }
 
 fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {

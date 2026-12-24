@@ -898,6 +898,68 @@ fn manual_retry_feedback_expires_without_a_transcript_notice() {
     assert!(state.retry_notice().is_none());
 }
 
+#[test]
+fn a_failed_action_is_reported_in_its_own_session() -> Test {
+    let mut state = ready();
+    update(
+        &mut state,
+        Msg::SessionLoaded(Box::new(common::session_info(
+            "ses_1", None, "Refactor", 1000.0, 0.0,
+        )?)),
+    );
+    assert!(
+        submitted(&mut state, "/compact").contains(&Effect::Compact {
+            session_id: "ses_1".to_string(),
+        })
+    );
+    let select = |state: &mut plasma_tui_core::AppState, id: &str| {
+        update(
+            state,
+            Msg::SelectSession {
+                session_id: id.to_string(),
+            },
+        )
+    };
+    let shown = |state: &plasma_tui_core::AppState, id: &str| {
+        format!("{:?}", state.transcript.messages(id)).contains("failed: queue is full")
+    };
+    let notice =
+        |state: &plasma_tui_core::AppState| state.notice.as_ref().map(|notice| notice.text.clone());
+    select(&mut state, "ses_2");
+    update(
+        &mut state,
+        Msg::ActionFailed {
+            session_id: Some("ses_1".to_string()),
+            message: "queue is full".to_string(),
+        },
+    );
+    assert_eq!(
+        notice(&state).as_deref(),
+        Some("failed in Refactor: queue is full")
+    );
+    assert!(!shown(&state, "ses_2"));
+    select(&mut state, "ses_1");
+    load_messages(
+        &mut state,
+        "ses_1",
+        vec![user_message("msg_u", "hi", 900.0)?],
+    );
+    assert!(shown(&state, "ses_1"));
+
+    let before = state.transcript.len("ses_1");
+    let effects = update(
+        &mut state,
+        Msg::ActionFailed {
+            session_id: None,
+            message: "no such server".to_string(),
+        },
+    );
+    assert_eq!(effects, Vec::new());
+    assert_eq!(notice(&state).as_deref(), Some("failed: no such server"));
+    assert_eq!(state.transcript.len("ses_1"), before);
+    Ok(())
+}
+
 fn fresh() -> plasma_tui_core::AppState {
     let mut state = plasma_tui_core::AppState::default();
     common::connect(&mut state);
@@ -918,7 +980,7 @@ fn a_first_prompt_without_a_session_creates_one() -> Test {
         }]
     );
     assert!(state.composer.draft().is_empty());
-    assert_eq!(state.creating.as_deref(), Some("Start the refactor"));
+    assert!(state.creating.is_some());
     Ok(())
 }
 
@@ -1141,6 +1203,101 @@ fn a_failed_create_keeps_the_prompt_next_to_text_typed_meanwhile() -> Test {
         state.composer.draft(),
         "Start the refactor\nand then the tests"
     );
+    Ok(())
+}
+
+fn open_old(state: &mut plasma_tui_core::AppState) {
+    update(
+        state,
+        Msg::SelectSession {
+            session_id: "ses_old".to_string(),
+        },
+    );
+    state.composer.set_draft("typing in old");
+}
+
+#[test]
+fn a_created_session_does_not_take_focus_from_the_one_just_opened() -> Test {
+    for text in ["read @src/a.rs", "/review pr"] {
+        let mut state = fresh();
+        state
+            .composer
+            .attach_file("src/a.rs".into(), "/work/src/a.rs".into());
+        assert!(matches!(
+            submitted(&mut state, text).as_slice(),
+            [Effect::CreateSession { text: sent, .. }] if sent == text
+        ));
+        open_old(&mut state);
+        let draft = state.composer.snapshot();
+        state.notice = Some(plasma_tui_core::Notice::info("kept"));
+        let notice = state.notice.clone();
+        let effects = update(
+            &mut state,
+            Msg::SessionCreated {
+                info: Box::new(common::session_info("ses_new", None, "", 1100.0, 0.0)?),
+                text: text.to_string(),
+            },
+        );
+        assert_eq!(state.active_session(), Some("ses_old"));
+        assert_eq!(state.composer.snapshot(), draft);
+        assert_eq!(state.notice, notice);
+        assert!(state.creating.is_none());
+        match effects.as_slice() {
+            [
+                Effect::AdmitPrompt {
+                    session_id, files, ..
+                },
+            ] => {
+                assert_eq!((session_id.as_str(), text), ("ses_new", "read @src/a.rs"));
+                assert_eq!(files[0].absolute, "/work/src/a.rs");
+            }
+            [
+                Effect::RunCommand {
+                    session_id,
+                    name,
+                    text: args,
+                },
+            ] => assert_eq!(
+                (session_id.as_str(), name.as_str(), args.as_str()),
+                ("ses_new", "review", "pr")
+            ),
+            _ => return Err(format!("{text}: {effects:?}").into()),
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_failed_creation_waits_for_new_instead_of_touching_the_open_session() -> Test {
+    let mut state = fresh();
+    state.composer.paste(&"line\n".repeat(40));
+    let marker = state.composer.draft().to_string();
+    let expanded = state.composer.expanded();
+    update(&mut state, Msg::SubmitPrompt);
+    open_old(&mut state);
+    let effects = update(
+        &mut state,
+        Msg::SessionCreateFailed {
+            text: expanded.clone(),
+            message: "disk full".to_string(),
+        },
+    );
+    assert_eq!(effects, Vec::new());
+    assert_eq!(state.composer.draft(), "typing in old");
+    assert_eq!(
+        state.notice.as_ref().map(|notice| notice.text.as_str()),
+        Some("could not create a session: disk full")
+    );
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_2".to_string(),
+        },
+    );
+    assert_eq!(state.composer.draft(), "");
+    submitted(&mut state, "/new");
+    assert_eq!(state.composer.draft(), marker);
+    assert_eq!(state.composer.expanded(), expanded);
     Ok(())
 }
 

@@ -100,6 +100,96 @@ fn every_overlay_has_loading_error_empty_and_no_match_states() -> Test {
     Ok(())
 }
 
+fn begin_read(state: &mut AppState, part: CatalogPart) {
+    match part {
+        CatalogPart::Sessions => state.sessions.begin(),
+        CatalogPart::Models => state.catalog.models.begin(),
+        CatalogPart::Agents => state.catalog.agents.begin(),
+        CatalogPart::Commands => state.catalog.commands.begin(),
+        CatalogPart::Skills => state.catalog.skills.begin(),
+        CatalogPart::Mcp => state.catalog.mcp.begin(),
+        CatalogPart::Integrations => state.catalog.integrations.begin(),
+    }
+}
+
+#[test]
+fn an_overlay_shows_the_state_of_the_read_it_lists() -> Test {
+    for (overlay, part, loaded) in [
+        (
+            Overlay::Sessions,
+            CatalogPart::Sessions,
+            Msg::SessionsLoaded(vec![session_info("ses_a", None, "a", 1000.0, 0.0)?]),
+        ),
+        (
+            Overlay::Agents,
+            CatalogPart::Sessions,
+            Msg::SessionsLoaded(Vec::new()),
+        ),
+        (
+            Overlay::Models,
+            CatalogPart::Models,
+            Msg::ModelsLoaded(vec![model("m1", "p")?]),
+        ),
+        (
+            Overlay::Effort,
+            CatalogPart::Models,
+            Msg::ModelsLoaded(Vec::new()),
+        ),
+        (
+            Overlay::Palette,
+            CatalogPart::Commands,
+            Msg::CommandsLoaded(Vec::new()),
+        ),
+        (
+            Overlay::Skills,
+            CatalogPart::Skills,
+            Msg::SkillsLoaded(Vec::new()),
+        ),
+        (Overlay::Mcp, CatalogPart::Mcp, Msg::McpLoaded(Vec::new())),
+        (
+            Overlay::Connect,
+            CatalogPart::Integrations,
+            Msg::IntegrationsLoaded(Vec::new()),
+        ),
+    ] {
+        let mut state = AppState::default();
+        let shown = |state: &AppState| state.overlays.top_surface().map(|s| surface_rows(state, s));
+        begin_read(&mut state, part);
+        update(&mut state, Msg::PushOverlay { overlay });
+        assert_eq!(shown(&state), Some(Rows::Loading), "{overlay:?}");
+        update(
+            &mut state,
+            Msg::CatalogFailed {
+                part,
+                error: "offline".to_string(),
+            },
+        );
+        assert_eq!(
+            shown(&state),
+            Some(Rows::Error("offline".to_string())),
+            "{overlay:?}"
+        );
+        update(&mut state, Msg::PopOverlay);
+        let effects = update(&mut state, Msg::PushOverlay { overlay });
+        assert_eq!(shown(&state), Some(Rows::Loading), "{overlay:?} reopened");
+        assert!(!effects.is_empty(), "{overlay:?} reads again");
+        update(&mut state, loaded);
+        let rows = shown(&state);
+        assert_ne!(rows, Some(Rows::Loading), "{overlay:?} loaded");
+        begin_read(&mut state, part);
+        assert_eq!(shown(&state), rows, "{overlay:?} refreshing");
+        update(
+            &mut state,
+            Msg::CatalogFailed {
+                part: CatalogPart::Agents,
+                error: "offline".to_string(),
+            },
+        );
+        assert_eq!(shown(&state), rows, "{overlay:?} lists no agents");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_form_rejects_an_empty_required_field_then_answers() -> Test {
     let mut state = ready();

@@ -105,7 +105,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::SessionCreated { info, text } => composer::session_created(state, &info, text),
         Msg::SessionCreateFailed { text, message } => {
-            composer::session_create_failed(state, text, &message)
+            composer::session_create_failed(state, &text, &message)
         }
         Msg::RetryPrompt { rejection_id } => composer::retry_prompt(state, &rejection_id),
 

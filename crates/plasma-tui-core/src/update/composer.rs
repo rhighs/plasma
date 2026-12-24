@@ -1,5 +1,5 @@
-use crate::app::{AppState, Notice};
-use crate::composer::Mode;
+use crate::app::{AppState, Creating, Notice};
+use crate::composer::{Mode, Snapshot};
 use crate::msg::Effect;
 use crate::overlay::Overlay;
 use crate::slash::{self, tell};
@@ -8,25 +8,27 @@ use plasma_protocol::{InboxUser, InputReceipt, InputState, SessionInfo, SessionM
 
 pub(super) fn session_create_failed(
     state: &mut AppState,
-    text: String,
+    text: &str,
     message: &str,
 ) -> Vec<Effect> {
-    state.creating = None;
-    state.creating_intent = None;
-    state.creating_since = None;
-    let snapshot = state.creating_draft.take();
-    if state.composer.draft().trim().is_empty() {
-        match snapshot {
-            Some(snapshot) => state.composer.restore_snapshot(snapshot),
-            None => state.composer.set_draft(text),
-        }
+    let draft = state
+        .creating
+        .take()
+        .map(|creating| creating.draft)
+        .unwrap_or_default();
+    if state.active_session.is_some() {
+        state.composer.set_home_draft(draft);
     } else {
-        let editor = state.composer.editor_mut();
-        editor.replace_range(0, 0, &format!("{text}\n"));
-        editor.set_cursor(editor.text().chars().count());
-    }
-    if let Some(effects) = ask_for_model(state, message, None) {
-        return effects;
+        if state.composer.draft().trim().is_empty() {
+            state.composer.restore_snapshot(draft);
+        } else {
+            let editor = state.composer.editor_mut();
+            editor.replace_range(0, 0, &format!("{text}\n"));
+            editor.set_cursor(editor.text().chars().count());
+        }
+        if let Some(effects) = ask_for_model(state, message, None) {
+            return effects;
+        }
     }
     state.set_notice(Notice::error(format!(
         "could not create a session: {message}"
@@ -54,15 +56,16 @@ pub(super) fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
             ));
             return Vec::new();
         }
-        state.creating_draft = Some(state.composer.snapshot());
+        state.creating = Some(Creating {
+            intent: state.composer.delivery(),
+            since: state.connection.now(),
+            draft: state.composer.snapshot(),
+        });
         state.composer.clear_draft();
         state.home_on = false;
         state.home_sel = None;
         state.home_return = None;
         state.home_return_rev = None;
-        state.creating = Some(draft.clone());
-        state.creating_intent = Some(state.composer.delivery());
-        state.creating_since = Some(state.connection.now());
         state.notice = None;
         return vec![Effect::CreateSession {
             text: draft,
@@ -217,25 +220,24 @@ pub(super) fn session_created(
     text: String,
 ) -> Vec<Effect> {
     state.sessions.insert(info);
-    state.creating = None;
-    state.creating_draft = None;
-    let submitted_at = state
-        .creating_since
-        .take()
-        .unwrap_or_else(|| state.connection.now());
-    let intent = state
-        .creating_intent
-        .take()
-        .unwrap_or_else(|| state.composer.delivery());
-    state.notice = None;
-    let carried = state
-        .active_session
-        .is_none()
-        .then(|| state.composer.editor().draft())
-        .filter(|draft| !draft.is_empty());
-    let mut effects = super::session::select_session(state, &info.id);
-    if let Some(draft) = carried {
-        state.composer.editor_mut().restore(draft);
+    let Creating {
+        intent,
+        since,
+        draft,
+    } = state.creating.take().unwrap_or_else(|| Creating {
+        intent: state.composer.delivery(),
+        since: state.connection.now(),
+        draft: Snapshot::default(),
+    });
+    let mut effects = Vec::new();
+    if state.active_session.is_none() {
+        state.notice = None;
+        let typed = state.composer.editor().draft();
+        effects = super::session::select_session(state, &info.id);
+        if !typed.is_empty() {
+            state.composer.editor_mut().restore(typed);
+        }
+        command_word_hint(state, &text);
     }
     if let Some((name, args)) = crate::composer::slash_command(&text).filter(|(name, _)| {
         crate::commands::find(name).is_some_and(|spec| spec.scope == crate::commands::Scope::Kernel)
@@ -249,13 +251,12 @@ pub(super) fn session_created(
         });
         return effects;
     }
-    let mut submitted = state.composer.submit_text(&info.id, text);
+    let mut submitted = state.composer.submit_text(&info.id, text, &draft.picked);
     submitted.intent = intent;
-    command_word_hint(state, &submitted.text);
     if let Some(entry) = state.composer.pending_mut(&submitted.client_id) {
         entry.intent = intent;
     }
-    stamp_prompt(state, &submitted.client_id, submitted_at);
+    stamp_prompt(state, &submitted.client_id, since);
     effects.push(Effect::AdmitPrompt {
         client_id: submitted.client_id,
         prompt_id: submitted.prompt_id,

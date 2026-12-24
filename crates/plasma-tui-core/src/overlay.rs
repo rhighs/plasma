@@ -1,4 +1,4 @@
-use crate::app::AppState;
+use crate::app::{AppState, Loaded};
 use crate::commands::{self, Group};
 use crate::settings::{Setting, screen_label};
 use plasma_protocol::TaskStatus;
@@ -196,8 +196,6 @@ pub struct Surface {
     kind: Overlay,
     filter: String,
     selected: usize,
-    loading: bool,
-    error: Option<String>,
 }
 
 impl Surface {
@@ -206,8 +204,6 @@ impl Surface {
             kind,
             filter: String::new(),
             selected: 0,
-            loading: false,
-            error: None,
         }
     }
 
@@ -233,29 +229,6 @@ impl Surface {
 
     pub fn set_selected(&mut self, selected: usize) {
         self.selected = selected;
-    }
-
-    pub fn loading(&self) -> bool {
-        self.loading
-    }
-
-    pub fn error(&self) -> Option<&str> {
-        self.error.as_deref()
-    }
-
-    pub fn begin(&mut self) {
-        self.loading = true;
-        self.error = None;
-    }
-
-    pub fn fail(&mut self, error: String) {
-        self.loading = false;
-        self.error = Some(error);
-    }
-
-    pub fn complete(&mut self) {
-        self.loading = false;
-        self.error = None;
     }
 
     pub fn set_filter(&mut self, filter: String) {
@@ -439,13 +412,33 @@ pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
 }
 
 pub fn surface_rows(state: &AppState, surface: &Surface) -> Rows {
-    if let Some(error) = surface.error() {
+    let (loading, error) = read_state(state, surface.kind());
+    if let Some(error) = error {
         return Rows::Error(error.to_string());
     }
-    if surface.loading() {
+    if loading {
         return Rows::Loading;
     }
     rows(state, surface.kind(), surface.filter())
+}
+
+fn read_state(state: &AppState, overlay: Overlay) -> (bool, Option<&str>) {
+    fn part<T>(part: &Loaded<T>) -> (bool, Option<&str>) {
+        (part.loading && !part.loaded, part.error.as_deref())
+    }
+    let sessions = &state.sessions;
+    match overlay {
+        Overlay::Sessions => (sessions.loading() && !sessions.loaded(), sessions.error()),
+        Overlay::Agents if !sessions.loaded() && agent_rows(state).is_empty() => {
+            (sessions.loading(), sessions.error())
+        }
+        Overlay::Models | Overlay::Effort => part(&state.catalog.models),
+        Overlay::Palette => part(&state.catalog.commands),
+        Overlay::Skills => part(&state.catalog.skills),
+        Overlay::Mcp => part(&state.catalog.mcp),
+        Overlay::Connect => part(&state.catalog.integrations),
+        _ => (false, None),
+    }
 }
 
 fn session_tree(state: &AppState, needle: &str) -> Vec<Row> {
