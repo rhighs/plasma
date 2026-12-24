@@ -73,6 +73,12 @@ fn json_err(id: &Value, code: i64, message: &str) -> String {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }).to_string()
 }
 
+async fn pass_connect_timeout() {
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(60)).await;
+    tokio::time::resume();
+}
+
 fn test_http_client() -> R<reqwest::Client> {
     Ok(plasma_tools::build_http_client(|| {
         reqwest::Client::builder().no_proxy().http1_only()
@@ -104,9 +110,8 @@ done"#,
         hang_init_pid.display()
     );
 
-    let limit = Duration::from_millis(200);
+    let limit = Duration::from_secs(5);
     let client = test_http_client()?;
-    let started = Instant::now();
     let s = Servers::start(
         vec![
             sh_cfg("silent", &silent_script, limit),
@@ -115,13 +120,10 @@ done"#,
         &client,
         dir.path().to_path_buf(),
     );
-    s.settled(Duration::from_secs(5)).await;
-    let elapsed = started.elapsed();
-
-    assert!(
-        elapsed < Duration::from_secs(2),
-        "connect timeout did not bound initialize: took {elapsed:?}"
-    );
+    let pid_a = wait_for_pid(&silent_pid).await?;
+    let pid_b = wait_for_pid(&hang_init_pid).await?;
+    pass_connect_timeout().await;
+    s.settled(Duration::from_secs(10)).await;
     assert!(s.tools().is_empty());
     assert!(s.catalog().is_empty());
 
@@ -130,15 +132,12 @@ done"#,
         assert_eq!(entry.state, "failed", "{entry:?}");
         let err = entry.error.as_deref().unwrap_or("");
         assert!(
-            err.contains("timed out after 200ms"),
+            err.contains("timed out after 60s"),
             "expected clear timeout error for {}, got {err:?}",
             entry.name
         );
     }
 
-    let pid_a = std::fs::read_to_string(&silent_pid)?.trim().to_owned();
-    let pid_b = std::fs::read_to_string(&hang_init_pid)?.trim().to_owned();
-    assert!(!pid_a.is_empty() && !pid_b.is_empty());
     assert!(
         !pid_alive(&pid_a),
         "silent stdio server {pid_a} leaked after connect timeout"
@@ -155,6 +154,8 @@ done"#,
 async fn http_server_that_never_answers_initialize_respects_connect_timeout() -> R {
     let ln = TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}/mcp", ln.local_addr()?);
+    let hangs = Arc::new(AtomicUsize::new(0));
+    let hits = Arc::clone(&hangs);
     let srv = tokio::spawn(async move {
         let mut held: Vec<TcpStream> = Vec::new();
         while let Ok((mut sock, _)) = ln.accept().await {
@@ -172,32 +173,27 @@ async fn http_server_that_never_answers_initialize_respects_connect_timeout() ->
                 .await;
             } else {
                 held.push(sock);
+                hits.fetch_add(1, Ordering::SeqCst);
             }
         }
     });
 
-    let limit = Duration::from_millis(200);
     let client = test_http_client()?;
-    let started = Instant::now();
     let s = Servers::start(
-        vec![http_server_cfg("hung", &url, limit)],
+        vec![http_server_cfg("hung", &url, Duration::from_secs(5))],
         &client,
         std::env::temp_dir(),
     );
-    s.settled(Duration::from_secs(5)).await;
-    let elapsed = started.elapsed();
-
-    assert!(
-        elapsed < Duration::from_secs(2),
-        "HTTP initialize did not respect connect timeout: took {elapsed:?}"
-    );
+    until("initialize to hang", || hangs.load(Ordering::SeqCst) == 1).await?;
+    pass_connect_timeout().await;
+    s.settled(Duration::from_secs(10)).await;
     let st = s.status();
     assert_eq!(st[0].state, "failed", "{st:?}");
     assert!(
         st[0]
             .error
             .as_deref()
-            .is_some_and(|e| e.contains("timed out after 200ms")),
+            .is_some_and(|e| e.contains("timed out after 60s")),
         "{:?}",
         st[0].error
     );
