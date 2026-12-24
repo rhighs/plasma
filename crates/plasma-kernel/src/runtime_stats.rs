@@ -3,7 +3,9 @@ use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use plasma_provider::{Message, Part, Role};
+use plasma_provider::{Message, Part, Role, Wire};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::{Kernel, Resolved, history, host_metrics, now, prompt};
 
@@ -26,44 +28,49 @@ pub(crate) struct HostStats {
 
 static HOST_CACHE: Mutex<Option<(Instant, CpuRam)>> = Mutex::new(None);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StatePatch {
-    None,
-    PushedPart,
-    PushedMessage,
-    AppendedToolOutput(usize),
+const OWN_MESSAGE_NOTE: &str = "(Runtime status from Plasma, not from the user. Only the newest one is current. Never repeat it in your reply.)";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct State {
+    pub key: Value,
+    text: String,
+    own_message: bool,
 }
 
-pub(crate) fn attach(
-    messages: &mut Vec<Message>,
-    state_line: &str,
-    own_message: bool,
-) -> StatePatch {
-    let Some(last) = messages.last_mut().filter(|m| m.role == Role::User) else {
-        return StatePatch::None;
+impl State {
+    pub(crate) fn of(msg: &plasma_store::Message) -> Option<Self> {
+        Self::deserialize(msg.data.get("state")?).ok()
+    }
+}
+
+pub(crate) fn attach(messages: &mut Vec<Message>, state: &State) {
+    if messages.last().is_some_and(|m| m.role == Role::Assistant) {
+        messages.push(history::bridge());
+    }
+    let Some(last) = messages.last_mut() else {
+        return;
     };
-    if own_message {
+    if state.own_message {
         messages.push(Message {
             role: Role::User,
-            parts: vec![Part::Text(format!("{state_line}\n{OWN_MESSAGE_NOTE}"))],
+            parts: vec![Part::Text(state.text.clone())],
         });
-        return StatePatch::PushedMessage;
+        return;
     }
     let has_text = last.parts.iter().any(|p| matches!(p, Part::Text(_)));
-    if !has_text && let Some(Part::ToolResult { output, .. }) = last.parts.last_mut() {
-        let orig = output.len();
-        if !output.is_empty() {
-            output.push('\n');
-        }
-        output.push_str(state_line);
-        return StatePatch::AppendedToolOutput(orig);
+    let output = last.parts.iter_mut().rev().find_map(|p| match p {
+        Part::ToolResult { output, .. } if !has_text => Some(output),
+        _ => None,
+    });
+    let Some(output) = output else {
+        last.parts.push(Part::Text(state.text.clone()));
+        return;
+    };
+    if !output.is_empty() {
+        output.push('\n');
     }
-    last.parts.push(Part::Text(state_line.to_owned()));
-    StatePatch::PushedPart
+    output.push_str(&state.text);
 }
-
-const OWN_MESSAGE_NOTE: &str =
-    "(Runtime status from Plasma, not from the user. Never repeat it in your reply.)";
 
 pub(crate) fn strip_echo(text: &mut String) {
     loop {
@@ -76,27 +83,6 @@ pub(crate) fn strip_echo(text: &mut String) {
         }
         let keep = trimmed[..at].trim_end().len();
         text.truncate(keep);
-    }
-}
-
-pub(crate) fn detach(messages: &mut Vec<Message>, patch: StatePatch) {
-    if patch == StatePatch::PushedMessage {
-        messages.pop();
-        return;
-    }
-    let Some(last) = messages.last_mut() else {
-        return;
-    };
-    match patch {
-        StatePatch::None | StatePatch::PushedMessage => {}
-        StatePatch::PushedPart => {
-            last.parts.pop();
-        }
-        StatePatch::AppendedToolOutput(orig) => {
-            if let Some(Part::ToolResult { output, .. }) = last.parts.last_mut() {
-                output.truncate(orig);
-            }
-        }
     }
 }
 
@@ -144,6 +130,7 @@ async fn sample_cpu_ram() -> CpuRam {
 }
 
 const STEP_WARNING: u32 = 20;
+const STEP_WARNING_BAND: u32 = 5;
 
 fn step_field(step: u32, is_subagent: bool) -> String {
     if !is_subagent {
@@ -159,6 +146,11 @@ fn step_field(step: u32, is_subagent: bool) -> String {
     )
 }
 
+fn warning_band(step: u32, is_subagent: bool) -> Option<u32> {
+    let left = crate::turn::MAX_SUBAGENT_STEPS.saturating_sub(step);
+    (is_subagent && left <= STEP_WARNING).then(|| left.div_ceil(STEP_WARNING_BAND))
+}
+
 fn format_elapsed(ms: i64) -> String {
     let secs = u64::try_from(ms.max(0)).unwrap_or(0) / 1000;
     if secs < 60 {
@@ -170,12 +162,20 @@ fn format_elapsed(ms: i64) -> String {
     }
 }
 
+fn listed_models(models: &[String]) -> String {
+    let shown = models[..models.len().min(MAX_LISTED_MODELS)].join(", ");
+    match models.len().saturating_sub(MAX_LISTED_MODELS) {
+        0 => shown,
+        extra => format!("{shown}, +{extra} more"),
+    }
+}
+
 impl Kernel {
     #[expect(
         clippy::too_many_arguments,
-        reason = "internal step helper formats ephemeral runtime state from already-resolved step inputs"
+        reason = "internal step helper formats runtime state from already-resolved step inputs"
     )]
-    pub(crate) async fn runtime_state_line(
+    pub(crate) async fn runtime_state(
         &self,
         sid: &str,
         is_subagent: bool,
@@ -186,13 +186,42 @@ impl Kernel {
         messages: &[Message],
         last_ctx: Option<u64>,
         cost: f64,
-    ) -> String {
+        prev: Option<&Value>,
+    ) -> Option<State> {
         let window = m.provider.spec(&m.id).context.map_or(200_000, u64::from);
         let est = (prompt::estimate(system) as u64).saturating_add(history::retained(messages));
         let used = last_ctx.map_or(est, |last| last.max(est));
         let pct = (used.saturating_mul(100) / window.max(1)).min(100);
-        let at_pct = self.compaction_buffer().auto_compact_pct(window);
+        let sandboxed = self.inner.sandbox.is_some();
+        let is_lead = !is_subagent && !sandboxed;
+        let place = if sandboxed {
+            Some("/workspace".to_owned())
+        } else {
+            self.worktree_root(dir).map(|wt| wt.display().to_string())
+        };
+        let subs = if is_lead {
+            self.running_subagents(sid, &m.full)
+        } else {
+            Vec::new()
+        };
+        let models = if is_lead {
+            listed_models(&self.configured_models())
+        } else {
+            String::new()
+        };
+        let key = json!({
+            "model": m.full,
+            "ctx": pct / 10,
+            "place": place,
+            "subagents": subs.iter().map(|(sub, _)| sub).collect::<Vec<_>>(),
+            "models": models,
+            "steps_left": warning_band(step, is_subagent),
+        });
+        if step > 1 && prev == Some(&key) {
+            return None;
+        }
 
+        let at_pct = self.compaction_buffer().auto_compact_pct(window);
         let mut out = format!(
             "<plasma-state model={} ctx={used}/{window} ({pct}%, auto-compact={at_pct}%) step={}",
             m.full,
@@ -201,80 +230,69 @@ impl Kernel {
         if cost > 0.0 {
             let _ = write!(out, " cost=${cost:.4}");
         }
-
-        if self.inner.sandbox.is_some() {
-            out.push_str(" sandbox=\"/workspace\"/>");
-            return out;
+        if sandboxed {
+            out.push_str(" sandbox=\"/workspace\"");
+        } else {
+            let host = sample_host(dir).await;
+            let mut hparts = Vec::new();
+            if let Some(load) = host.load_1m {
+                hparts.push(format!("load:{load:.2}"));
+            }
+            if let Some(ram) = host.ram_pct {
+                hparts.push(format!("ram:{ram}%"));
+            }
+            if let Some(disk) = host.disk_free_gb {
+                hparts.push(format!("disk:{disk}G"));
+            }
+            if !hparts.is_empty() {
+                let _ = write!(out, " host=\"{}\"", hparts.join(" "));
+            }
+            if let Some(wt) = &place {
+                let _ = write!(out, " worktree=\"{wt}\" writes=\"confined to worktree\"");
+            }
         }
-        let host = sample_host(dir).await;
-        let mut hparts = Vec::new();
-        if let Some(load) = host.load_1m {
-            hparts.push(format!("load:{load:.2}"));
-        }
-        if let Some(ram) = host.ram_pct {
-            hparts.push(format!("ram:{ram}%"));
-        }
-        if let Some(disk) = host.disk_free_gb {
-            hparts.push(format!("disk:{disk}G"));
-        }
-        if !hparts.is_empty() {
-            let _ = write!(out, " host=\"{}\"", hparts.join(" "));
-        }
-        if let Some(wt) = self.worktree_root(dir) {
-            let _ = write!(
-                out,
-                " worktree=\"{}\" writes=\"confined to worktree\"",
-                wt.display()
-            );
-        }
-
-        if !is_subagent {
-            let now_ms = now();
-            let mut subs: Vec<String> = self
-                .live_tasks()
-                .values()
-                .filter(|l| l.task.parent_id == sid && l.task.kind != "shell" && !l.task.done())
-                .map(|l| {
-                    let t = &l.task;
-                    let name = t.slug.as_deref().unwrap_or(&t.title);
-                    let model = t.model.as_deref().unwrap_or(&m.full);
-                    let elapsed = format_elapsed(now_ms - t.started.unwrap_or(t.created));
-                    format!("{name}:{}:{model}:{elapsed}", t.status)
-                })
+        if !subs.is_empty() {
+            let subs: Vec<_> = subs
+                .iter()
+                .map(|(sub, ran)| format!("{sub}:{ran}"))
                 .collect();
-            subs.sort();
-            if !subs.is_empty() {
-                let _ = write!(out, " subagents=[{}]", subs.join(", "));
-            }
-
-            if step == 1 {
-                let models = self.configured_models();
-                if !models.is_empty() {
-                    let shown: Vec<&str> = models
-                        .iter()
-                        .take(MAX_LISTED_MODELS)
-                        .map(String::as_str)
-                        .collect();
-                    let extra = models.len().saturating_sub(MAX_LISTED_MODELS);
-                    if extra > 0 {
-                        let _ = write!(
-                            out,
-                            " available_models=[{}, +{extra} more]",
-                            shown.join(", ")
-                        );
-                    } else {
-                        let _ = write!(out, " available_models=[{}]", shown.join(", "));
-                    }
-                }
-            }
-
-            if pct >= 60 {
-                out.push_str(" hint=\"context high; call agent(action=compact) if ready\"");
-            }
+            let _ = write!(out, " subagents=[{}]", subs.join(", "));
         }
-
+        if !models.is_empty() && prev.is_none_or(|p| p["models"] != key["models"]) {
+            let _ = write!(out, " available_models=[{models}]");
+        }
+        if is_lead && pct >= 60 {
+            out.push_str(" hint=\"context high; call agent(action=compact) if ready\"");
+        }
         out.push_str("/>");
-        out
+
+        let own_message = m.provider.wire_of(&m.id) == Wire::Anthropic;
+        if own_message {
+            let _ = write!(out, "\n{OWN_MESSAGE_NOTE}");
+        }
+        Some(State {
+            key,
+            text: out,
+            own_message,
+        })
+    }
+
+    fn running_subagents(&self, sid: &str, lead_model: &str) -> Vec<(String, String)> {
+        let now_ms = now();
+        let mut subs: Vec<_> = self
+            .live_tasks()
+            .values()
+            .map(|l| &l.task)
+            .filter(|t| t.parent_id == sid && t.kind != "shell" && !t.done())
+            .map(|t| {
+                let name = t.slug.as_deref().unwrap_or(&t.title);
+                let model = t.model.as_deref().unwrap_or(lead_model);
+                let ran = format_elapsed(now_ms - t.started.unwrap_or(t.created));
+                (format!("{name}:{}:{model}", t.status), ran)
+            })
+            .collect();
+        subs.sort();
+        subs
     }
 }
 
@@ -282,35 +300,92 @@ impl Kernel {
 mod tests {
     use super::*;
 
-    #[test]
-    fn attach_and_detach_preserve_messages_for_both_text_and_tool_result_tails() {
-        let mut text_msgs = vec![Message {
-            role: Role::User,
-            parts: vec![Part::Text("hello".into())],
-        }];
-        let p1 = attach(&mut text_msgs, "<plasma-state step=1/>", false);
-        assert_eq!(p1, StatePatch::PushedPart);
-        assert_eq!(text_msgs[0].parts.len(), 2);
-        detach(&mut text_msgs, p1);
-        assert_eq!(text_msgs[0].parts, vec![Part::Text("hello".into())]);
+    fn state(own_message: bool) -> State {
+        State {
+            key: Value::Null,
+            text: "<plasma-state step=1/>".into(),
+            own_message,
+        }
+    }
 
-        let mut tool_msgs = vec![Message {
+    fn user(parts: Vec<Part>) -> Message {
+        Message {
             role: Role::User,
-            parts: vec![Part::ToolResult {
-                id: "c1".into(),
-                output: "ok".into(),
-                is_error: false,
-            }],
-        }];
-        let p2 = attach(&mut tool_msgs, "<plasma-state step=2/>", false);
-        assert_eq!(p2, StatePatch::AppendedToolOutput(2));
-        assert!(
-            matches!(&tool_msgs[0].parts[0], Part::ToolResult { output, .. } if output == "ok\n<plasma-state step=2/>")
+            parts,
+        }
+    }
+
+    fn result(output: &str) -> Part {
+        Part::ToolResult {
+            id: "c1".into(),
+            output: output.into(),
+            is_error: false,
+        }
+    }
+
+    fn text(t: &str) -> Part {
+        Part::Text(t.into())
+    }
+
+    #[test]
+    fn attach_adds_to_the_last_user_text_or_tool_output() {
+        let image = || Part::Image {
+            media_type: "image/png".into(),
+            data: "iVBORw0K".into(),
+        };
+        let line = "<plasma-state step=1/>";
+        for (before, after) in [
+            (vec![text("hello")], vec![text("hello"), text(line)]),
+            (vec![result("ok")], vec![result(&format!("ok\n{line}"))]),
+            (vec![result("")], vec![result(line)]),
+            (
+                vec![result("ok"), image()],
+                vec![result(&format!("ok\n{line}")), image()],
+            ),
+            (
+                vec![result("ok"), text("also")],
+                vec![result("ok"), text("also"), text(line)],
+            ),
+        ] {
+            let mut msgs = vec![user(before)];
+            attach(&mut msgs, &state(false));
+            assert_eq!(msgs, [user(after)]);
+        }
+    }
+
+    #[test]
+    fn attach_as_its_own_message_leaves_earlier_messages_untouched() {
+        let mut msgs = vec![user(vec![result("ok")])];
+        attach(&mut msgs, &state(true));
+        assert_eq!(
+            msgs,
+            [
+                user(vec![result("ok")]),
+                user(vec![text("<plasma-state step=1/>")])
+            ]
         );
-        detach(&mut tool_msgs, p2);
-        assert!(
-            matches!(&tool_msgs[0].parts[0], Part::ToolResult { output, .. } if output == "ok")
+    }
+
+    #[test]
+    fn attach_after_an_assistant_message_bridges_first() {
+        let reply = Message {
+            role: Role::Assistant,
+            parts: vec![text("done")],
+        };
+        let line = text("<plasma-state step=1/>");
+        let mut own = vec![reply.clone()];
+        attach(&mut own, &state(true));
+        assert_eq!(
+            own,
+            [
+                reply.clone(),
+                user(vec![text("Continue.")]),
+                user(vec![line.clone()])
+            ]
         );
+        let mut joined = vec![reply.clone()];
+        attach(&mut joined, &state(false));
+        assert_eq!(joined, [reply, user(vec![text("Continue."), line])]);
     }
 
     #[test]
@@ -323,25 +398,13 @@ mod tests {
     }
 
     #[test]
-    fn own_message_state_leaves_history_bytes_untouched() {
-        let mut msgs = vec![Message {
-            role: Role::User,
-            parts: vec![Part::ToolResult {
-                id: "c1".into(),
-                output: "ok".into(),
-                is_error: false,
-            }],
-        }];
-        let before = msgs.clone();
-        let patch = attach(&mut msgs, "<plasma-state step=3/>", true);
-        assert_eq!(patch, StatePatch::PushedMessage);
-        assert_eq!(msgs[..1], before[..]);
-        assert!(matches!(
-            &msgs[1].parts[..],
-            [Part::Text(t)] if t.starts_with("<plasma-state step=3/>\n") && t.contains("Never repeat")
-        ));
-        detach(&mut msgs, patch);
-        assert_eq!(msgs, before);
+    fn a_subagent_near_its_limit_gets_a_new_band_every_five_steps() {
+        assert_eq!(warning_band(199, false), None);
+        let bands = [179, 180, 184, 185, 195, 199, 200].map(|step| warning_band(step, true));
+        assert_eq!(
+            bands,
+            [None, Some(4), Some(4), Some(3), Some(1), Some(1), Some(0)]
+        );
     }
 
     #[test]
