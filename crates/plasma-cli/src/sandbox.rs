@@ -480,11 +480,33 @@ fn cleanup_result<T>(result: Result<T>, cleanup: Result<()>) -> Result<T> {
 }
 
 fn discard(dir: &Path, id: &str, r: &Runner) -> Result<()> {
-    r.validate_for(id)?;
-    r.remove()?;
+    r.remove_recorded(id)?;
+    remove_record(dir)
+}
+
+fn remove_record(dir: &Path) -> Result<()> {
     fs::remove_dir_all(dir).map_err(err)?;
     secure::remove_lock(dir);
     Ok(())
+}
+
+fn forget(dir: &Path, notice: &str, yes: bool, done: &str) -> Result<u8> {
+    let interrupt = Interrupt::arm()?;
+    if let Some(code) = confirmed(
+        confirm(
+            &format!(
+                "{notice}\nForget this local reservation only? No Docker container will be removed."
+            ),
+            yes,
+            &interrupt,
+        )?,
+        "Not discarded.",
+    ) {
+        return Ok(code);
+    }
+    remove_record(dir)?;
+    println!("{done}");
+    Ok(0)
 }
 
 fn recover(r: &Record) -> String {
@@ -806,25 +828,32 @@ async fn manage(op: &str, id: &str, yes: bool, registry: &Path) -> Result<u8> {
         if op != "discard" {
             return Err(notice);
         }
+        return forget(&dir, &notice, yes, &format!("Discarded reservation {id}."));
+    };
+    let r = &runner;
+    if op == "discard" {
+        if !r.on_recorded_daemon()? {
+            let notice = format!(
+                "Docker context {} now reaches a different daemon than the one that holds sandbox {id}.",
+                r.context
+            );
+            let done = format!(
+                "Discarded reservation {id}. Container {} on the original daemon was not removed.",
+                short_container(&r.container)
+            );
+            return forget(&dir, &notice, yes, &done);
+        }
         let interrupt = Interrupt::arm()?;
         if let Some(code) = confirmed(
-            confirm(
-                &format!(
-                    "{notice}\nForget this local reservation only? No Docker container will be removed."
-                ),
-                yes,
-                &interrupt,
-            )?,
+            confirm(&format!("Discard sandbox {id}?"), yes, &interrupt)?,
             "Not discarded.",
         ) {
             return Ok(code);
         }
-        fs::remove_dir_all(&dir).map_err(err)?;
-        secure::remove_lock(&dir);
-        println!("Discarded reservation {id}.");
+        discard(&dir, id, r)?;
+        println!("Discarded sandbox {id}.");
         return Ok(0);
-    };
-    let r = &runner;
+    }
     if op == "resume" {
         require_tui()?;
     }
@@ -837,17 +866,6 @@ async fn manage(op: &str, id: &str, yes: bool, registry: &Path) -> Result<u8> {
         return Ok(0);
     }
     let interrupt = Interrupt::arm()?;
-    if op == "discard" {
-        if let Some(code) = confirmed(
-            confirm(&format!("Discard sandbox {id}?"), yes, &interrupt)?,
-            "Not discarded.",
-        ) {
-            return Ok(code);
-        }
-        discard(&dir, id, r)?;
-        println!("Discarded sandbox {id}.");
-        return Ok(0);
-    }
     if rec.phase != Phase::Ready {
         return Err(format!(
             "incomplete sandbox {id}; use `plasma sandbox discard {id}` after inspecting its status"
