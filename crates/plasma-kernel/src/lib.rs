@@ -1462,25 +1462,6 @@ impl Kernel {
         ))
     }
 
-    pub async fn cancel_queued(&self, sid: &str, request_id: &str) -> Result<bool> {
-        self.session(sid)?;
-        let removed = self.runs().get_mut(sid).is_some_and(|r| {
-            let n = r.queue.len();
-            r.queue
-                .retain(|j| j.request_id.as_deref() != Some(request_id));
-            r.queue.len() < n
-        });
-        if removed {
-            self.append(vec![ev(
-                sid,
-                kind::PROMPT_CANCELLED,
-                json!({ "request_id": request_id }),
-            )])
-            .await?;
-        }
-        Ok(removed)
-    }
-
     pub async fn move_to(&self, sid: &str, directory: &str) -> Result<String> {
         self.require_host("moving sessions")?;
         let s = self.session(sid)?;

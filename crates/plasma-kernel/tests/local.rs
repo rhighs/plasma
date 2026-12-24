@@ -976,19 +976,21 @@ async fn a_queued_prompt_is_cancelled_and_interrupt_stops_the_turn() -> Test {
     until(&mut ev, "session.text.delta").await?;
     assert_eq!(h.client.active_sessions().await?, vec![sid.clone()]);
     h.prompt(&sid, "p2", "next").await?;
-    h.client.cancel_inbox(&sid, "p2").await?;
-    let seen = until(&mut ev, "session.inbox.cancelled").await?;
+    assert!(h.kernel.cancel_all(&sid).await?);
+    let mut seen = Vec::new();
+    while !["session.inbox.cancelled", "session.execution.interrupted"]
+        .iter()
+        .all(|t| types(&seen).contains(t))
+    {
+        seen.push(tokio::time::timeout(WAIT, ev.next()).await??);
+    }
+    let cancelled = seen
+        .iter()
+        .find(|e| e.event_type == "session.inbox.cancelled");
     assert_eq!(
-        seen.last().and_then(|e| e.data["inboxID"].as_str()),
+        cancelled.and_then(|e| e.data["inboxID"].as_str()),
         Some("p2")
     );
-    let again = h.client.cancel_inbox(&sid, "p2").await.err();
-    assert!(
-        matches!(again, Some(plasma_protocol::Error::NotFound(_))),
-        "{again:?}"
-    );
-    assert!(h.client.interrupt(&sid).await?.interrupted);
-    until(&mut ev, "session.execution.interrupted").await?;
     assert!(!h.client.interrupt(&sid).await?.interrupted);
     h.shutdown().await;
     Ok(())
@@ -1236,7 +1238,7 @@ async fn a_lagging_stream_resets_instead_of_dropping_deltas() -> Test {
     let sid = h.session().await?;
     let events = h.events().await?;
     h.prompt(&sid, "p1", "go").await?;
-    h.client.wait_idle(&sid).await?;
+    eventually("the turn to end", || async { Ok(!h.kernel.running(&sid)) }).await?;
     let got = collect_events(events).await?;
     let deltas = got.iter().filter(|f| f.1 == "session.text.delta").count();
     let reset = got.iter().any(|f| f.1 == "stream.reset");
@@ -1493,7 +1495,13 @@ async fn effort_is_a_model_variant_and_delivery_picks_steer_or_queue() -> Test {
         provider_id: "fake".into(),
         variant: Some("low".into()),
     };
-    h.client.switch_model(&sid, &low).await?;
+    h.client
+        .select_model(&plasma_protocol::ModelSelectionUpdate {
+            session_id: Some(sid.clone()),
+            model: Some(low.clone()),
+            effort: None,
+        })
+        .await?;
     assert_eq!(h.client.session(&sid).await?.model, Some(low));
     h.prompt(&sid, "p1", "go").await?;
     eventually("the request", || async { Ok(!h.last_body().is_empty()) }).await?;
@@ -2178,7 +2186,7 @@ async fn foreground_shell_executes_in_the_session_directory_locally() -> Test {
         std::fs::write(h.work.join("shell-input"), "foreground-fixture\n")?;
         let sid = h.session().await?;
         let mut ev = h.events().await?;
-        tokio::time::timeout(WAIT, h.client.shell(&sid, "cat ./shell-input")).await??;
+        tokio::time::timeout(WAIT, h.client.user_shell(&sid, "cat ./shell-input", false)).await??;
         let e = tokio::time::timeout(WAIT, async {
             loop {
                 let e = ev.next().await?;
@@ -2430,12 +2438,7 @@ async fn a_full_session_queue_does_not_block_another_sessions_shell() -> Test {
         );
         assert!(!h.work.join("shell-blocked").exists());
 
-        tokio::time::timeout(WAIT, h.client.cancel_inbox(&first, "waiting")).await??;
-        assert!(
-            tokio::time::timeout(WAIT, h.client.interrupt(&first))
-                .await??
-                .interrupted
-        );
+        assert!(tokio::time::timeout(WAIT, h.kernel.cancel_all(&first)).await??);
         Ok(())
     }
     .await;
@@ -2793,12 +2796,6 @@ async fn a_posted_question_is_listed_answered_by_id_and_refused_when_late() -> T
     let id = open[0].id.clone();
     let pick = |v: &str| FormAnswer::from([("q0".to_string(), FormValue::String(v.to_string()))]);
 
-    let other = h.session().await?;
-    let wrong = h.client.reply_form(&other, &id, pick("pg")).await.err();
-    assert!(
-        matches!(wrong, Some(plasma_protocol::Error::NotFound(_))),
-        "{wrong:?}"
-    );
     assert!(matches!(
         h.client.reply_question(&id, pick("  ")).await,
         Err(plasma_protocol::Error::Invalid(_))

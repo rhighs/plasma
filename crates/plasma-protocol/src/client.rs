@@ -53,17 +53,11 @@ pub trait Backend: Send + Sync {
         session_id: &'a str,
         request: &'a CommandRequest,
     ) -> BoxFuture<'a, Result<()>>;
-    fn shell<'a>(&'a self, session_id: &'a str, command: &'a str) -> BoxFuture<'a, Result<()>>;
     fn user_shell<'a>(
         &'a self,
         session_id: &'a str,
         command: &'a str,
         background: bool,
-    ) -> BoxFuture<'a, Result<()>>;
-    fn switch_model<'a>(
-        &'a self,
-        session_id: &'a str,
-        model: &'a ModelRef,
     ) -> BoxFuture<'a, Result<()>>;
     fn input<'a>(
         &'a self,
@@ -72,17 +66,6 @@ pub trait Backend: Send + Sync {
     ) -> BoxFuture<'a, Result<Option<crate::InputReceipt>>>;
     fn interrupt<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, Result<InterruptResponse>>;
     fn forms<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, Result<Vec<FormInfo>>>;
-    fn reply_form<'a>(
-        &'a self,
-        session_id: &'a str,
-        form_id: &'a str,
-        answer: FormAnswer,
-    ) -> BoxFuture<'a, Result<()>>;
-    fn cancel_form<'a>(
-        &'a self,
-        session_id: &'a str,
-        form_id: &'a str,
-    ) -> BoxFuture<'a, Result<()>>;
     fn questions(&self) -> BoxFuture<'_, Result<Vec<FormInfo>>>;
     fn reply_question<'a>(
         &'a self,
@@ -150,12 +133,6 @@ pub trait Backend: Send + Sync {
     ) -> BoxFuture<'a, Result<()>>;
     fn compact<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, Result<()>>;
     fn retry<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, Result<RetryResponse>>;
-    fn cancel_inbox<'a>(
-        &'a self,
-        session_id: &'a str,
-        inbox_id: &'a str,
-    ) -> BoxFuture<'a, Result<()>>;
-    fn wait_idle<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, Result<()>>;
     fn skills<'a>(
         &'a self,
         location: Option<&'a LocationQuery>,

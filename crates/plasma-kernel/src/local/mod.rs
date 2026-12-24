@@ -472,14 +472,6 @@ impl Backend for Local {
         })
     }
 
-    fn shell<'a>(
-        &'a self,
-        session_id: &'a str,
-        command: &'a str,
-    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        self.user_shell(session_id, command, false)
-    }
-
     fn user_shell<'a>(
         &'a self,
         session_id: &'a str,
@@ -495,17 +487,6 @@ impl Backend for Local {
                 .user_shell(session_id, command, background)
                 .await
                 .map_err(kernel_err)
-        })
-    }
-
-    fn switch_model<'a>(
-        &'a self,
-        session_id: &'a str,
-        model: &'a ModelRef,
-    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move {
-            let m = model_ref_slug(model);
-            self.0.k.set_model(session_id, &m).await.map_err(kernel_err)
         })
     }
 
@@ -554,40 +535,6 @@ impl Backend for Local {
                 .map_err(kernel_err)?;
             let forms = qs.iter().map(view::question).collect();
             decode(Value::Array(forms))
-        })
-    }
-
-    fn reply_form<'a>(
-        &'a self,
-        session_id: &'a str,
-        form_id: &'a str,
-        answer: FormAnswer,
-    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move {
-            let asked = self.0.k.question(form_id).await.map_err(kernel_err)?;
-            if asked.question.session_id != session_id {
-                return Err(not_found(&format!("no open form {form_id}")));
-            }
-            let ans = serde_json::to_value(answer).unwrap_or(Value::Null);
-            self.0
-                .k
-                .answer_question(form_id, &ans)
-                .await
-                .map_err(kernel_err)
-        })
-    }
-
-    fn cancel_form<'a>(
-        &'a self,
-        session_id: &'a str,
-        form_id: &'a str,
-    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move {
-            let asked = self.0.k.question(form_id).await.map_err(kernel_err)?;
-            if asked.question.session_id != session_id {
-                return Err(not_found(&format!("no open form {form_id}")));
-            }
-            self.0.k.dismiss_question(form_id).await.map_err(kernel_err)
         })
     }
 
@@ -854,35 +801,6 @@ impl Backend for Local {
                 self.0.k.retry(session_id).await.map_err(kernel_err)?;
             }
             Ok(RetryResponse { retried: true })
-        })
-    }
-
-    fn cancel_inbox<'a>(
-        &'a self,
-        session_id: &'a str,
-        inbox_id: &'a str,
-    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move {
-            if self
-                .0
-                .k
-                .cancel_queued(session_id, inbox_id)
-                .await
-                .map_err(kernel_err)?
-            {
-                return Ok(());
-            }
-            Err(not_found(&format!("prompt {inbox_id} is not queued")))
-        })
-    }
-
-    fn wait_idle<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move {
-            self.0.session(session_id).await?;
-            while self.0.k.running(session_id) {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            Ok(())
         })
     }
 
