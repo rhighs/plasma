@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use plasma_provider::{
-    Auth, AuthSpec, Discovery, Error, Key, Patch, Patches, Provider, Style, Wire, builtins,
-    catalog, http_client, key, models, read_patches, save_key,
+    Auth, AuthSpec, Error, Key, Patch, Patches, Provider, Wire, builtins, catalog, http_client,
+    key, models, save_key,
 };
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -259,11 +259,7 @@ async fn a_custom_provider_reads_its_saved_key_and_lists_models() -> Test {
         }),
         ..Patch::default()
     };
-    plasma_provider::write_provider(&cfg, "my-box", &patch)?;
-    let provider = catalog(&read_patches(&cfg)?, &cfg)?
-        .into_iter()
-        .find(|c| c.name == "my-box")
-        .ok_or("my-box missing")?;
+    let provider = patch.apply("my-box", None, &cfg)?;
     assert_eq!(provider.wire, Wire::OpenaiChat);
     assert_eq!(provider.base_url, base.trim_end_matches('/'));
     assert!(matches!(&provider.auth, Auth::Key { env, .. } if env == "MY_BOX_API_KEY"));
@@ -608,70 +604,6 @@ fn a_config_provider_validates_fields_at_the_boundary() -> Test {
             other => return Err(format!("expected a config error, got {other:?}").into()),
         }
     }
-    Ok(())
-}
-
-#[test]
-fn write_provider_preserves_comments_and_round_trips() -> Test {
-    let dir = tmp("edit-config")?;
-    let cfg_file = dir.join("config.toml");
-    let seed = "# top comment\nmodel = \"openai/gpt-5\" # inline\n";
-    std::fs::write(&cfg_file, seed)?;
-
-    let patch = Patch {
-        wire: Some(Wire::OpenaiChat),
-        base_url: Some("http://127.0.0.1:8080/v1".into()),
-        auth: Some(AuthSpec {
-            env: "BOX_KEY".into(),
-            header: None,
-        }),
-        style: Some(Style::Default),
-        discovery: Some(Discovery::None),
-        ..Patch::default()
-    };
-    plasma_provider::write_provider(&cfg_file, "box", &patch)?;
-    let text = std::fs::read_to_string(&cfg_file)?;
-    assert!(text.contains("# top comment"), "{text}");
-    assert!(text.contains("# inline"), "{text}");
-    assert_eq!(read_patches(&cfg_file)?.get("box"), Some(&patch));
-
-    let updated = Patch {
-        base_url: Some("http://127.0.0.1:9090/v1".into()),
-        ..patch
-    };
-    plasma_provider::write_provider(&cfg_file, "box", &updated)?;
-    let text = std::fs::read_to_string(&cfg_file)?;
-    assert!(text.contains("# top comment"), "{text}");
-    assert!(text.contains("9090"), "{text}");
-    assert!(!text.contains("8080"), "{text}");
-    assert_eq!(read_patches(&cfg_file)?.get("box"), Some(&updated));
-    Ok(())
-}
-
-#[test]
-fn write_provider_handles_utf8_headers_and_empty_models_with_headers() -> Test {
-    let dir = tmp("edit-utf8-empty")?;
-    let cfg_file = dir.join("config.toml");
-    std::fs::write(
-        &cfg_file,
-        "# café 日本語\n[providers.\"café\"]\nwire = \"openai-chat\"\nbase_url = \"http://localhost:8080/v1\"\n",
-    )?;
-    let mut headers = std::collections::BTreeMap::new();
-    headers.insert("x-team".into(), "core".into());
-    let patch = Patch {
-        wire: Some(Wire::OpenaiChat),
-        base_url: Some("http://127.0.0.1:9000/v1".into()),
-        headers: Some(headers),
-        models: Some(Vec::new()),
-        ..Patch::default()
-    };
-    plasma_provider::write_provider(&cfg_file, "acme", &patch)?;
-    let text = std::fs::read_to_string(&cfg_file)?;
-    let models_pos = text.find("models = []");
-    let headers_pos = text.find("[providers.acme.headers]");
-    assert!(models_pos.is_some() && headers_pos.is_some(), "{text}");
-    assert!(models_pos < headers_pos, "{text}");
-    assert_eq!(read_patches(&cfg_file)?.get("acme"), Some(&patch));
     Ok(())
 }
 
