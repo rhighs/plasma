@@ -16,7 +16,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use plasma_kernel::todo::TodoItem;
 use plasma_kernel::{Kernel, Signal, Task, kind};
-use plasma_store::Event;
+use plasma_store::{Event, Tail};
 use serde_json::{Value, json};
 use tokio::io::AsyncWrite;
 use tokio::sync::{Mutex, broadcast, oneshot};
@@ -50,6 +50,7 @@ pub(crate) struct AttachedSession {
     pub(crate) running: bool,
     pub(crate) user_messages: HashSet<String>,
     pub(crate) model: Option<String>,
+    pub(crate) lossy: bool,
 }
 
 impl AttachedSession {
@@ -79,41 +80,94 @@ impl AttachedSession {
             running,
             user_messages: HashSet::new(),
             model,
+            lossy: false,
         }
     }
 }
 
+type Outgoing = (Vec<(String, SessionUpdate)>, Option<oneshot::Sender<()>>);
+
 pub(crate) async fn run<W: AsyncWrite + Unpin + Send + 'static>(
     kernel: Kernel,
     mut rx: broadcast::Receiver<Signal>,
+    mut last: i64,
     registry: Arc<Mutex<SessionRegistry>>,
     wire: Wire<W>,
 ) -> Result<(), String> {
+    let mut floor = last;
     loop {
-        let sig = rx.recv().await.map_err(|e| format!("ACP lost session updates ({e}); reconnect, resume the session and check /questions in Plasma"))?;
-
-        let (out, idle_waiter) = match sig {
-            Signal::Durable(event) => handle_durable(&kernel, &registry, &event).await?,
-            Signal::Live {
+        match rx.recv().await {
+            Ok(Signal::Durable(e)) if e.stream_seq > last => {
+                last = e.stream_seq;
+                deliver(&wire, handle_durable(&kernel, &registry, &e).await?).await?;
+            }
+            Ok(Signal::Live {
+                after,
                 session_id,
                 kind: sig_kind,
                 data,
-                ..
-            } => (
-                handle_live(&registry, &session_id, sig_kind, &data).await,
-                None,
-            ),
-        };
-
-        for (sid, update) in out {
-            wire.send_update(sid, update)
-                .await
-                .map_err(|e| format!("ACP session update failed: {e}"))?;
-        }
-        if let Some(waiter) = idle_waiter {
-            let _ = waiter.send(());
+            }) if after >= floor => {
+                let out = handle_live(&registry, &session_id, sig_kind, &data).await;
+                deliver(&wire, (out, None)).await?;
+            }
+            Ok(_) => {}
+            Err(broadcast::error::RecvError::Lagged(_)) => {
+                mark_lossy(&registry).await;
+                last = catch_up(&kernel, &registry, &wire, last).await?;
+                mark_lossy(&registry).await;
+                floor = last;
+            }
+            Err(e) => return Err(lost_updates(e)),
         }
     }
+}
+
+fn lost_updates(why: impl std::fmt::Display) -> String {
+    format!(
+        "ACP lost session updates ({why}); reconnect, resume the session and check /questions in Plasma"
+    )
+}
+
+async fn deliver<W: AsyncWrite + Unpin + Send>(
+    wire: &Wire<W>,
+    (out, idle_waiter): Outgoing,
+) -> Result<(), String> {
+    for (sid, update) in out {
+        wire.send_update(sid, update)
+            .await
+            .map_err(|e| format!("ACP session update failed: {e}"))?;
+    }
+    if let Some(waiter) = idle_waiter {
+        let _ = waiter.send(());
+    }
+    Ok(())
+}
+
+async fn mark_lossy(registry: &Mutex<SessionRegistry>) {
+    for sess in registry.lock().await.sessions.values_mut() {
+        sess.lossy = true;
+    }
+}
+
+async fn catch_up<W: AsyncWrite + Unpin + Send>(
+    kernel: &Kernel,
+    registry: &Arc<Mutex<SessionRegistry>>,
+    wire: &Wire<W>,
+    mut last: i64,
+) -> Result<i64, String> {
+    let reader = kernel.reader().await.map_err(lost_updates)?;
+    let events = match reader
+        .events_after(last, usize::MAX)
+        .map_err(lost_updates)?
+    {
+        Tail::Events(events) => events,
+        Tail::Reset { .. } => return Err(lost_updates("the stored history was reset")),
+    };
+    for e in events {
+        last = e.stream_seq;
+        deliver(wire, handle_durable(kernel, registry, &e).await?).await?;
+    }
+    Ok(last)
 }
 
 fn replaying_buffer_owner(reg: &SessionRegistry, sid: &str) -> Option<String> {
@@ -159,7 +213,7 @@ async fn handle_durable(
     kernel: &Kernel,
     registry: &Arc<Mutex<SessionRegistry>>,
     e: &Event,
-) -> Result<(Vec<(String, SessionUpdate)>, Option<oneshot::Sender<()>>), String> {
+) -> Result<Outgoing, String> {
     let sid = e.aggregate_id.as_str();
     let d = &e.data;
 
@@ -246,6 +300,7 @@ async fn handle_durable(
                 sess.streamed_reasoning.retain(|(m, _)| m != mid);
                 sess.tool_inputs_started.retain(|(m, _)| m != mid);
                 sess.last_finish = d.get("finish").and_then(Value::as_str).map(str::to_owned);
+                sess.lossy = false;
             }
 
             if let Some(used) = extract_used_tokens(d) {
@@ -282,6 +337,7 @@ async fn handle_durable(
             sess.streamed_text.remove(mid);
             sess.streamed_reasoning.retain(|(m, _)| m != mid);
             sess.tool_inputs_started.retain(|(m, _)| m != mid);
+            sess.lossy = false;
         }
         kind::STEP_RETRYING => {
             let mid = d.get("model_call_id").and_then(Value::as_str).unwrap_or("");
@@ -405,7 +461,7 @@ fn handle_part_update(
     let p = d.get("data").unwrap_or(&Value::Null);
     match d.get("kind").and_then(Value::as_str) {
         Some("text") => {
-            if !sess.streamed_text.contains(mid)
+            if (sess.lossy || !sess.streamed_text.contains(mid))
                 && let Some(text) = p.get("text").and_then(Value::as_str)
                 && !text.is_empty()
             {
@@ -421,7 +477,7 @@ fn handle_part_update(
             let hidden = p.get("hidden").and_then(Value::as_bool).unwrap_or(false);
             let ordinal = p.get("ordinal").and_then(Value::as_u64).unwrap_or(0);
             if !hidden
-                && !sess.streamed_reasoning.contains(&(mid.to_owned(), ordinal))
+                && (sess.lossy || !sess.streamed_reasoning.contains(&(mid.to_owned(), ordinal)))
                 && let Some(text) = p.get("text").and_then(Value::as_str)
                 && !text.trim().is_empty()
             {
@@ -825,31 +881,77 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn lag_ends_bridge_with_recovery_instructions() -> Result<(), Box<dyn std::error::Error>>
-    {
+    async fn a_lagging_bridge_catches_up_and_keeps_running()
+    -> Result<(), Box<dyn std::error::Error>> {
         let tmp = tempfile::tempdir()?;
         let kernel = Kernel::open(
             tmp.path(),
             plasma_kernel::Config::new(Vec::new(), tmp.path().join("credentials")),
         )?;
-        let (tx, rx) = broadcast::channel(1);
-        for _ in 0..2 {
-            tx.send(Signal::Live {
-                after: 0,
-                session_id: "s".into(),
-                kind: "live",
-                data: Value::Null,
-            })?;
+        let sid = kernel
+            .create(plasma_kernel::NewSession {
+                title: String::new(),
+                directory: tmp.path().to_string_lossy().into_owned(),
+                model: None,
+                agent: None,
+                parent_id: None,
+            })
+            .await?;
+        let last = kernel.reader().await?.head()?;
+        kernel.set_title(&sid, "caught up").await?;
+        let head = kernel.reader().await?.head()?;
+        let delta = |after: i64, text: &str| Signal::Live {
+            after,
+            session_id: sid.clone(),
+            kind: kind::PART_DELTA,
+            data: json!({ "message_id": "m1", "part_id": "text", "delta": text }),
+        };
+
+        let registry = Arc::new(Mutex::new(SessionRegistry::default()));
+        registry.lock().await.sessions.insert(
+            sid.clone(),
+            AttachedSession::new(tmp.path().to_path_buf(), last, None, true, 0.0),
+        );
+        let (tx, rx) = broadcast::channel(4);
+        for _ in 0..5 {
+            tx.send(delta(last, "stale"))?;
         }
-        let r = run(
-            kernel.clone(),
-            rx,
-            Arc::default(),
-            Wire::new(tokio::io::sink()),
-        )
-        .await;
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let bridge = tokio::spawn(run(kernel.clone(), rx, last, registry, Wire::new(server)));
+        let mut lines = tokio::io::AsyncBufReadExt::lines(tokio::io::BufReader::new(client));
+        let mut next = async || -> Result<Value, Box<dyn std::error::Error>> {
+            let line = tokio::time::timeout(std::time::Duration::from_secs(15), lines.next_line())
+                .await??
+                .ok_or("the bridge stopped")?;
+            Ok(serde_json::from_str::<Value>(&line)?["params"]["update"].clone())
+        };
+
+        let update = next().await?;
+        assert_eq!(update["sessionUpdate"], "session_info_update");
+        assert_eq!(update["title"], "caught up");
+
+        tx.send(delta(head, "tail"))?;
+        let update = next().await?;
+        assert_eq!(update["sessionUpdate"], "agent_message_chunk");
+        assert_eq!(update["content"]["text"], "tail");
+
+        tx.send(Signal::Durable(Event {
+            id: "e1".into(),
+            aggregate_id: sid.clone(),
+            aggregate_seq: 0,
+            stream_seq: head + 1,
+            kind: kind::MESSAGE_PART_UPDATED.into(),
+            version: 1,
+            created: 0,
+            data: json!({ "message_id": "m1", "kind": "text", "data": { "text": "head and tail" } }),
+        }))?;
+        let update = next().await?;
+        assert_eq!(update["sessionUpdate"], "agent_message");
+        assert_eq!(update["content"][0]["text"], "head and tail");
+
+        assert!(!bridge.is_finished());
+        bridge.abort();
         kernel.shutdown().await;
-        assert!(r.is_err_and(|e| e.contains("reconnect") && e.contains("/questions")));
         Ok(())
     }
 

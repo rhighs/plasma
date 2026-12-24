@@ -44,8 +44,20 @@ where
     let registry = Arc::new(Mutex::new(SessionRegistry::default()));
     let wire = Wire::new(writer);
     let rx = kernel.subscribe();
+    let head = kernel
+        .reader()
+        .await
+        .map_err(|e| e.to_string())?
+        .head()
+        .map_err(|e| e.to_string())?;
 
-    let bridge = bridge::run(kernel.clone(), rx, Arc::clone(&registry), wire.clone());
+    let bridge = bridge::run(
+        kernel.clone(),
+        rx,
+        head,
+        Arc::clone(&registry),
+        wire.clone(),
+    );
     let mut srv = Server::new(kernel, version, default_model, registry, wire);
     let mut reader = BufReader::new(reader);
 
