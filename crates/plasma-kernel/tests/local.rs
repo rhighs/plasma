@@ -520,15 +520,6 @@ async fn provider_http_failures_preserve_public_cause_and_finalize_once() -> Tes
     for (status, requests, retryable) in [(400, 1, false), (429, 9, true)] {
         let h = Harness::start((0..requests).map(|_| http_failure(status, 0)).collect()).await?;
         let sid = h.session().await?;
-        let cursor = h
-            .kernel
-            .reader()
-            .await?
-            .aggregate(&sid)?
-            .iter()
-            .find(|e| e.kind == plasma_store::kind::SESSION_CREATED)
-            .ok_or("missing pre-prompt session event")?
-            .stream_seq;
         let mut ev = h.events().await?;
         let request_id = "provider-http-failure";
         h.prompt(&sid, request_id, "go").await?;
@@ -540,7 +531,7 @@ async fn provider_http_failures_preserve_public_cause_and_finalize_once() -> Tes
                 sid
             );
 
-            let marker = json!({ "providerFailureReplayBarrier": status });
+            let marker = json!({ "providerFailureBarrier": status });
             h.client
                 .update_session(
                     &sid,
@@ -667,42 +658,6 @@ async fn provider_http_failures_preserve_public_cause_and_finalize_once() -> Tes
         assert_eq!(public_step.data["error"]["message"], expected.message);
         assert_eq!(terminal.data["error"], expected.message);
 
-        let boundary = seen.last().ok_or("missing live replay boundary")?;
-        let replayed = tokio::time::timeout(WAIT, async {
-            let mut events = h.local.events();
-            events.subscribe_after(cursor).await?;
-            let mut failures = Vec::new();
-            loop {
-                let event = events.next().await?;
-                if event.data["sessionID"] != sid {
-                    continue;
-                }
-                assert!(!event.data.to_string().contains(FAILURE_BODY_MARKER));
-                if event.id == boundary.id {
-                    assert_eq!(event.event_type, boundary.event_type);
-                    assert_eq!(event.data, boundary.data);
-                    return Ok::<_, Box<dyn std::error::Error>>(failures);
-                }
-                if matches!(
-                    event.event_type.as_str(),
-                    "session.step.failed"
-                        | "session.step.ended"
-                        | "session.execution.failed"
-                        | "session.execution.succeeded"
-                        | "session.execution.interrupted"
-                ) {
-                    failures.push(event);
-                }
-            }
-        })
-        .await??;
-
-        assert_eq!(replayed.len(), 2, "HTTP {status}: replayed failure count");
-        for (replay, live) in replayed.iter().zip([*public_step, *terminal]) {
-            assert_eq!(replay.id, live.id);
-            assert_eq!(replay.event_type, live.event_type);
-            assert_eq!(replay.data, live.data);
-        }
         h.shutdown().await;
     }
     Ok(())
@@ -1161,89 +1116,48 @@ async fn tool_terminals(
         .collect())
 }
 
-async fn collect_events(
-    mut events: EventClient,
-) -> Result<Vec<(Option<i64>, String)>, Box<dyn std::error::Error>> {
-    let mut out = Vec::new();
-    let mut cursor = events.cursor();
-    while let Ok(event) = tokio::time::timeout(Duration::from_millis(500), events.next()).await {
-        let event = event?;
-        let next = events.cursor();
-        let reset = event.event_type == "stream.reset";
-        out.push(((next != cursor).then_some(next).flatten(), event.event_type));
-        cursor = next;
-        if reset {
-            break;
-        }
-    }
-    Ok(out)
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_cursor_resumes_without_gaps_or_duplicates_and_a_stale_one_resets() -> Test {
-    let h = Harness::start(vec![text(&["one"]), text(&["two"])]).await?;
-    let mut ev = h.events().await?;
-    let sid = h.session().await?;
-    h.prompt(&sid, "p1", "a").await?;
-    until(&mut ev, "session.execution.succeeded").await?;
-    let mid = h.kernel.reader().await?.head()?;
-    h.prompt(&sid, "p2", "b").await?;
-    until(&mut ev, "session.execution.succeeded").await?;
-    let r = h.kernel.reader().await?;
-    let head = r.head()?;
-    let finished = r
-        .aggregate(&sid)?
-        .iter()
-        .rev()
-        .find(|e| e.kind == plasma_kernel::kind::TURN_FINISHED)
-        .map(|e| e.stream_seq)
-        .ok_or("no finished turn")?;
-
-    let mut replay = h.local.events();
-    replay.subscribe_after(mid).await?;
-    let got = collect_events(replay).await?;
-    assert_eq!(got[0].1, "kernel.ready");
-    let seqs: Vec<i64> = got.iter().filter_map(|f| f.0).collect();
-    assert!(seqs.iter().all(|s| *s > mid && *s <= head), "{seqs:?}");
-    assert!(seqs.windows(2).all(|w| w[0] < w[1]), "{seqs:?}");
-    assert_eq!(seqs.last(), Some(&finished), "{seqs:?}");
-    let types: Vec<&str> = got.iter().map(|f| f.1.as_str()).collect();
-    let starts = types
-        .iter()
-        .filter(|t| **t == "session.execution.started")
-        .count();
-    assert_eq!(starts, 1, "{types:?}");
-    assert!(
-        !types.contains(&"session.text.delta"),
-        "live deltas are never replayed"
-    );
-
-    let mut stale = h.local.events();
-    stale.subscribe_after(head + 1000).await?;
-    let reset = collect_events(stale).await?;
-    assert_eq!(reset.last().map(|f| f.1.as_str()), Some("stream.reset"));
-    h.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_lagging_stream_resets_instead_of_dropping_deltas() -> Test {
-    let n = 3000;
+async fn a_lagging_stream_resets_and_delivers_each_durable_event_once() -> Test {
     let part = "x".repeat(1024);
-    let parts: Vec<&str> = (0..n).map(|_| part.as_str()).collect();
-    let scripts = vec![text(&parts), text(&["summary"])];
+    let scripts = vec![text(&vec![part.as_str(); 3000]), text(&["summary"])];
     let h = Harness::start_with(scripts, |c| c.bus = 4).await?;
     let sid = h.session().await?;
-    let events = h.events().await?;
+    let mut ev = h.events().await?;
     h.prompt(&sid, "p1", "go").await?;
-    h.client.wait_idle(&sid).await?;
-    let got = collect_events(events).await?;
-    let deltas = got.iter().filter(|f| f.1 == "session.text.delta").count();
-    let reset = got.iter().any(|f| f.1 == "stream.reset");
-    assert!(
-        deltas == n || reset,
-        "{deltas} of {n} deltas arrived without a stream.reset"
-    );
+    eventually("the turn to end", || async { Ok(!h.kernel.running(&sid)) }).await?;
+    let mut seen = until(&mut ev, "stream.reset").await?;
+    h.client
+        .update_session(
+            &sid,
+            &SessionUpdate {
+                title: None,
+                metadata: Some(json!({ "lagBarrier": true })),
+            },
+        )
+        .await?;
+    while seen
+        .last()
+        .is_none_or(|e| e.data["metadata"]["lagBarrier"] != true)
+    {
+        seen.push(tokio::time::timeout(WAIT, ev.next()).await??);
+    }
+
+    let durable: Vec<&Event> = seen.iter().filter(|e| e.durable.is_some()).collect();
+    let ids: std::collections::HashSet<&str> = durable.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(ids.len(), durable.len(), "a durable event arrived twice");
+    for kind in [
+        "session.inbox.enqueued",
+        "session.inbox.delivered",
+        "session.execution.started",
+        "session.step.started",
+        "session.text.ended",
+        "session.step.ended",
+        "session.execution.succeeded",
+        "session.idle",
+    ] {
+        let n = durable.iter().filter(|e| e.event_type == kind).count();
+        assert_eq!(n, 1, "{kind}");
+    }
     h.shutdown().await;
     Ok(())
 }
@@ -2550,7 +2464,7 @@ async fn prompt_delivery_preserves_steer_and_queue_at_local_boundary() -> Test {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn input_receipts_match_durable_events_and_lost_ack_replay() -> Test {
+async fn input_receipts_match_durable_events_and_survive_a_lost_ack() -> Test {
     let h = Harness::start(vec![text(&["done"])]).await?;
     let sid = h.session().await?;
     assert_eq!(h.client.input(&sid, "missing").await?, None);
@@ -2579,24 +2493,6 @@ async fn input_receipts_match_durable_events_and_lost_ack_replay() -> Test {
         .find(|e| e.event_type == "session.input.updated")
         .ok_or("missing admission")?;
     assert!(first.data.get("turnID").is_none());
-    let stored = h.kernel.reader().await?.aggregate(&sid)?;
-    let cursor = stored
-        .iter()
-        .find(|e| e.kind == plasma_store::kind::SESSION_CREATED)
-        .ok_or("missing session event")?
-        .stream_seq;
-    let mut replay = h.local.events();
-    replay.subscribe_after(cursor).await?;
-    let replayed = tokio::time::timeout(WAIT, async {
-        loop {
-            let event = replay.next().await?;
-            if event.id == frame.id {
-                return Ok::<_, plasma_protocol::Error>(event);
-            }
-        }
-    })
-    .await??;
-    assert_eq!(frame.data, replayed.data);
     h.prompt(&sid, "receipt", "lost acknowledgement retry")
         .await?;
     assert_eq!(h.client.input(&sid, "receipt").await?, Some(receipt));
