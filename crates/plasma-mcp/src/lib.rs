@@ -31,9 +31,10 @@ pub fn forget_login(dir: &std::path::Path, name: &str) {
 pub use tools::{Catalog, PREFIX, RESULT_MAX, Tool, changes};
 
 const MODERN: &str = "2026-07-28";
-const LEGACY: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
+const LEGACY: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(60);
 const PROBE_MAX: Duration = Duration::from_secs(5);
+const RECONNECT_WAIT: Duration = Duration::from_secs(10);
 const FOREVER: Duration = Duration::from_secs(365 * 24 * 3600);
 const PAGES: usize = 100;
 const HEADER_MISMATCH: i64 = -32020;
@@ -130,9 +131,12 @@ impl Link {
                 if modern {
                     headers.push(("MCP-Protocol-Version".to_owned(), MODERN.to_owned()));
                     headers.push(("Mcp-Method".to_owned(), method.to_owned()));
-                    if method == "tools/call"
-                        && let Some(n) = params.get("name").and_then(Value::as_str)
-                    {
+                    let name = match method {
+                        "tools/call" => params.get("name"),
+                        "resources/read" => params.get("uri"),
+                        _ => None,
+                    };
+                    if let Some(n) = name.and_then(Value::as_str) {
                         headers.push(("Mcp-Name".to_owned(), http::header_value(n)));
                     }
                     headers.extend_from_slice(extra);
@@ -189,6 +193,7 @@ enum State {
     Connecting,
     Ready(Vec<Tool>),
     Failed(String),
+    Retrying(String),
     NeedsAuth {
         challenge: String,
         note: Option<String>,
@@ -526,7 +531,9 @@ impl Servers {
                         t.iter().map(Tool::tokens).sum(),
                         t.iter().map(|t| t.name.clone()).collect(),
                     ),
-                    State::Failed(m) => ("failed", Some(m.clone()), 0, 0, Vec::new()),
+                    State::Failed(m) | State::Retrying(m) => {
+                        ("failed", Some(m.clone()), 0, 0, Vec::new())
+                    }
                     State::NeedsAuth { note, .. } => ("needs_auth", note.clone(), 0, 0, Vec::new()),
                     State::Off => ("off", None, 0, 0, Vec::new()),
                 };
@@ -548,7 +555,9 @@ impl Servers {
         self.all()
             .iter()
             .filter_map(|e| match &*e.state() {
-                State::Failed(m) if !e.reported.swap(true, Ordering::AcqRel) => {
+                State::Failed(m) | State::Retrying(m)
+                    if !e.reported.swap(true, Ordering::AcqRel) =>
+                {
                     Some((e.cfg.name.clone(), m.clone()))
                 }
                 _ => None,
@@ -564,6 +573,38 @@ impl Servers {
                 .map(|t| (Arc::clone(e), t.clone())),
             _ => None,
         })
+    }
+
+    async fn await_tool(
+        &self,
+        name: &str,
+        cancel: &CancellationToken,
+    ) -> Result<(Arc<Entry>, Tool), CallError> {
+        let unknown = || CallError::Unknown(name.to_owned());
+        let e = self
+            .all()
+            .into_iter()
+            .find(|e| name.starts_with(&format!("{PREFIX}{}__", e.cfg.name)))
+            .ok_or_else(unknown)?;
+        self.ready(&e, RECONNECT_WAIT.min(e.cfg.timeout), cancel)
+            .await;
+        if cancel.is_cancelled() {
+            return Err(CallError::Cancelled);
+        }
+        let server = &e.cfg.name;
+        let err = match &*e.state() {
+            State::Ready(_) => unknown(),
+            State::Connecting | State::Retrying(_) => {
+                CallError::Failed(format!("server `{server}` is reconnecting"))
+            }
+            State::Failed(m) => CallError::Failed(format!("server `{server}` failed: {m}")),
+            State::NeedsAuth { .. } => CallError::Failed(format!(
+                "server `{server}` needs a login; run `plasma mcp login {server}`"
+            )),
+            State::Off => CallError::Failed(format!("server `{server}` is off")),
+            State::Idle => CallError::Failed(format!("server `{server}` is idle")),
+        };
+        self.find(name).ok_or(err)
     }
 
     pub async fn call(
@@ -586,9 +627,10 @@ impl Servers {
         if cancel.is_cancelled() {
             return Err(CallError::Cancelled);
         }
-        let (mut e, mut tool) = self
-            .find(name)
-            .ok_or_else(|| CallError::Unknown(name.to_owned()))?;
+        let (mut e, mut tool) = match self.find(name) {
+            Some(found) => found,
+            None => self.await_tool(name, cancel).await?,
+        };
         let mut retried = false;
         let mut renewed = false;
         let (link, res) = loop {
@@ -620,7 +662,7 @@ impl Servers {
             if matches!(res, Err(Fail::Expired)) && !renewed {
                 renewed = true;
                 self.renew(&e, &link).await;
-                if self.ready(&e, cancel).await
+                if self.ready(&e, e.cfg.timeout, cancel).await
                     && let Some(found) = self.find(name)
                 {
                     (e, tool) = found;
@@ -660,7 +702,7 @@ impl Servers {
             Err(Fail::Closed(why)) => {
                 let msg = format!("server closed: {why}");
                 if let Some(task) =
-                    transition_if_current(&e, &link, &self.changed, State::Failed(msg.clone()))
+                    transition_if_current(&e, &link, &self.changed, State::Retrying(msg.clone()))
                 {
                     if let Some(t) = task {
                         t.abort();
@@ -734,8 +776,8 @@ impl Servers {
         );
     }
 
-    async fn ready(&self, e: &Entry, cancel: &CancellationToken) -> bool {
-        let deadline = tokio::time::Instant::now() + e.cfg.timeout;
+    async fn ready(&self, e: &Entry, limit: Duration, cancel: &CancellationToken) -> bool {
+        let deadline = tokio::time::Instant::now() + limit;
         loop {
             let n = self.changed.notified();
             tokio::pin!(n);
@@ -743,7 +785,7 @@ impl Servers {
             let (connecting, ready) = {
                 let st = e.state();
                 (
-                    matches!(*st, State::Connecting),
+                    matches!(*st, State::Connecting | State::Retrying(_)),
                     matches!(*st, State::Ready(_)),
                 )
             };
@@ -1067,8 +1109,7 @@ async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Ar
         Err(f) => return fail(&e, &changed, f.to_string()),
     };
     *e.link.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&link));
-    let connect_limit = e.cfg.timeout.min(CONNECT_TIMEOUT);
-    let era = match negotiate(&link, connect_limit).await {
+    let era = match negotiate(&link).await {
         Ok((era, text)) => {
             *e.instructions
                 .lock()
@@ -1131,7 +1172,7 @@ async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Ar
             () = &mut sub => {}
         }
     };
-    if transition_if_current(&e, &link, &changed, State::Failed(msg)).is_some() {
+    if transition_if_current(&e, &link, &changed, State::Retrying(msg)).is_some() {
         link.close_dead().await;
         let wait = backoff(&e);
         reconnect(&e, http, cwd, changed, wait);
@@ -1186,16 +1227,15 @@ fn pick_legacy(supported: &[String]) -> Result<(), Fail> {
     )))
 }
 
-async fn negotiate(link: &Link, limit: Duration) -> Result<(Era, Option<String>), Fail> {
-    let deadline = tokio::time::Instant::now() + limit;
-    let probe = (limit / 2).min(PROBE_MAX).max(Duration::from_millis(1));
+async fn negotiate(link: &Link) -> Result<(Era, Option<String>), Fail> {
+    let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
     link.set_modern(true);
     let found = link
         .call(
             "server/discover",
             json!({}),
             &CancellationToken::new(),
-            probe,
+            PROBE_MAX,
         )
         .await;
     match found {
@@ -1230,21 +1270,15 @@ async fn negotiate(link: &Link, limit: Duration) -> Result<(Era, Option<String>)
     if let Wire::Http(h) = &link.wire {
         h.clear_session();
     }
-    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-    if remaining.is_zero() {
-        return Err(Fail::Timeout(limit));
-    }
-    handshake(link, remaining, limit)
+    handshake(link, deadline)
         .await
         .map(|(v, text)| (Era::Legacy(v), text))
 }
 
 async fn handshake(
     link: &Link,
-    remaining: Duration,
-    total_limit: Duration,
+    deadline: tokio::time::Instant,
 ) -> Result<(String, Option<String>), Fail> {
-    let deadline = tokio::time::Instant::now() + remaining;
     let init = link
         .call(
             "initialize",
@@ -1254,11 +1288,11 @@ async fn handshake(
                 "clientInfo": { "name": "plasma", "version": env!("CARGO_PKG_VERSION") },
             }),
             &CancellationToken::new(),
-            remaining,
+            deadline.saturating_duration_since(tokio::time::Instant::now()),
         )
         .await
         .map_err(|f| match f {
-            Fail::Timeout(_) => Fail::Timeout(total_limit),
+            Fail::Timeout(_) => Fail::Timeout(CONNECT_TIMEOUT),
             Fail::Rpc {
                 code,
                 message,

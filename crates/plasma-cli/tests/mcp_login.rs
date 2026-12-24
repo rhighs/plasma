@@ -36,6 +36,15 @@ while IFS= read -r req; do
 done
 "#;
 
+const HUNG_STDIO_MCP: &str = r#"
+echo $$ > "$PIDFILE"
+IFS= read -r req
+id=${req#*'"id":'}
+id=${id%%,*}
+printf '{"jsonrpc":"2.0","id":%s,"result":{"supportedVersions":["2026-07-28"]}}\n' "$id"
+exec sleep 30
+"#;
+
 #[test]
 fn mcp_login_failure_cleans_up_spawned_stdio_subprocess() -> R {
     let env = common::TestEnv::new()?;
@@ -124,7 +133,8 @@ fn mcp_test_fails_cleanly_on_hung_server_and_reaps_subprocess() -> R {
         format!(
             "[mcp.hung]\n\
              command = \"/bin/sh\"\n\
-             args = [\"-c\", \"echo $$ > '{}'; exec sleep 30\"]\n\
+             args = [\"-c\", '''{HUNG_STDIO_MCP}''']\n\
+             env = {{ PIDFILE = \"{}\" }}\n\
              timeout_s = 1\n",
             pidfile.display()
         ),

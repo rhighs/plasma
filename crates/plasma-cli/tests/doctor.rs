@@ -23,6 +23,15 @@ while IFS= read -r req; do
 done
 "#;
 
+const HUNG: &str = r#"
+echo $$ > "$PIDFILE"
+IFS= read -r req
+id=${req#*'"id":'}
+id=${id%%,*}
+printf '{"jsonrpc":"2.0","id":%s,"result":{"supportedVersions":["2026-07-28"]}}\n' "$id"
+exec sleep 30
+"#;
+
 const HEALTHY: &str = "[mcp.healthy]\ncommand = '/bin/sh'\nargs = ['fake-mcp.sh']\n";
 const BROKEN: &str = "[mcp.broken]\ncommand = './missing-mcp'\n";
 
@@ -124,7 +133,8 @@ fn doctor_reports_timeout_failure_reason_and_reaps_hung_mcp_server() -> R {
     let hung = format!(
         "[mcp.hung]\n\
          command = '/bin/sh'\n\
-         args = ['-c', 'echo $$ > {}; exec sleep 30']\n\
+         args = ['-c', '''{HUNG}''']\n\
+         env = {{ PIDFILE = '{}' }}\n\
          timeout_s = 1\n",
         pidfile.display()
     );

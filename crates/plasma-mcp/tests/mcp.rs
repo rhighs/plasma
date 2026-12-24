@@ -104,7 +104,7 @@ async fn results_errors_and_list_changes_come_back() -> R {
 
 #[tokio::test]
 async fn a_slow_call_times_out_and_a_cancel_stops_it() -> R {
-    let mut cfg = stdio("fake", &json!({}));
+    let mut cfg = stdio("fake", &json!({ "start_ms": 3000 }));
     cfg.timeout = Duration::from_secs(1);
     let s = start(vec![cfg]).await?;
     assert_eq!(
@@ -146,6 +146,59 @@ async fn a_server_that_dies_mid_call_fails_the_call_and_the_server() -> R {
     assert!(s.take_failures().is_empty());
     until("the server to reconnect", || s.status()[0].state == "ready").await?;
     assert_eq!(s.tools().len(), 8);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_call_to_a_reconnecting_server_waits_or_names_the_server() -> R {
+    let mut late = stdio("late", &json!({ "start_ms": 3000 }));
+    late.timeout = Duration::from_secs(1);
+    let s = start(vec![stdio("fake", &json!({})), late]).await?;
+    for name in ["mcp__late__crash", "mcp__fake__crash"] {
+        let res = call(&s, name, json!({})).await;
+        assert!(matches!(res, Err(CallError::Failed(_))), "{res:?}");
+    }
+    let cancel = CancellationToken::new();
+    let stop = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        cancel.cancel();
+    };
+    let (cancelled, late, fake, ()) = tokio::join!(
+        s.call("mcp__fake__echo", json!({}), &cancel),
+        call(&s, "mcp__late__echo", json!({})),
+        call(&s, "mcp__fake__echo", json!({ "text": "back" })),
+        stop,
+    );
+    assert_eq!(cancelled, Err(CallError::Cancelled));
+    assert_eq!(
+        late,
+        Err(CallError::Failed("server `late` is reconnecting".into()))
+    );
+    assert_eq!(fake?, "echo:back");
+    for name in ["mcp__ghost__echo", "mcp__fake__nope"] {
+        assert_eq!(
+            call(&s, name, json!({})).await,
+            Err(CallError::Unknown(name.into()))
+        );
+    }
+    assert!(s.disconnect("fake").await);
+    assert_eq!(
+        call(&s, "mcp__fake__echo", json!({})).await,
+        Err(CallError::Failed("server `fake` is off".into()))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_2024_11_05_stdio_server_lists_and_calls_tools() -> R {
+    let s = start(vec![stdio("old", &json!({ "version": "2024-11-05" }))]).await?;
+    let st = s.status();
+    assert_eq!((st[0].state, st[0].tools), ("ready", 8), "{:?}", st[0]);
+    assert_eq!(st[0].protocol, "2024-11-05");
+    assert_eq!(
+        call(&s, "mcp__old__echo", json!({ "text": "hi" })).await?,
+        "echo:hi"
+    );
     Ok(())
 }
 
@@ -295,6 +348,7 @@ struct Mode {
     sessionless: bool,
     empty_cursor: bool,
     readers: Option<mpsc::UnboundedSender<Reader>>,
+    links: bool,
 }
 
 fn mismatch(why: &str) -> String {
@@ -350,9 +404,14 @@ async fn handle(
     if mode.modern {
         let want = body["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"].as_str();
         let hdr = |k: &str| headers.get(k).map(String::as_str);
+        let name = match m {
+            "tools/call" => body["params"]["name"].as_str(),
+            "resources/read" => body["params"]["uri"].as_str(),
+            _ => None,
+        };
         if hdr("mcp-protocol-version") != want
             || hdr("mcp-method") != Some(m)
-            || (m == "tools/call" && hdr("mcp-name") != body["params"]["name"].as_str())
+            || hdr("mcp-name") != name
             || (m == "tools/call"
                 && body["params"]["arguments"]["text"].is_string()
                 && hdr("mcp-param-text").is_none())
@@ -462,6 +521,7 @@ async fn serve(mode: Mode) -> R<Http> {
         mirror: mode.modern,
         bad_mirror: mode.modern,
         versions: mode.versions.clone(),
+        links: mode.links,
         ..logic::Scenario::default()
     }));
     let log = Arc::clone(&seen);
@@ -1012,17 +1072,24 @@ async fn only_opted_in_servers_keep_their_capped_instructions_in_both_eras() -> 
 
 #[tokio::test]
 async fn resource_links_are_read_and_a_failed_read_keeps_the_placeholder() -> R {
-    for modern in [false, true] {
-        let s = start(vec![stdio(
-            "fake",
-            &json!({ "modern": modern, "links": true }),
-        )])
-        .await?;
-        let out = call(&s, "mcp__fake__linked", json!({})).await?;
+    let h = serve(Mode {
+        modern: true,
+        links: true,
+        ..Mode::default()
+    })
+    .await?;
+    let s = start(vec![
+        stdio("old", &json!({ "links": true })),
+        stdio("new", &json!({ "modern": true, "links": true })),
+        http_cfg(&h.url, None),
+    ])
+    .await?;
+    for name in ["old", "new", "web"] {
+        let out = call(&s, &format!("mcp__{name}__linked"), json!({})).await?;
         assert_eq!(
             out,
             "see\nresource body\n[resource link: file:///gone.txt (gone); read failed: resource not found: file:///gone.txt (code -32002)]",
-            "modern={modern}"
+            "{name}"
         );
     }
     Ok(())
