@@ -2,6 +2,236 @@
 
 All notable changes to Plasma. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.0] - 2026-12-24
+
+### Features
+
+- **kernel:** Show subagent model prices and run stats, add agent stop, recover from too-long and refused replies
+- **kernel:** Warn subagents in the state line when 20 steps remain
+- **store:** Journal catalog changes instead of rewriting index.json per append
+- **provider:** Fill in missing model prices from OpenRouter discovery
+- **mcp:** Pass opt-in server instructions and read resource links
+- **acp:** Accept image prompt blocks
+- **mcp:** Log in with a configured OAuth client, scopes and issuer check
+- **gateway:** Accept system entries and images and replay reasoning
+- **provider:** Estimate cost for current Claude, OpenAI and Gemini models
+- **provider:** Show the error type of a rejected request and log its message
+- **tui:** Show compaction, the turn's own clock and what a turn waits for
+- **mcp:** Refresh an open /mcp list when a server connects, fails or logs in
+- **tui:** Show command, exit code and error line of failed calls while folded
+- **tui:** Rest the orb after 10 s and add a motion setting
+- **acp:** Serve ACP v1 clients next to v2
+
+### Fixes
+
+- **kernel:** Keep subagent todo writes scoped and reset their open steps when they end
+- **tui:** Stop spinning todo steps whose owner is not running
+- **kernel:** Report plan limits with reset times, hold calls behind blocking questions, and bound subagent git calls
+- **provider:** Read top-level cache_creation_input_tokens on openai-chat
+- **provider:** Round-trip signed thinking blocks on openai-chat
+- **kernel:** Jitter retry backoff so parallel agents do not retry in lockstep
+- **kernel:** Send Claude runtime state as its own trailing message to keep the cache prefix stable
+- **kernel:** Frame anthropic state message and strip echoed state tag from replies
+- **mcp:** Send tool result images to anthropic and openai chat
+- **google:** Explain Ultra client setup and test the login flow
+- **sandbox:** Restore Unix sandbox builds, clippy checks, and git test isolation
+- **store:** Keep stream_seq unique after a crashed or failed append
+- **kernel:** Give parallel subagents unique names
+- **sandbox:** Stop leftover background processes instead of killing the container
+- **tools:** Use a fixed shell drain deadline and a Windows kill-on-close job
+- **cli:** Continue archived runs, drop orphan worktrees, reject typo help
+- **config:** Write config through symlinks instead of replacing them
+- **tui:** Keep the reading row when content below shrinks or width changes
+- **tui:** Complete arguments and mentions over the whole token
+- **cli:** Reject model without provider slash and fail doctor on model or auth errors
+- **integrations:** Keep running tools on clean end_turn and warn on max_tokens/refusal
+- **tui:** Reject failed prompt submits instead of hanging on checking delivery
+- **provider:** Send tool-result images on Responses, Gemini and Google wires
+- **gateway:** Keep queued tool args and late signatures in Anthropic streams
+- **tui:** Drop completed goal badge from the footer
+- **mcp:** Cap the discover probe and stop stdio servers gracefully
+- **tools:** Record non-UTF-8 write overwrites as bytes and reject read limit 0
+- **kernel:** Count failed and compaction steps in subagent and live cost
+- **tui:** Keep the saved draft while editing recalled history
+- **provider:** Treat Gemini API-key quota 429s as plan limits and honour retryDelay
+- **gateway:** Keep idle streams alive and map upstream auth failures to 502
+- **mcp:** Survive tool-name collisions and oversized stdio lines
+- **store:** Refresh shared reader when another process writes the store
+- **kernel:** Allow repeat overflow compaction and give compaction its own step
+- **tui:** Keep container prefix on nested rules and intern link urls
+- **kernel:** Tell the user when attachments or AGENTS.md are dropped
+- **kernel:** Compact on Anthropic context-window-exceeded instead of continuing
+- **store:** Scan unloaded sessions for tree and question queries
+- **tui:** Warn on truncated pastes and invalid keybindings
+- **provider:** Split id-less chat tool calls that share an index
+- **store:** Page transcript by stream_seq without sorting the session
+- **acp:** Report refusals, keep command attachments, replay /compact
+- **mcp:** Reconnect servers after session expiry, crashes and dropped GET streams
+- **acp:** Detach only after delete succeeds and drain close off the request loop
+- **tools:** Search named large files, refuse pipes and bound diff time
+- **tui:** Keep streamed list indentation and hold partial markers
+- **store:** Keep events and messages whose ids repeat across sessions
+- **kernel:** Keep ids and worktrees of separate processes apart
+- **kernel:** Show uncommitted work in the worktree review command
+- **store:** Survive damaged files and failed index writes without scanning on every append
+- **kernel:** Open past unreadable sessions and show store warnings
+- **kernel:** Stop scanning session logs in tree lists
+- **kernel:** Keep the lead's todo steps when a subagent clears its own
+- **kernel:** Skip idle sessions before probing their locks at startup
+- **kernel:** Keep a symlinked config.toml and its comments on /connect custom
+- **sandbox:** Export past ignored links and nested repositories
+- **sandbox:** Discard records whose container is gone
+- **kernel:** Keep the state line in history so earlier messages never change
+- **kernel:** Keep Claude sessions going after prompt changes and context overflow
+- **provider:** Cache OpenAI prompts and replay all reasoning and phase
+- **provider:** Cache Claude, replay reasoning and report the real cost on OpenRouter
+- **kernel:** Keep clearing old tool results for Claude on OpenRouter
+- **provider:** Let any stream event reset the idle timeout and report Claude thinking tokens
+- **provider:** Correct model limits and efforts and list every OpenCode chat model
+- **gateway:** Apply stop sequences and pass on retry-after
+- **protocol:** Show local call errors without HTTP wording
+- **mcp:** Accept 2024-11-05, name resource reads and wait for slow or reconnecting servers
+- **acp:** Leave archived sessions out of session/list
+- **acp:** Catch up from the store when the client or model stream bursts
+- **cli:** Finish run and ask with the full text after a stream reset
+- **tui:** Run MCP actions on their own queue so a slow login holds nothing else back
+- **tui:** Name skill calls by skill and drop unregistered tool names
+- **tui:** Keep the newest call in view when ctrl+o expands at the bottom
+- **tui:** Show stored values in /settings and save only the changed preference
+- **tui:** Show the same tool times and shell rows live and after a reload
+- **tui:** Name a session as soon as its first prompt starts
+- **mcp:** Resume a closed 2025 response stream instead of failing the call
+- **tui:** Report a failed action in the session it belongs to
+- **tui:** Keep the open session when another one finishes being created
+- **tui:** Derive overlay loading and error states from the catalog
+- **cli:** Stop on a closed stdout and report failed logout and ask
+- **tui:** Keep the live row after a turn as a closing line
+- **tui:** Keep one retry state and show each retry and failure once
+- **tui:** Keep a failed compaction's reason when the history reloads
+
+### Refactors
+
+- **tui:** Drop legacy paste-placeholder text scan from the composer
+- Remove the resumed task kind
+- **kernel:** Drop the dead notify branch and share the queued prompt event
+- **tui:** Read host CPU and RAM from the kernel sampler
+- Remove subscription sign-in
+- **tui:** Keep unchanged messages on a reload and drop history paging
+- **tui:** Drop the unused composer delivery setting
+- Remove functions only tests call
+- **kernel:** Remove the event replay cursor nothing uses
+- **protocol:** Make Client the Backend trait object
+- **protocol:** Drop six backend calls used only by tests
+- **kernel:** Remove the event replay cursor nothing uses
+- **protocol:** Delete message types the kernel never sends
+- **protocol:** Send attachments as paths and drop unused fields
+- **protocol:** Drop the input and task calls used only by tests
+
+### Documentation
+
+- Name Superaligned instead of BFM as the example memory server (#17)
+- **settings:** Recommend anthropic wire for Claude via gateways
+- **google:** Drop unverified support claim
+- Describe store recovery from damaged files
+- Drop subscription sign-in
+- **acp:** Describe v1 support and fix the Zed settings block
+- Match the docs and run --help to the code
+
+### Tests
+
+- **kernel:** Wait on persisted events in flaky queue and restart tests
+- Stop two tests from waiting out real delays
+- **kernel:** Reject a dotted /connect custom name before any write
+
+### Build and CI
+
+- Remove GitHub Actions workflows
+
+### Chores
+
+- Prune stale CI workflow docs and dead store queue method
+- **store:** Merge p488 unique stream_seq append fix
+- **kernel:** Merge p492 unique subagent names fix
+- **sandbox:** Merge p495 docker background process reap fix
+- **tools:** Merge p496 shell drain job object fix
+- **cli:** Merge p500 cli run and help fixes
+- **config:** Merge p498 config write-through symlinks fix
+- **kernel:** Merge p501 flaky kernel tests fix
+- **tui:** Merge p506 scroll anchor fix
+- **tui:** Merge p505 whole token completion
+- **cli:** Merge p499 model slug and doctor exit
+- **integrations:** Merge p520 plugin end_turn fixes
+- **tui:** Merge p502 reject failed prompt submits
+- **provider:** Merge p509 tool-result image wires
+- **gateway:** Merge p525 anthropic stream tool signature fixes
+- **tui:** Merge p80 hide completed goal badge
+- **mcp:** Merge p514 discover probe cap and graceful stdio stop
+- **tools:** Merge p497 fs write/read fixes
+- **store:** Merge p153 store index journal
+- Merge p493 subagent live cost totals into dec-audit-fixes
+- **cli:** Remove update command and mmdflux mermaid rendering
+- Merge feat/p324-remove-update-mmdflux into dec-audit-fixes
+- **tui:** Merge p503 keep history draft
+- **provider:** Merge p510 gemini quota plan limit
+- **gateway:** Merge p524 responses keepalive and upstream auth
+- Merge feat/p515-mcp-collision-oversize-lines into dec-audit-fixes
+- **store:** Merge p489 shared reader index refresh
+- **kernel:** Merge p494 overflow compaction own step
+- Merge feat/p507-rule-prefix-linear-links into dec-audit-fixes
+- **tui:** Merge p508 drop legacy paste placeholders
+- Merge feat/p307-discovered-openrouter-pricing into dec-audit-fixes
+- Merge feat/p480-attachment-drop-notices into dec-audit-fixes
+- Merge feat/p511-anthropic-overflow-compaction into dec-audit-fixes
+- Merge feat/p490-lazy-tree-question-scan into dec-audit-fixes
+- Merge feat/p504-paste-keybind-warnings into dec-audit-fixes
+- Merge feat/p512-split-idless-chat-calls into dec-audit-fixes
+- Merge feat/p491-transcript-seq-paging into dec-audit-fixes
+- Merge feat/p516-mcp-instructions-resource-links into dec-audit-fixes
+- Merge feat/p518-acp-refusal-attachments-compact into dec-audit-fixes
+- Merge feat/p513-mcp-reconnect-on-expiry into dec-audit-fixes
+- Merge feat/p519-acp-safe-close-delete into dec-audit-fixes
+- Merge feat/p521-acp-image-prompts into dec-audit-fixes
+- Merge p535-tool-limits
+- Merge p571-stream-lists
+- Merge p607-slow-tests
+- Merge p527-worktree-ids
+- Merge p531-store-index
+- Merge p599-resumed-sessions
+- Merge p536-kernel-cleanup
+- Merge p542-config-writer
+- Merge p547-drop-subscriptions
+- Merge p532-sandbox-export
+- Merge p590-mcp-oauth
+- Merge p543-append-state
+- Merge p544-stable-prefix
+- Merge p610-openai-caching
+- Merge p608-openrouter-replay
+- Merge p587-gateway-content
+- Merge p546-thinking-timeout
+- Merge p549-model-tables
+- Merge p594-gateway-options
+- Merge p553-direct-costs
+- Merge p550-error-text
+- Merge p585-mcp-compat
+- Merge p584-acp-lag
+- Merge p574-turn-status
+- Merge p557-mcp-queue
+- Merge p576-tool-rows
+- Merge p559-settings-truth
+- Merge p558-replay-parity
+- Merge p579-calm-motion
+- Merge p561-session-titles
+- Merge p589-mcp-resume
+- Merge p562-session-flow
+- Merge p583-acp-v1
+- Merge p597-cli-output
+- Merge p564-history-paging
+- Merge p609-steady-rows
+- Merge p604-dead-code
+- Merge p601-client-trait
+- Merge p580-retry-state
+- Merge p606-docs-truth
+
 ## [0.5.0] - 2026-12-12
 
 ### Features
@@ -33,6 +263,7 @@ All notable changes to Plasma. Generated from conventional commits with `git cli
 - **script:** Remove tui-drive, sandbox-smoke and helper wrappers
 - **lint:** Run ast-grep directly without custom comment script
 - **deps:** Update yanked serde 1.0.229 in Cargo.lock
+- **release:** V0.5.0
 
 ## [0.4.0] - 2026-12-08
 
