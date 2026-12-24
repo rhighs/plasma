@@ -35,17 +35,6 @@ pub enum Style {
     Deepseek,
 }
 
-impl Style {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Default => "default",
-            Self::Openrouter => "openrouter",
-            Self::Openai => "openai",
-            Self::Deepseek => "deepseek",
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     User,

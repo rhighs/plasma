@@ -16,7 +16,7 @@ pub use auth::{
     callback, complete_anthropic_login, complete_login, credential, key, login_url, logout,
     logout_provider, save_key,
 };
-pub use config_file::{read_patches, write_provider};
+pub use config_file::read_patches;
 pub use effort::{Levels, Source, TTL, Think};
 pub use error::Error;
 pub use google::{

@@ -10,7 +10,7 @@ use plasma_protocol::{
     MessageListQuery, ModelRef, PromptFile, PromptRequest, SessionCreateRequest, SessionMessage,
     SessionUpdate, SkillSettingsPatch,
 };
-use plasma_provider::{Auth, Effort, Model, Provider, Reasoning, Wire};
+use plasma_provider::{Auth, AuthSpec, Effort, Model, Patch, Provider, Reasoning, Wire};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -1716,10 +1716,14 @@ async fn a_key_or_a_custom_provider_logs_in_and_lists_its_models() -> Test {
     assert_eq!(std::fs::read_to_string(creds.join("keyed"))?, "sk-k");
     assert!(client.connect_key(None, "local", "k").await.is_err());
 
-    let bad = client
-        .connect_custom(None, "Bad Name", &base, None, None)
-        .await;
-    assert!(bad.is_err());
+    for name in ["Bad Name", "gpt.local"] {
+        let bad = client
+            .connect_custom(None, name, &base, Some("sk-bad"), None)
+            .await;
+        assert!(bad.is_err(), "{name}");
+        assert!(!h.tmp.path().join("config.toml").exists(), "{name}");
+        assert!(!creds.join(name).exists(), "{name}");
+    }
     client
         .connect_custom(None, "box", &base, Some("sk-box"), None)
         .await?;
@@ -1755,6 +1759,83 @@ async fn a_key_or_a_custom_provider_logs_in_and_lists_its_models() -> Test {
             .connect_custom(None, "badwire", &base, None, Some("bogus"))
             .await
             .is_err()
+    );
+    h.shutdown().await;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn connecting_a_custom_provider_edits_a_symlinked_config_in_place() -> Test {
+    let h = Harness::start(Vec::new()).await?;
+    let link = h.tmp.path().join("config.toml");
+    let dotfiles = h.tmp.path().join("dotfiles");
+    let target = dotfiles.join("plasma.toml");
+    std::fs::create_dir_all(&dotfiles)?;
+    std::fs::write(
+        &target,
+        r#"[providers]
+lab = { wire = "openai-chat", base_url = "http://127.0.0.1:1/v1" }
+
+[providers.corp]
+# staging box, ask infra
+wire = "openai-chat"
+base_url = "http://127.0.0.1:1/v1"
+auth = { env = "OLD_KEY", header = "x-api-key" }
+"#,
+    )?;
+    std::os::unix::fs::symlink(&target, &link)?;
+
+    for name in ["corp", "lab"] {
+        h.client
+            .connect_custom(
+                None,
+                name,
+                "http://127.0.0.1:2/v1/",
+                Some("sk-new"),
+                Some("anthropic"),
+            )
+            .await?;
+    }
+
+    assert!(std::fs::symlink_metadata(&link)?.is_symlink());
+    let text = std::fs::read_to_string(&target)?;
+    assert!(
+        text.ends_with(
+            r#"
+[providers.corp]
+# staging box, ask infra
+wire = "anthropic"
+base_url = "http://127.0.0.1:2/v1"
+auth = { env = "CORP_API_KEY", header = "x-api-key" }
+"#
+        ),
+        "{text}"
+    );
+    assert_eq!(
+        plasma_provider::read_patches(&target)?.get("lab"),
+        Some(&Patch {
+            wire: Some(Wire::Anthropic),
+            base_url: Some("http://127.0.0.1:2/v1".into()),
+            auth: Some(AuthSpec {
+                env: "LAB_API_KEY".into(),
+                header: None,
+            }),
+            ..Patch::default()
+        })
+    );
+    let corp = h
+        .kernel
+        .providers()
+        .into_iter()
+        .find(|p| p.name == "corp")
+        .ok_or("corp missing")?;
+    assert_eq!(
+        corp.auth,
+        Auth::Key {
+            env: "CORP_API_KEY".into(),
+            header: Some("x-api-key".into()),
+        }
     );
     h.shutdown().await;
     Ok(())
