@@ -7,6 +7,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::history::{self, BATCH, KEEP, KEPT_TOOLS, Thinking, UNCHANGED};
 use crate::step::End;
+use crate::turn::FailureCause;
 use crate::{Kernel, Resolved, Result, ev, id, kind};
 
 const BUFFER: u64 = 33_000;
@@ -329,7 +330,7 @@ impl Kernel {
         }
         if let Err(e) = &res {
             done["reason"] = json!("failed");
-            done["error"] = json!(e.to_string());
+            done["error"] = json!(FailureCause::from(e).message);
         }
         self.append_ending(vec![
             ev(sid, kind::TURN_FINISHED, done),
@@ -402,7 +403,10 @@ impl Kernel {
             }
             end => {
                 let (msg, err) = match end {
-                    End::Failed(e) => (e.to_string(), Some(crate::Error::Provider(e))),
+                    End::Failed(e) => (
+                        FailureCause::from(&e).message,
+                        Some(crate::Error::Provider(e)),
+                    ),
                     End::Cancelled => ("Step interrupted".to_owned(), None),
                     End::Done(finish) => {
                         let msg = if finish != Finish::Stop {

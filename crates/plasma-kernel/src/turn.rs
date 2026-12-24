@@ -190,9 +190,9 @@ pub(crate) struct Outcome {
 }
 
 #[derive(serde::Serialize)]
-struct FailureCause {
+pub(crate) struct FailureCause {
     r#type: &'static str,
-    message: String,
+    pub(crate) message: String,
     retryable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     status: Option<u16>,
@@ -220,7 +220,11 @@ impl From<&ProviderError> for FailureCause {
                 Some(*status),
             ),
             ProviderError::Http { status, .. } => {
-                (format!("provider returned HTTP {status}"), Some(*status))
+                let code = error.code().map(|c| format!(" ({c})")).unwrap_or_default();
+                (
+                    format!("provider returned HTTP {status}{code}"),
+                    Some(*status),
+                )
             }
             ProviderError::Transport(_) => ("provider transport failed".into(), None),
             ProviderError::Request(_) => ("provider request is invalid".into(), None),

@@ -171,6 +171,71 @@ async fn http_failures_keep_the_same_safe_cause_and_retryability_through_turn_co
 }
 
 #[tokio::test]
+async fn a_rejection_names_the_error_type_and_stores_no_provider_message() -> Test {
+    let openai =
+        json!({"message":"body-secret","type":"invalid_request_error","code":"model_not_found"});
+    for (wire, error, code) in [
+        (
+            Wire::Anthropic,
+            json!({"message":"body-secret","type":"invalid_request_error"}),
+            " (invalid_request_error)",
+        ),
+        (
+            Wire::OpenaiChat,
+            openai,
+            " (invalid_request_error, model_not_found)",
+        ),
+        (
+            Wire::Gemini,
+            json!({"message":"body-secret","code":400,"status":"INVALID_ARGUMENT"}),
+            " (INVALID_ARGUMENT)",
+        ),
+        (
+            Wire::OpenaiChat,
+            json!({"message":"body-secret","type":"Bearer body-secret"}),
+            "",
+        ),
+    ] {
+        let tmp = tempfile::tempdir()?;
+        let body = json!({"type":"error","error":error}).to_string();
+        let server = common::Server::spawn(move |mut socket| {
+            let body = body.clone();
+            async move {
+                let _ = common::read_http(&mut socket).await.unwrap();
+                common::write_http_error(&mut socket, 400, 0, &body)
+                    .await
+                    .unwrap();
+            }
+        })
+        .await?;
+        let (k, sid) = open_wire(&tmp, &server.url, wire).await?;
+        let mut rx = k.subscribe();
+        let expected = format!("provider returned HTTP 400{code}");
+        k.prompt(&sid, "request", "go").await?;
+        assert_eq!(
+            until(&mut rx, kind::TURN_FINISHED).await?["error"],
+            expected
+        );
+        k.compact(&sid).await?;
+        assert_eq!(
+            until(&mut rx, kind::TURN_FINISHED).await?["error"],
+            expected
+        );
+        let events = k.reader().await?.aggregate(&sid)?;
+        let failed: Vec<_> = events
+            .iter()
+            .filter(|e| e.kind == kind::STEP_FAILED)
+            .map(|e| &e.data["error"])
+            .collect();
+        assert_eq!(failed, [&expected, &expected]);
+        let text = serde_json::to_string(&events.iter().map(|e| &e.data).collect::<Vec<_>>())?;
+        assert!(!text.contains("body-secret"), "{text}");
+        k.shutdown().await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn gemini_api_key_daily_quota_fails_once_as_a_plan_limit() -> Test {
     let tmp = tempfile::tempdir()?;
     let (listener, _, url) = common::Server::bind().await?;

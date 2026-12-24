@@ -4,7 +4,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use super::{emit, json, obj, text};
-use crate::error::Error;
+use crate::error::{Error, detail};
 use crate::sse::Frame;
 use crate::types::{Delta, Finish, ModelRequest, Part, Role, Usage};
 
@@ -474,34 +474,20 @@ fn parse_retry_delay(s: &str) -> Option<Duration> {
 }
 
 fn parse_error_body(body: &str) -> ParsedError {
-    let trimmed = body.trim();
     let plain = |msg: &str| ParsedError {
         message: msg.to_owned(),
         ..ParsedError::default()
     };
-    let candidate = if trimmed.starts_with('{') || trimmed.starts_with('[') {
-        Some(trimmed)
-    } else {
-        trimmed
-            .lines()
-            .find_map(|line| line.strip_prefix("data:"))
-            .map(str::trim)
+    let Some(err) = detail(body) else {
+        return plain(body.trim());
     };
-    let Some(parsed) = candidate.and_then(|s| serde_json::from_str::<Value>(s).ok()) else {
-        return plain(trimmed);
-    };
-    let first = match &parsed {
-        Value::Array(arr) => arr.first().unwrap_or(&Value::Null),
-        other => other,
-    };
-    let err_obj = &first["error"];
-    if let Some(msg) = err_obj.as_str() {
+    if let Some(msg) = err.as_str() {
         return plain(msg);
     }
-    let Some(msg) = err_obj.get("message").and_then(Value::as_str) else {
-        return plain(trimmed);
+    let Some(msg) = err.get("message").and_then(Value::as_str) else {
+        return plain(body.trim());
     };
-    let details = err_obj
+    let details = err
         .get("details")
         .and_then(Value::as_array)
         .map(Vec::as_slice)

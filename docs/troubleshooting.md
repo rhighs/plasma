@@ -14,7 +14,7 @@
 
 ## Diagnostic logs
 
-Client logs live at `$XDG_DATA_HOME/plasma/log/tui.log` (default `~/.local/share/plasma/log/tui.log`), with secrets redacted. Transcript text stays out of the log unless `PLASMA_LOG_TRANSCRIPT=1` is set.
+Client logs live at `$XDG_DATA_HOME/plasma/log/tui.log` (default `~/.local/share/plasma/log/tui.log`), with secrets redacted. Transcript text stays out of the log unless `PLASMA_LOG_TRANSCRIPT=1` is set. When a provider rejects a request, the session shows the error type and `tui.log` also records the provider's own message, redacted and capped at 500 characters.
 
 ## macOS permissions
 

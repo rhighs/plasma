@@ -6,7 +6,7 @@ use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
 use serde_json::json;
 
-use crate::error::Error;
+use crate::error::{Error, body_message};
 use crate::provider::{Auth, Key, Provider, Wire};
 use crate::sse::Decoder;
 use crate::types::{Delta, ModelRequest};
@@ -160,11 +160,13 @@ async fn open(
         }
     };
     log::debug!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.response", "status": res.status().as_u16(), "elapsed_ms": started.elapsed().as_millis()}));
+    let secrets = secrets(provider, key);
     if !res.status().is_success() {
         let status = res.status().as_u16();
-        log::warn!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.http_error", "status": status}));
         let retry_after = parse_retry_after(res.headers(), SystemTime::now());
         let raw_body = read_capped_text(res, 8000, 2000, idle).await;
+        let msg = body_message(&raw_body).map(|m| loggable(&m, &secrets));
+        log::warn!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.http_error", "status": status, "message": msg}));
         if kind == Wire::Gemini {
             return Err(wire::gemini::http_error(status, retry_after, raw_body));
         }
@@ -184,8 +186,36 @@ async fn open(
         deadline: Instant::now() + idle,
         done: false,
         started,
+        secrets,
     };
     Ok(Box::pin(futures_util::stream::unfold(run, next)))
+}
+
+fn secrets(provider: &Provider, key: Option<&Key>) -> Vec<String> {
+    let mut out: Vec<String> = key
+        .map(|k| k.secret.as_str())
+        .into_iter()
+        .chain(provider.headers.iter().map(|(_, v)| v.as_str()))
+        .flat_map(str::split_whitespace)
+        .filter(|s| s.len() >= 8)
+        .map(str::to_owned)
+        .collect();
+    out.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    out
+}
+
+fn loggable(msg: &str, secrets: &[String]) -> String {
+    let line = msg
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    secrets
+        .iter()
+        .fold(line, |line, s| line.replace(s, "[redacted]"))
+        .chars()
+        .take(500)
+        .collect()
 }
 
 pub(crate) fn authorize(
@@ -411,6 +441,7 @@ struct Run {
     deadline: Instant,
     done: bool,
     started: Instant,
+    secrets: Vec<String>,
 }
 
 async fn next(mut run: Run) -> Option<(Result<Delta, Error>, Run)> {
@@ -436,7 +467,13 @@ async fn next(mut run: Run) -> Option<(Result<Delta, Error>, Run)> {
                 Error::Truncated => "truncated",
                 _ => "other",
             };
-            log::warn!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.stream_failed", "kind": kind, "elapsed_ms": run.started.elapsed().as_millis()}));
+            let msg = match &err {
+                Error::Provider(m) | Error::Overloaded(m) if !m.starts_with('{') => {
+                    Some(loggable(m, &run.secrets))
+                }
+                _ => None,
+            };
+            log::warn!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.stream_failed", "kind": kind, "elapsed_ms": run.started.elapsed().as_millis(), "message": msg}));
             run.done = true;
             run.err = Some(err);
         }
@@ -516,6 +553,30 @@ mod tests {
             endpoint_url("http://127.0.0.1:8080", "/messages"),
             "http://127.0.0.1:8080/messages"
         );
+    }
+
+    #[test]
+    fn a_logged_message_is_one_capped_line_without_the_request_secrets() {
+        let provider = Provider {
+            name: "p".into(),
+            wire: Wire::OpenaiChat,
+            base_url: String::new(),
+            auth: Auth::None,
+            headers: vec![("x-team".into(), "short team-key-fixture-suffix".into())],
+            models: Vec::new(),
+            reasoning: Default::default(),
+        };
+        let secrets = secrets(&provider, Some(&Key::new("key-fixture")));
+        let msg = format!(
+            "a short\n\x1b[31m team-key-fixture-suffix key-fixture {}",
+            "x".repeat(600)
+        );
+        let line = loggable(&msg, &secrets);
+        assert!(
+            line.starts_with("a short [31m [redacted] [redacted] xxx"),
+            "{line}"
+        );
+        assert_eq!(line.chars().count(), 500);
     }
 
     #[test]
