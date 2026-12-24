@@ -262,6 +262,17 @@ fn build_table(f: &plasma_mcp::File) -> Result<toml_edit::Table, String> {
         }
         t[title] = toml_edit::Item::Table(sub);
     }
+    if let Some(c) = &f.oauth {
+        let mut sub = toml_edit::Table::new();
+        sub["client_id"] = toml_edit::value(c.client_id.as_str());
+        if let Some(s) = &c.client_secret {
+            sub["client_secret"] = toml_edit::value(s.as_str());
+        }
+        if let Some(p) = c.callback_port {
+            sub["callback_port"] = toml_edit::value(i64::from(p));
+        }
+        t["oauth"] = toml_edit::Item::Table(sub);
+    }
     Ok(t)
 }
 
@@ -398,7 +409,10 @@ pub fn add(
         (None, Some(c)) => c.file.clone(),
         (None, None) => layer_file(Layer::Global, cwd)?,
     };
-    let f = build(creds, d)?;
+    let mut f = build(creds, d)?;
+    if f.url.is_some() {
+        f.oauth = cur.and_then(|c| c.cfg.oauth.clone());
+    }
     put(&file, &d.name, &f)?;
     Ok(file)
 }
@@ -545,6 +559,38 @@ mod tests {
         remove(dir.path(), &creds, "new")?;
         assert_eq!(std::fs::read_to_string(&file)?, SEED);
         assert_eq!(std::fs::read_dir(&creds)?.count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn replacing_an_http_server_keeps_its_oauth_client() -> R {
+        let dir = tempfile::tempdir()?;
+        let creds = dir.path().join("creds");
+        let file = dir.path().join(".plasma/config.toml");
+        std::fs::create_dir_all(file.parent().ok_or("no parent")?)?;
+        std::fs::write(
+            &file,
+            "[mcp.gh]\nurl = \"https://old.test/mcp\"\noauth = { client_id = \"app\", client_secret = \"${file:~/secret}\", callback_port = 8765 }\n",
+        )?;
+        let old = find(dir.path())?.pop().ok_or("no server")?.cfg.oauth;
+        let http = Draft {
+            headers: Vec::new(),
+            ..http("gh", "")
+        };
+        add(dir.path(), &creds, &http, None, true)?;
+        let new = find(dir.path())?.pop().ok_or("no server")?.cfg;
+        assert_eq!(new.url.as_deref(), Some("https://x.test/mcp"));
+        assert!(old.is_some());
+        assert_eq!(new.oauth, old);
+
+        let stdio = Draft {
+            name: "gh".into(),
+            command: Some("server".into()),
+            ..Draft::default()
+        };
+        add(dir.path(), &creds, &stdio, None, true)?;
+        let new = find(dir.path())?.pop().ok_or("no server")?.cfg;
+        assert_eq!(new.oauth, None);
         Ok(())
     }
 

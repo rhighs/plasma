@@ -57,6 +57,7 @@ fn transport_label(f: &mcpcfg::Found) -> String {
                 plasma_mcp::Transport::Http {
                     url: u.to_owned(),
                     headers: Vec::new(),
+                    oauth: None,
                 }
                 .label()
             })

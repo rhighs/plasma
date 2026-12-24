@@ -21,7 +21,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 pub use config::{
-    File, Server as ServerCfg, Transport, check_name, parse, parse_with, read_secret,
+    File, OauthClient, Server as ServerCfg, Transport, check_name, parse, parse_with, read_secret,
 };
 pub use rpc::Fail;
 
@@ -760,7 +760,7 @@ impl Servers {
 
     pub async fn login(&self, name: &str) -> Result<String, String> {
         let e = self.entry(name).ok_or("no server has this name")?;
-        let Transport::Http { url, .. } = &e.cfg.transport else {
+        let Transport::Http { url, oauth, .. } = &e.cfg.transport else {
             return Err("login applies to HTTP servers".into());
         };
         let auth = e
@@ -771,11 +771,20 @@ impl Servers {
             State::NeedsAuth { challenge, .. } => challenge.clone(),
             _ => String::new(),
         };
-        let (open, flow) = oauth::begin(url, &challenge).await?;
+        let pending = e
+            .login
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(t) = pending {
+            t.abort();
+            let _ = t.await;
+        }
+        let (open, flow) =
+            oauth::begin(url, &challenge, oauth.as_ref(), auth.scope().as_deref()).await?;
         if !self.entry(name).is_some_and(|cur| Arc::ptr_eq(&cur, &e)) {
             return Err("server was removed during login".into());
         }
-        stop_login(&e);
         *e.state() = State::NeedsAuth {
             challenge: challenge.clone(),
             note: None,
@@ -873,7 +882,7 @@ impl Drop for Servers {
 
 fn entry_of(cfg: ServerCfg, creds: Option<&std::path::Path>, initial: State) -> Arc<Entry> {
     let auth = match (&cfg.transport, creds) {
-        (Transport::Http { url, headers }, Some(dir))
+        (Transport::Http { url, headers, .. }, Some(dir))
             if !headers
                 .iter()
                 .any(|(k, _)| k.eq_ignore_ascii_case("authorization")) =>
@@ -1045,7 +1054,7 @@ async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Ar
                 .and_then(|cmd| stdio::Link::spawn(cmd.into(), "Docker MCP server", tx.clone()))
                 .map(|l| Wire::Stdio(Box::new(l)))
         }
-        Transport::Http { url, headers } => Ok(Wire::Http(Arc::new(http::Link::open(
+        Transport::Http { url, headers, .. } => Ok(Wire::Http(Arc::new(http::Link::open(
             http.clone(),
             url,
             headers,

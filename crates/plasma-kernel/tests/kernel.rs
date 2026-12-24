@@ -3809,6 +3809,7 @@ fn with_mcp(mut c: Config, url: &str) -> Config {
         transport: plasma_mcp::Transport::Http {
             url: url.to_owned(),
             headers: Vec::new(),
+            oauth: None,
         },
         tools: None,
         timeout: Duration::from_secs(10),
