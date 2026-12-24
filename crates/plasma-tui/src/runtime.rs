@@ -10,8 +10,8 @@ pub use crate::screen::{
     render_screen,
 };
 use crate::screen::{
-    composer_contents_with_cursor, dialog_chrome, dialog_height, fullscreen_tail_with_banner,
-    popup_area,
+    closing_row_fits, composer_contents_with_cursor, dialog_chrome, dialog_height,
+    fullscreen_tail_with_banner, popup_area,
 };
 use crate::select;
 use crate::terminal::{self, TerminalSession};
@@ -2869,17 +2869,31 @@ impl Runtime {
         };
         self.overlay_rows = overlay.as_ref().map_or(0, |view| view.lines.len());
         let prompt_rows = u16::try_from(prompt.len()).unwrap_or(u16::MAX);
-        let height = match self.mode {
+        let panel_height = |live| match self.mode {
             ScreenMode::Inline => layout::inline_panel_height(
                 size.height,
                 prompt_rows,
-                live.is_some(),
+                live,
                 preferred_rows,
                 pending_rows,
             )
             .max(height),
             ScreenMode::Fullscreen => height,
         };
+        let live = live.or_else(|| {
+            agents::finished_line(&self.state, width, self.theme).filter(|_| {
+                overlay.is_none()
+                    && !requested
+                    && closing_row_fits(
+                        width,
+                        panel_height(true),
+                        prompt_rows,
+                        preferred_rows,
+                        pending_rows,
+                    )
+            })
+        });
+        let height = panel_height(live.is_some());
         let view = layout::viewport_with_pending(
             Rect::new(0, 0, width, height),
             prompt_rows,

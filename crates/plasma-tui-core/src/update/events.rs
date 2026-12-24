@@ -1,7 +1,7 @@
 use super::composer::{apply_receipt, shell_started};
 use super::connected;
 use super::session::{fetch_newest, learn_parent, live_status};
-use crate::app::{AppState, Notice, RetryClock, RetryStatus};
+use crate::app::{AppState, Notice, RetryClock, RetryStatus, TurnEnd};
 use crate::msg::Effect;
 use crate::overlay::Overlay;
 use crate::session::SessionStatus;
@@ -254,6 +254,12 @@ fn reduce_part_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         "session.tool.called" => {
             if let Some(data) = decode::<ToolCalled>(state, event) {
                 state.record_progress(&data.session_id, event.created);
+                if let Some(turn) = state.turns.get_mut(&data.session_id)
+                    && turn.end.is_none()
+                {
+                    turn.calls
+                        .insert((data.assistant_message_id.clone(), data.id.clone()));
+                }
                 if data.id.starts_with("shell_")
                     && let Some(command) = data.input.get("command").and_then(Value::as_str)
                 {
@@ -660,6 +666,12 @@ fn inbox_enqueued(state: &mut AppState, created: f64, data: InboxEnqueued) {
 
 fn turn_ended(state: &mut AppState, event: &Event, data: TurnEnded) {
     clear_retry_notice(state, &data.session_id, None);
+    if let Some(turn) = state.turns.get_mut(&data.session_id) {
+        turn.end = Some(TurnEnd {
+            at: event.created,
+            succeeded: event.event_type == "session.execution.succeeded",
+        });
+    }
     live_status(state, &data.session_id, SessionStatus::Idle);
     state.transcript.clear_active_retry(&data.session_id);
     let err_text = data
