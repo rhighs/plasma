@@ -95,7 +95,11 @@ pub(crate) fn clear(m: &Resolved) -> Option<Clear> {
 }
 
 impl Kernel {
-    pub(crate) async fn history(&self, sid: &str, m: &Resolved) -> Result<(Vec<Message>, i64)> {
+    pub(crate) async fn history(
+        &self,
+        sid: &str,
+        m: &Resolved,
+    ) -> Result<(Vec<Message>, i64, Option<Value>)> {
         self.history_with(sid, m, clear(m).is_none()).await
     }
 
@@ -104,12 +108,16 @@ impl Kernel {
         sid: &str,
         m: &Resolved,
         local: bool,
-    ) -> Result<(Vec<Message>, i64)> {
+    ) -> Result<(Vec<Message>, i64, Option<Value>)> {
         let sid = sid.to_owned();
         let model = m.full.clone();
         self.query(move |r| {
             let s = r.messages_since_compaction(&sid)?;
-            Ok((history::request(&s.val, local, &model), s.at))
+            Ok((
+                history::request(&s.val, local, &model),
+                s.at,
+                history::last_state_key(&s.val),
+            ))
         })
         .await
     }
@@ -311,7 +319,7 @@ impl Kernel {
         cancel: &CancellationToken,
     ) -> Result<bool> {
         let overflow = reason == "overflow";
-        let (mut messages, _) = self
+        let (mut messages, _, _) = self
             .history_with(sid, m, overflow || clear(m).is_none())
             .await?;
         if messages.is_empty() {

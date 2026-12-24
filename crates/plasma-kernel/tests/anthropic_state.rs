@@ -82,6 +82,7 @@ async fn anthropic_state_is_framed_and_an_echo_is_stripped_from_the_reply() -> T
     assert_eq!(last["role"], "user");
     let state = last.to_string();
     assert!(state.contains("<plasma-state "), "{state}");
+    assert!(state.contains("Only the newest one is current"), "{state}");
     assert!(state.contains("Never repeat it"), "{state}");
     Ok(())
 }

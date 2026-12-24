@@ -375,7 +375,13 @@ async fn signed_reasoning_stream_matches_retained_history() -> Test {
     const SIG_A: &str = "enc-a";
     const SIG_B: &str = "enc-b";
     let assert_public = |surface: &str, wire: &[u8]| {
-        for private in [SIG_A, SIG_B, "\"signature\"", "\"encrypted_content\""] {
+        for private in [
+            SIG_A,
+            SIG_B,
+            "\"signature\"",
+            "\"encrypted_content\"",
+            "<plasma-state",
+        ] {
             let marker = private.as_bytes();
             assert!(
                 !wire.windows(marker.len()).any(|bytes| bytes == marker),

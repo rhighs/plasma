@@ -802,10 +802,7 @@ async fn agent_compact_compacts_cleanly_between_steps_and_preserves_kv_cache_and
     assert_eq!(reqs[0].body["messages"][0], reqs[1].body["messages"][0]);
     assert_eq!(reqs[0].body["tools"], reqs[1].body["tools"]);
     assert_eq!(reqs[0].body["messages"][0], reqs[2].body["messages"][0]);
-    assert_eq!(
-        reqs[1].body["messages"][1]["content"],
-        "manage your own context"
-    );
+    assert_eq!(reqs[0].body["messages"][1], reqs[1].body["messages"][1]);
 
     let step2_tail = last_msg_content(&reqs[1].body);
     assert!(
@@ -843,6 +840,10 @@ async fn agent_compact_compacts_cleanly_between_steps_and_preserves_kv_cache_and
         "{post_content}"
     );
     assert!(post_content.contains("step=4"), "{post_content}");
+    assert!(
+        post_content.contains("available_models=[alpha/m-main]"),
+        "{post_content}"
+    );
     assert!(!post_content.contains("142000"), "{post_content}");
 
     let evs = k.reader().await?.aggregate(&sid)?;
@@ -852,11 +853,18 @@ async fn agent_compact_compacts_cleanly_between_steps_and_preserves_kv_cache_and
         .collect();
     assert_eq!(compacted.len(), 1);
     assert_eq!(compacted[0].data["reason"], "self");
-    for e in &evs {
-        assert!(
-            !e.data.to_string().contains("<plasma-state"),
-            "ephemeral state leaked into event store: {e:?}"
-        );
+    let stored: Vec<bool> = evs
+        .iter()
+        .filter(|e| e.kind == kind::MESSAGE_CREATED && e.data["role"] == "assistant")
+        .map(|e| e.data["state"]["text"].is_string())
+        .collect();
+    assert_eq!(stored, [true, true, true]);
+    for e in evs {
+        let mut data = e.data;
+        if e.kind == kind::MESSAGE_CREATED {
+            data["state"].take();
+        }
+        assert!(!data.to_string().contains("<plasma-state"), "{data}");
     }
 
     k.shutdown().await;

@@ -6,9 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::{StreamExt, stream};
-use plasma_provider::{
-    Delta, Error as ProviderError, Finish, ModelRequest, Part, Tool, Usage, Wire,
-};
+use plasma_provider::{Delta, Error as ProviderError, Finish, ModelRequest, Part, Tool, Usage};
 use plasma_store::{NewEvent, Session};
 use plasma_tools::{Change, Chunk, Ctx, Output, Reply, Request, Stream};
 use serde_json::{Value, json};
@@ -1235,7 +1233,7 @@ impl Kernel {
                     return Err(e);
                 }
             };
-            let (messages, at) = self.history(sid, &m).await?;
+            let (messages, at, prev_state) = self.history(sid, &m).await?;
             let mut req = ModelRequest {
                 model: m.id.clone(),
                 system: Some(system.clone()),
@@ -1251,8 +1249,8 @@ impl Kernel {
             if cancel.is_cancelled() {
                 return Ok("interrupted");
             }
-            let state_line = self
-                .runtime_state_line(
+            let state = self
+                .runtime_state(
                     sid,
                     is_subagent,
                     step,
@@ -1262,20 +1260,22 @@ impl Kernel {
                     &req.messages,
                     last_ctx,
                     session_cost,
+                    prev_state.as_ref(),
                 )
                 .await;
             let mid = id("msg");
+            let mut created = json!({ "id": mid, "role": "assistant", "turn_id": turn_id, "step": step, "model": m.full });
+            if let Some(state) = &state {
+                created["state"] = json!(state);
+                crate::runtime_stats::attach(&mut req.messages, state);
+            }
             self.append(vec![
                 ev(
                     sid,
                     kind::STEP_STARTED,
                     json!({ "turn_id": turn_id, "step": step, "message_id": mid, "model": m.full }),
                 ),
-                ev(
-                    sid,
-                    kind::MESSAGE_CREATED,
-                    json!({ "id": mid, "role": "assistant", "turn_id": turn_id, "step": step, "model": m.full }),
-                ),
+                ev(sid, kind::MESSAGE_CREATED, created),
             ])
             .await?;
             let started = Instant::now();
@@ -1286,16 +1286,9 @@ impl Kernel {
                 return Ok("interrupted");
             }
             self.consume_inputs(sid, turn_id, &mid).await?;
-            let patch = crate::runtime_stats::attach(
-                &mut req.messages,
-                &state_line,
-                m.provider.wire_of(&m.id) == Wire::Anthropic,
-            );
-            let step_res = self
+            let (mut acc, end, usage) = self
                 .stream_step_with_retry(sid, turn_id, step, &mid, &m, &req, cancel)
-                .await;
-            crate::runtime_stats::detach(&mut req.messages, patch);
-            let (mut acc, end, usage) = step_res?;
+                .await?;
             crate::runtime_stats::strip_echo(&mut acc.text);
             let outcome = match &end {
                 End::Done(_) => "completed",

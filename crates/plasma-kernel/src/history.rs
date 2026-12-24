@@ -2,11 +2,13 @@ use plasma_provider::{Message, Part, Role};
 use serde_json::{Value, json};
 
 use crate::agent;
+use crate::runtime_stats::{self, State};
 
 pub(crate) const KEEP: usize = 12;
 pub(crate) const BATCH: usize = 8;
 pub(crate) const KEPT_TOOLS: [&str; 2] = [agent::NAME, "question"];
 pub(crate) const UNCHANGED: &str = "File unchanged since your read at step";
+const BRIDGE: &str = "Continue.";
 
 pub(crate) fn request(msgs: &[plasma_store::Message], clear: bool, model: &str) -> Vec<Message> {
     let mut out = render(msgs, clear, model);
@@ -20,6 +22,10 @@ pub(crate) fn request(msgs: &[plasma_store::Message], clear: bool, model: &str) 
         );
     }
     out
+}
+
+pub(crate) fn last_state_key(msgs: &[plasma_store::Message]) -> Option<Value> {
+    msgs.iter().rev().find_map(State::of).map(|s| s.key)
 }
 
 fn cut(n: usize) -> usize {
@@ -126,6 +132,9 @@ fn render(msgs: &[plasma_store::Message], clear: bool, model: &str) -> Vec<Messa
         } else {
             Role::User
         };
+        if let Some(state) = State::of(m) {
+            runtime_stats::attach(&mut out, &state);
+        }
         push(&mut out, role, parts);
         push(&mut out, Role::User, results);
     }
@@ -176,7 +185,7 @@ pub(crate) fn growth(
     let bridge = if sent.last().is_some_and(|m| m.role == Role::Assistant)
         && added.first().is_some_and(|m| m.role == Role::Assistant)
     {
-        crate::prompt::estimate("Continue.") as u64
+        crate::prompt::estimate(BRIDGE) as u64
     } else {
         0
     };
@@ -249,6 +258,13 @@ fn subject(input: &Value) -> String {
     }
 }
 
+pub(crate) fn bridge() -> Message {
+    Message {
+        role: Role::User,
+        parts: vec![Part::Text(BRIDGE.to_owned())],
+    }
+}
+
 pub(crate) fn push(out: &mut Vec<Message>, role: Role, parts: Vec<Part>) {
     if parts.is_empty() {
         return;
@@ -256,10 +272,7 @@ pub(crate) fn push(out: &mut Vec<Message>, role: Role, parts: Vec<Part>) {
     match out.last_mut() {
         Some(last) if last.role == role && role == Role::User => last.parts.extend(parts),
         Some(last) if last.role == Role::Assistant && role == Role::Assistant => {
-            out.push(Message {
-                role: Role::User,
-                parts: vec![Part::Text("Continue.".into())],
-            });
+            out.push(bridge());
             out.push(Message { role, parts });
         }
         _ => out.push(Message { role, parts }),
@@ -431,6 +444,79 @@ mod tests {
             let all = [msgs.as_slice(), added.as_slice()].concat();
             let want = retained(&request(&all, true, "m")).saturating_sub(retained(&sent));
             assert_eq!(growth(&sent, &added, true, "m"), want, "k={k}");
+        }
+    }
+
+    fn with_state(mut msg: plasma_store::Message, own_message: bool) -> plasma_store::Message {
+        msg.data["state"] = json!({
+            "key": { "model": msg.id },
+            "text": format!("<plasma-state step={}/>", msg.id),
+            "own_message": own_message,
+        });
+        msg
+    }
+
+    fn sent_for(msgs: &[plasma_store::Message], next: &plasma_store::Message) -> Vec<Message> {
+        let mut sent = request(msgs, false, "m");
+        if let Some(state) = State::of(next) {
+            runtime_stats::attach(&mut sent, &state);
+        }
+        sent
+    }
+
+    #[test]
+    fn a_stored_state_replays_where_it_was_sent() {
+        for own in [false, true] {
+            let msgs = [
+                turn("user", 0, 0),
+                with_state(turn("assistant", 1, 1), own),
+                with_state(turn("assistant", 2, 0), own),
+                with_state(turn("assistant", 3, 1), own),
+                turn("assistant", 4, 1),
+            ];
+            let full = request(&msgs, false, "m");
+            for n in 1..msgs.len() {
+                let sent = sent_for(&msgs[..n], &msgs[n]);
+                assert!(
+                    full.starts_with(&sent),
+                    "own={own} n={n}\n{sent:#?}\n{full:#?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_step_without_parts_keeps_its_state() {
+        let parts =
+            |msgs: &[Message]| -> Vec<Part> { msgs.iter().flat_map(|m| m.parts.clone()).collect() };
+        for own in [false, true] {
+            let mut failed = with_state(turn("assistant", 1, 0), own);
+            failed.parts.clear();
+            let msgs = [turn("user", 0, 0), failed, turn("user", 2, 0)];
+            let sent = sent_for(&msgs[..1], &msgs[1]);
+            let full = request(&msgs, false, "m");
+            assert!(
+                parts(&full).starts_with(&parts(&sent)),
+                "own={own}\n{full:#?}"
+            );
+            assert_eq!(parts(&full).len(), parts(&sent).len() + 1);
+        }
+    }
+
+    #[test]
+    fn growth_does_not_count_the_state_already_sent() {
+        for own in [false, true] {
+            for before in [
+                vec![turn("user", 0, 0)],
+                vec![turn("user", 0, 0), turn("assistant", 1, 0)],
+                vec![turn("user", 0, 0), turn("assistant", 1, 1)],
+            ] {
+                let step = with_state(turn("assistant", 2, 1), own);
+                let sent = sent_for(&before, &step);
+                let all = [before, vec![step.clone()]].concat();
+                let want = retained(&request(&all, false, "m")) - retained(&sent);
+                assert_eq!(growth(&sent, &[step], false, "m"), want, "own={own}");
+            }
         }
     }
 

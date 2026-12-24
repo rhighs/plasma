@@ -304,6 +304,7 @@ impl AcpHarness {
             .await
             .map_err(|_| "timed out waiting for ACP message")??;
         assert!(n > 0, "ACP stream closed unexpectedly");
+        assert!(!line.contains("<plasma-state"), "{line}");
         Ok(serde_json::from_str(&line)?)
     }
 
