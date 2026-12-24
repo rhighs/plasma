@@ -579,7 +579,7 @@ pub(crate) struct Runtime {
     focused: bool,
     caret: (bool, tokio::time::Instant),
     attention: bool,
-    tail_rows: (u16, usize),
+    tail_rows: (u16, u64, usize),
     emitted: Option<String>,
     banner_committed: bool,
     banner_visible: bool,
@@ -749,7 +749,7 @@ impl Runtime {
             focused: true,
             caret: (true, tokio::time::Instant::now()),
             attention: false,
-            tail_rows: (0, 0),
+            tail_rows: (0, 0, 0),
             emitted: None,
             banner_committed: false,
             banner_visible: true,
@@ -2287,6 +2287,13 @@ impl Runtime {
         drawn
     }
 
+    fn note_rows(&mut self, width: u16, rows: usize) {
+        let cur = (width, self.renderer.folds(), rows);
+        let grew = output_grew(self.tail_rows, cur);
+        self.note_output(grew, self.state.scroll.following() && self.focused);
+        self.tail_rows = cur;
+    }
+
     fn note_output(&mut self, grew: bool, caught_up: bool) {
         if caught_up {
             self.attention = false;
@@ -2446,9 +2453,7 @@ impl Runtime {
             height,
             banner,
         );
-        let grew = self.tail_rows.0 == width && tail.rows > self.tail_rows.1;
-        self.note_output(grew, self.state.scroll.following() && self.focused);
-        self.tail_rows = (width, tail.rows);
+        self.note_rows(width, tail.rows);
         self.page_rows = height;
         screen.tail = tail.lines;
         if self.state.home_visible() {
@@ -2520,9 +2525,7 @@ impl Runtime {
                 width,
                 self.page_rows,
             );
-            let grew = self.tail_rows.0 == width && tail.rows > self.tail_rows.1;
-            self.note_output(grew, self.state.scroll.following() && self.focused);
-            self.tail_rows = (width, tail.rows);
+            self.note_rows(width, tail.rows);
             let hint = |width| {
                 overlays::fit_key_hints(
                     &[
@@ -3323,6 +3326,10 @@ fn fullscreen_banner_rows(
     .len()
 }
 
+pub fn output_grew(prev: (u16, u64, usize), cur: (u16, u64, usize)) -> bool {
+    (prev.0, prev.1) == (cur.0, cur.1) && cur.2 > prev.2
+}
+
 pub fn toggle_expand_all(
     renderer: &mut Renderer,
     state: &mut AppState,
@@ -3348,21 +3355,37 @@ fn refold_with_banner(
     let subagents = transcript::subagents(&state.tasks, state.active_session());
     let items = transcript::sequence(&blocks, &subagents);
     let following = state.scroll.following();
+    let held = state.scroll.held();
     let first = (!following).then(|| state.scroll.first_row());
     let anchor = renderer.reflow_anchor(first, state.scroll.total_rows());
     let before = renderer.measure(&items, now, width);
+    let head = banner_rows + usize::from(banner_rows > 0 && before > 0);
+    let top = (head + before).saturating_sub(height);
+    let in_view = renderer
+        .newest_call(&items)
+        .is_none_or(|rows| head + rows.end > top);
     apply(renderer);
     let after = renderer.measure(&items, now, width);
-    let banner_gap = usize::from(banner_rows > 0 && after > 0);
-    let head = banner_rows + banner_gap;
     state.scroll.measure(head + after, height);
+    if !renderer.expand_all() && (following || held) {
+        state.scroll.follow();
+        return;
+    }
+    if following {
+        match renderer.newest_call(&items).map(|rows| head + rows.start) {
+            Some(row) if !in_view || head + after <= row + height => {}
+            Some(row) if row < top || row >= top + height / 2 => state.scroll.hold(row),
+            _ => state.scroll.hold(top),
+        }
+        return;
+    }
     if let Some(row) = anchor.and_then(|anchor| renderer.anchor_row(anchor, head)) {
         state.scroll.jump_to(row);
         return;
     }
     let delta = isize::try_from(after).unwrap_or(isize::MAX)
         - isize::try_from(before).unwrap_or(isize::MAX);
-    if (following && delta > 0) || delta < 0 {
+    if delta < 0 {
         state.scroll.scroll(-delta);
     }
 }

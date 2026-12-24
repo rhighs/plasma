@@ -344,6 +344,7 @@ struct Cached {
     folds: u64,
     highlighted: bool,
     lines: Vec<Line<'static>>,
+    newest_call: usize,
 }
 
 pub(crate) enum HistoryAnchor {
@@ -433,6 +434,10 @@ impl Renderer {
 
     pub fn expand_all(&self) -> bool {
         self.expand_all
+    }
+
+    pub fn folds(&self) -> u64 {
+        self.folds
     }
 
     pub fn wraps(&self) -> u64 {
@@ -615,6 +620,15 @@ impl Renderer {
         Some(row)
     }
 
+    pub(crate) fn newest_call(&self, items: &[Item<'_>]) -> Option<Range<usize>> {
+        let index = items.iter().rposition(|item| {
+            matches!(item, Item::Block(block) | Item::Spawner(block, _) if matches!(block.kind, BlockKind::ToolRun(_)))
+        })?;
+        let start = *self.offsets.get(index)?;
+        let cached = self.cache.get(items[index].id())?;
+        Some(start + cached.newest_call..start + cached.lines.len())
+    }
+
     pub fn span(&self, items: &[Item<'_>], id: &BlockId) -> Option<Range<usize>> {
         if self.offsets.len() == items.len() {
             let index = items.iter().position(|item| item.id() == id)?;
@@ -776,10 +790,11 @@ impl Renderer {
             }
             let needs_hl = item_has_fence(item);
             let inner = width.saturating_sub(GUTTER);
+            let mut newest_call = 0;
             let lines = match item {
                 Item::Block(block) | Item::Spawner(block, _) => match &block.kind {
                     BlockKind::ToolRun(run) => {
-                        if let Item::Spawner(_, ids) = item {
+                        let (lines, newest) = if let Item::Spawner(_, ids) = item {
                             let rest = ToolRunBlock {
                                 calls: run
                                     .calls
@@ -795,7 +810,9 @@ impl Renderer {
                             self.render_tool_run(&rest, now, inner)
                         } else {
                             self.render_tool_run(run, now, inner)
-                        }
+                        };
+                        newest_call = newest;
+                        lines
                     }
                     BlockKind::TaskNote { .. } => self.render_task_note(block, inner),
                     BlockKind::Injection { .. } => self.render_injection(block, inner),
@@ -813,6 +830,7 @@ impl Renderer {
                     folds,
                     highlighted: !needs_hl || visible,
                     lines,
+                    newest_call,
                 },
             );
         }
@@ -955,7 +973,7 @@ impl Renderer {
                         complete: settled,
                     };
                     let inner = width.saturating_sub(GUTTER);
-                    let tail_lines = indent(self.render_tool_run(&tail_run, now, inner), GUTTER);
+                    let tail_lines = indent(self.render_tool_run(&tail_run, now, inner).0, GUTTER);
                     let rendered = Rendered {
                         id: tail_id,
                         lines: tail_lines,
@@ -1273,7 +1291,7 @@ impl Renderer {
                 ),
                 INDENT,
             ),
-            BlockKind::ToolRun(run) => self.render_tool_run(run, now, width),
+            BlockKind::ToolRun(run) => self.render_tool_run(run, now, width).0,
             BlockKind::Notice { text } => indent(
                 wrap_text(
                     text,
@@ -1535,7 +1553,12 @@ impl Renderer {
             .collect()
     }
 
-    fn render_tool_run(&self, run: &ToolRunBlock, now: f64, width: u16) -> Vec<Line<'static>> {
+    fn render_tool_run(
+        &self,
+        run: &ToolRunBlock,
+        now: f64,
+        width: u16,
+    ) -> (Vec<Line<'static>>, usize) {
         let theme = self.theme;
         let open = self.expand_all;
         let kinds: Vec<&str> = run.calls.iter().map(|call| tool_kind(&call.name)).collect();
@@ -1543,7 +1566,7 @@ impl Renderer {
         let quiet = run.calls.iter().all(is_quiet);
         let grouped = self.compact && !run.calls.is_empty() && !run.calls.iter().any(is_user_shell);
         if grouped && !open {
-            return self.render_summary(run, now, width);
+            return (self.render_summary(run, now, width), 0);
         }
         if !open && !run.live && run.calls.len() > CALL_ROWS && homogeneous && quiet {
             let mut spans = vec![
@@ -1562,7 +1585,7 @@ impl Renderer {
                     theme.style(TextRole::Faint),
                 ));
             }
-            return vec![clip_line(Line::from(spans), width, theme)];
+            return (vec![clip_line(Line::from(spans), width, theme)], 0);
         }
         let shown = if open { run.calls.len() } else { CALL_ROWS };
         let mut lines = Vec::new();
@@ -1577,6 +1600,7 @@ impl Renderer {
         }
         let always_show = |call: &ToolCall| running(call) || !is_quiet(call);
         let mut prev_multiline = false;
+        let mut newest = 0;
         for (index, call) in run.calls.iter().enumerate() {
             if index >= shown && !always_show(call) {
                 continue;
@@ -1587,6 +1611,7 @@ impl Renderer {
             if !lines.is_empty() && !after_group_header && (prev_multiline || is_multiline) {
                 lines.push(Line::default());
             }
+            newest = lines.len();
             lines.extend(call_lines);
             prev_multiline = is_multiline;
         }
@@ -1606,7 +1631,7 @@ impl Renderer {
                 theme,
             ));
         }
-        lines
+        (lines, newest)
     }
 
     fn render_summary(&self, run: &ToolRunBlock, now: f64, width: u16) -> Vec<Line<'static>> {
