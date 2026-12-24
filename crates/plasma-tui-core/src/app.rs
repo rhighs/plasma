@@ -1068,7 +1068,9 @@ pub struct AppState {
     pub scroll_hold: Option<String>,
     pub settings: crate::settings::Settings,
     pub settings_custom: crate::settings::SettingsCustom,
+    pub settings_pending: crate::settings::PendingSettings,
     pub configured_subagent_rows: Option<crate::settings::SubagentRows>,
+    pub configured_thinking: Option<bool>,
     pub screen: crate::config::ScreenMode,
     pub keybinds: BTreeMap<String, String>,
     pub model_selection: Option<plasma_protocol::ModelSelection>,
@@ -1536,7 +1538,43 @@ impl AppState {
         self.connection.now() - started
     }
 
+    pub fn reasoning_default(&self) -> bool {
+        self.settings
+            .thinking
+            .or(self.configured_thinking)
+            .unwrap_or(true)
+    }
+
+    pub fn effective_skills(&self) -> Option<plasma_protocol::SkillSettings> {
+        let saved = self.skill_settings?;
+        let pending = &self.settings_pending.skills.val;
+        Some(plasma_protocol::SkillSettings {
+            enabled: pending.enabled.unwrap_or(saved.enabled),
+            model: pending.model.unwrap_or(saved.model),
+        })
+    }
+
+    pub fn effective_compact_at(&self) -> Option<u8> {
+        self.settings_pending
+            .compact_at
+            .val
+            .or(self.location.config.compaction.and_then(|c| c.at))
+    }
+
     pub fn effective_resources(&self) -> plasma_protocol::ResourceSettings {
+        let mut res = self.saved_resources();
+        let pending = &self.settings_pending.resources.val;
+        res.enabled = pending.enabled.unwrap_or(res.enabled);
+        if let Some(memory) = &pending.memory {
+            res.memory.clone_from(memory);
+        }
+        if let Some(cpu) = &pending.cpu {
+            res.cpu.clone_from(cpu);
+        }
+        res
+    }
+
+    fn saved_resources(&self) -> plasma_protocol::ResourceSettings {
         if let Some(res) = self.location.config.resources.clone() {
             return res;
         }

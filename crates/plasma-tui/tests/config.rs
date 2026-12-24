@@ -1,8 +1,8 @@
 use plasma_tui::config;
 use plasma_tui::keys::{Chord, KeyMap};
 use plasma_tui::state::{self, Preferences};
-use plasma_tui_core::CliConfig;
 use plasma_tui_core::config::KeybindValue;
+use plasma_tui_core::{CliConfig, Setting};
 use ratatui::crossterm::event::KeyCode;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -80,7 +80,7 @@ fn subagent_rows_uses_saved_preference_then_config_then_ten() -> R {
     let file = dir.join("state.toml");
     for (input, expected, limit) in [("1", "1", Some(1)), ("fit", r#""fit""#, None)] {
         app.settings.subagent_rows = Some(input.parse()?);
-        state::save_settings_to(&file, &app.settings)?;
+        state::save_settings_to(&file, Setting::SubagentRows, &app.settings)?;
         let saved: toml::Value = toml::from_str(&std::fs::read_to_string(&file)?)?;
         assert_eq!(
             saved["preferences"]["settings"]["subagent_rows"].to_string(),
@@ -89,6 +89,36 @@ fn subagent_rows_uses_saved_preference_then_config_then_ten() -> R {
         app.settings = state::load_preferences_from(&file)?.settings;
         assert_eq!(app.subagent_rows(), limit);
     }
+    let _ = std::fs::remove_dir_all(dir);
+    Ok(())
+}
+
+#[test]
+fn two_terminals_keep_each_others_preferences() -> R {
+    let dir = dir("two-terminals")?;
+    let file = dir.join("state.toml");
+    let mut first = state::load_preferences_from(&file)?.settings;
+    let mut second = first.clone();
+    first.theme = Some("mono".into());
+    state::save_settings_to(&file, Setting::Theme, &first)?;
+    second.tools = Some("full".into());
+    state::save_settings_to(&file, Setting::Tools, &second)?;
+    let both = plasma_tui_core::Settings {
+        theme: Some("mono".into()),
+        tools: Some("full".into()),
+        ..Default::default()
+    };
+    assert_eq!(state::load_preferences_from(&file)?.settings, both);
+
+    first.theme = None;
+    state::save_settings_to(&file, Setting::Theme, &first)?;
+    assert_eq!(
+        state::load_preferences_from(&file)?.settings,
+        plasma_tui_core::Settings {
+            theme: None,
+            ..both
+        }
+    );
     let _ = std::fs::remove_dir_all(dir);
     Ok(())
 }
@@ -121,7 +151,7 @@ fn config_toml_is_never_modified_and_state_writes_are_owner_only() -> R {
         thinking: Some(false),
         ..plasma_tui_core::Settings::default()
     };
-    state::save_settings_to(&state_file, &settings)?;
+    state::save_settings_to(&state_file, Setting::Thinking, &settings)?;
     assert_eq!(std::fs::read_to_string(&cli)?, original);
     assert_eq!(std::fs::metadata(&cli)?.modified()?, before);
     #[cfg(unix)]

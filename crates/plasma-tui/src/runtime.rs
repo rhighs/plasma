@@ -594,7 +594,6 @@ pub(crate) struct Runtime {
     last_width: u16,
     last_height: u16,
     terminal_title: bool,
-    reasoning_default: bool,
     reasoning_touched: BTreeSet<String>,
     log: Logger,
     version: String,
@@ -692,22 +691,18 @@ impl Runtime {
             sandbox: sandbox.is_some().then(|| args.sandbox.clone()).flatten(),
             keybinds: keymap.labels(),
             configured_subagent_rows: config.subagent_rows,
+            configured_thinking: config.session.thinking,
             screen: mode,
             ..AppState::default()
         };
         state.composer.set_process(wiring::process_tag());
-        let reasoning_default = settings
-            .thinking
-            .or(config.session.thinking)
-            .unwrap_or(true);
         update(&mut state, Msg::SettingsLoaded(settings));
         if let Some(session_id) = session_id {
             update(&mut state, Msg::SelectSession { session_id });
         }
         if let Some(session_id) = state.active_session().map(str::to_string) {
-            state
-                .overlays
-                .set_reasoning_visible(&session_id, reasoning_default);
+            let visible = state.reasoning_default();
+            state.overlays.set_reasoning_visible(&session_id, visible);
         }
         let effects = vec![Effect::FetchLocation, Effect::FetchConfig];
         let renderer = Renderer::new(theme);
@@ -764,7 +759,6 @@ impl Runtime {
             last_width: 80,
             last_height: 24,
             terminal_title: config.terminal.title.unwrap_or(false),
-            reasoning_default,
             reasoning_touched: BTreeSet::new(),
             log,
             version,
@@ -2006,9 +2000,10 @@ impl Runtime {
             if let Some(session_id) = &active_after
                 && !self.reasoning_touched.contains(session_id)
             {
+                let visible = self.state.reasoning_default();
                 self.state
                     .overlays
-                    .set_reasoning_visible(session_id, self.reasoning_default);
+                    .set_reasoning_visible(session_id, visible);
             }
             if active_before.is_some() && self.mode == ScreenMode::Inline {
                 let _ = self.terminal.clear_scrollback();
@@ -2169,9 +2164,9 @@ impl Runtime {
                     self.quit = true;
                     return;
                 }
-                Effect::PersistSettings(settings) => {
+                Effect::PersistSettings { changed, settings } => {
                     self.apply_settings(&settings);
-                    if let Err(error) = crate::state::save_settings(&settings) {
+                    if let Err(error) = crate::state::save_settings(changed, &settings) {
                         self.log.event(&format!("settings not saved: {error}"));
                         self.send(Msg::Notice {
                             text: format!("settings not saved: {error}"),
@@ -2268,9 +2263,6 @@ impl Runtime {
             self.theme = theme;
             self.renderer.set_theme(theme);
             ratatui::crossterm::style::force_color_output(theme.color_tier() != ColorTier::Mono);
-        }
-        if let Some(thinking) = settings.thinking {
-            self.reasoning_default = thinking;
         }
         self.dirty = true;
     }

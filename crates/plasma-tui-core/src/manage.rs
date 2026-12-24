@@ -539,7 +539,10 @@ pub(crate) fn accept_form(state: &mut AppState, row: usize) -> Vec<Effect> {
                 state.settings.subagent_rows = Some(rows);
                 state.manage.form = None;
                 state.overlays.pop();
-                return vec![Effect::PersistSettings(state.settings.clone())];
+                return vec![crate::update::persist(
+                    state,
+                    crate::settings::Setting::SubagentRows,
+                )];
             }
             Err(message) => Err(String::from(message)),
         },

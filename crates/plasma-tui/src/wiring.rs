@@ -326,32 +326,29 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             |error| catalog_failed(CatalogPart::Skills, error),
             Msg::SkillsLoaded,
         ),
-        Effect::FetchSkillSettings => {
+        Effect::FetchSkillSettings => client
+            .skill_settings()
+            .await
+            .map_or_else(read_failed, Msg::SkillSettingsLoaded),
+        Effect::SetSkillSettings(patch) => Msg::SkillSettingsSaved(
             client
-                .skill_settings()
+                .set_skill_settings(&patch)
                 .await
-                .map_or_else(read_failed, |settings| Msg::SkillSettingsLoaded {
-                    settings,
-                    saved: false,
-                })
-        }
-        Effect::SetSkillSettings(patch) => client.set_skill_settings(&patch).await.map_or_else(
-            |error| failed(error.to_string()),
-            |settings| Msg::SkillSettingsLoaded {
-                settings,
-                saved: true,
-            },
+                .map_err(|e| e.to_string()),
         ),
-        Effect::SetCompactionAt(at) => client.set_compaction_at(at).await.map_or_else(
-            |error| failed(error.to_string()),
-            |s| Msg::CompactionAtSaved(s.at),
+        Effect::SetCompactionAt(at) => Msg::CompactionAtSaved(
+            client
+                .set_compaction_at(at)
+                .await
+                .map(|s| s.at)
+                .map_err(|e| e.to_string()),
         ),
-        Effect::SetResourceSettings(patch) => {
-            client.set_resource_settings(&patch).await.map_or_else(
-                |error| failed(error.to_string()),
-                Msg::ResourceSettingsSaved,
-            )
-        }
+        Effect::SetResourceSettings(patch) => Msg::ResourceSettingsSaved(
+            client
+                .set_resource_settings(&patch)
+                .await
+                .map_err(|e| e.to_string()),
+        ),
         Effect::FetchMcp => client.mcp_servers(location).await.map_or_else(
             |error| catalog_failed(CatalogPart::Mcp, error),
             Msg::McpLoaded,
@@ -513,7 +510,7 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             .restart_task(&task_id)
             .await
             .map_or_else(|error| failed(error.to_string()), |_| Msg::ActionCompleted),
-        Effect::SetScreen { .. } | Effect::Quit | Effect::PersistSettings(_) => {
+        Effect::SetScreen { .. } | Effect::Quit | Effect::PersistSettings { .. } => {
             Msg::ActionCompleted
         }
     }
@@ -565,7 +562,7 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::RunShell { .. }
             | Effect::SetScreen { .. }
             | Effect::Quit
-            | Effect::PersistSettings(_)
+            | Effect::PersistSettings { .. }
             | Effect::FetchSkills
             | Effect::FetchSkillSettings
             | Effect::FetchMcp

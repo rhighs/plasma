@@ -2,7 +2,7 @@ use crate::app::CatalogPart;
 use crate::composer::AttachedFile;
 use crate::config::ScreenMode;
 use crate::overlay::Overlay;
-use crate::settings::Settings;
+use crate::settings::{Setting, Settings};
 use plasma_protocol::{
     AgentInfo, CommandInfo, ConfigEntry, Event, FileEntry, FormAnswer, FormInfo, InboxUser,
     IntegrationInfo, LocationInfo, McpServer, ModelInfo, ModelRef, SessionInfo, SessionMessage,
@@ -164,11 +164,9 @@ pub enum Msg {
     SettingsLoaded(Settings),
     SkillsLoaded(Vec<SkillInfo>),
     McpLoaded(Vec<McpServer>),
-    SkillSettingsLoaded {
-        settings: plasma_protocol::SkillSettings,
-        saved: bool,
-    },
-    CompactionAtSaved(u8),
+    SkillSettingsLoaded(plasma_protocol::SkillSettings),
+    SkillSettingsSaved(Result<plasma_protocol::SkillSettings, String>),
+    CompactionAtSaved(Result<u8, String>),
     IntegrationsLoaded(Vec<IntegrationInfo>),
     SessionPatched {
         session_id: String,
@@ -209,7 +207,7 @@ pub enum Msg {
         stats: crate::footer::SystemStats,
         sampled_at: f64,
     },
-    ResourceSettingsSaved(plasma_protocol::ResourceSettings),
+    ResourceSettingsSaved(Result<plasma_protocol::ResourceSettings, String>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -295,7 +293,10 @@ pub enum Effect {
         mode: Option<ScreenMode>,
     },
     Quit,
-    PersistSettings(Settings),
+    PersistSettings {
+        changed: Setting,
+        settings: Settings,
+    },
     UpdateSession {
         session_id: String,
         title: Option<String>,

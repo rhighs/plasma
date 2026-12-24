@@ -4,7 +4,7 @@ use crate::config::ScreenMode;
 use crate::msg::{Effect, Msg};
 use crate::overlay::{Overlay, RowKind, surface_rows};
 use crate::settings::{Setting, step_theme};
-use crate::slash::{self, tell};
+use crate::slash::{self, tell, warn};
 
 pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     match msg {
@@ -105,16 +105,25 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             settle(state, Overlay::Skills);
             Vec::new()
         }
-        Msg::CompactionAtSaved(at) => {
-            preserve_settings_selection(state, |state| {
-                let mut c = state.location.config.compaction.unwrap_or_default();
-                c.at = Some(at);
-                state.location.config.compaction = Some(c);
+        Msg::CompactionAtSaved(result) => {
+            state.settings_pending.compact_at.settle();
+            let at = match result {
+                Ok(at) => at,
+                Err(err) => return not_saved(state, "compact at", &err),
+            };
+            state.location.config.compaction = Some(plasma_protocol::CompactionInfo {
+                at: Some(at),
+                ..Default::default()
             });
             tell(state, &format!("compacts at {at}% of the window"));
             Vec::new()
         }
-        Msg::ResourceSettingsSaved(settings) => {
+        Msg::ResourceSettingsSaved(result) => {
+            state.settings_pending.resources.settle();
+            let settings = match result {
+                Ok(settings) => settings,
+                Err(err) => return not_saved(state, "resource settings", &err),
+            };
             let onoff = if settings.enabled { "on" } else { "off" };
             let scope = if settings.persisted {
                 ""
@@ -143,13 +152,19 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             });
             Vec::new()
         }
-        Msg::SkillSettingsLoaded { settings, saved } => {
+        Msg::SkillSettingsLoaded(settings) => {
             preserve_settings_selection(state, |state| {
                 state.skill_settings = Some(settings);
             });
-            if !saved {
-                return Vec::new();
-            }
+            Vec::new()
+        }
+        Msg::SkillSettingsSaved(result) => {
+            state.settings_pending.skills.settle();
+            let settings = match result {
+                Ok(settings) => settings,
+                Err(err) => return not_saved(state, "skill settings", &err),
+            };
+            state.skill_settings = Some(settings);
             let onoff = |on: bool| if on { "on" } else { "off" };
             tell(
                 state,
@@ -294,10 +309,22 @@ fn mcp_saved(state: &mut AppState, name: &str, edit: bool) -> Vec<Effect> {
     vec![Effect::FetchMcp]
 }
 
+fn not_saved(state: &mut AppState, setting: &str, err: &str) -> Vec<Effect> {
+    warn(state, &format!("{setting} not saved: {err}"));
+    Vec::new()
+}
+
+pub(crate) fn persist(state: &AppState, changed: Setting) -> Effect {
+    Effect::PersistSettings {
+        changed,
+        settings: state.settings.clone(),
+    }
+}
+
 pub(crate) fn set_theme(state: &mut AppState, name: &str) -> Vec<Effect> {
     state.settings.theme = Some(name.to_string());
     tell(state, &format!("theme {name}"));
-    vec![Effect::PersistSettings(state.settings.clone())]
+    vec![persist(state, Setting::Theme)]
 }
 
 fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
@@ -342,23 +369,23 @@ fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
             if state.sandbox.is_some() {
                 return Vec::new();
             }
-            let Some(mut cur) = state.skill_settings else {
+            let Some(cur) = state.effective_skills() else {
                 return Vec::new();
             };
+            let pending = state.settings_pending.skills.request();
             let patch = if id == "skill:enabled" {
-                cur.enabled = !cur.enabled;
+                pending.enabled = Some(!cur.enabled);
                 plasma_protocol::SkillSettingsPatch {
-                    enabled: Some(cur.enabled),
+                    enabled: pending.enabled,
                     model: None,
                 }
             } else {
-                cur.model = !cur.model;
+                pending.model = Some(!cur.model);
                 plasma_protocol::SkillSettingsPatch {
                     enabled: None,
-                    model: Some(cur.model),
+                    model: pending.model,
                 }
             };
-            state.skill_settings = Some(cur);
             vec![Effect::SetSkillSettings(patch)]
         }
         "compact:at" => step_compaction_setting(state, 1),
@@ -378,60 +405,52 @@ fn step_compaction_setting(state: &mut AppState, delta: isize) -> Vec<Effect> {
     if state.sandbox.is_some() {
         return Vec::new();
     }
-    let cur = state.location.config.compaction.and_then(|c| c.at);
-    let next =
-        crate::settings::step_compact_at_with_custom(cur, state.settings_custom.compact_at, delta);
-    let mut c = state.location.config.compaction.unwrap_or_default();
-    c.at = Some(next);
-    state.location.config.compaction = Some(c);
+    let next = crate::settings::step_compact_at_with_custom(
+        state.effective_compact_at(),
+        state.settings_custom.compact_at,
+        delta,
+    );
+    *state.settings_pending.compact_at.request() = Some(next);
     vec![Effect::SetCompactionAt(next)]
 }
 
 fn resource_setting_effect(state: &mut AppState, id: &str, delta: isize) -> Vec<Effect> {
-    let mut cur = state.effective_resources();
+    let cur = state.effective_resources();
     let patch = match id {
         "res:enabled" => {
-            let next = !cur.enabled;
-            cur.enabled = next;
-            if let Some(status) = cur.status.as_mut() {
-                status.enabled = next;
-            }
-            if let Some(status) = state.resource_status.as_mut() {
-                status.enabled = next;
-            }
+            let next = Some(!cur.enabled);
+            state.settings_pending.resources.request().enabled = next;
             plasma_protocol::ResourceSettingsPatch {
-                enabled: Some(next),
+                enabled: next,
                 ..Default::default()
             }
         }
         "res:memory" => {
-            let next = crate::settings::step_resource_memory_with_custom(
+            let next = Some(crate::settings::step_resource_memory_with_custom(
                 &cur.memory,
                 state.settings_custom.resource_memory.as_deref(),
                 delta,
-            );
-            cur.memory = next.clone();
+            ));
+            state.settings_pending.resources.request().memory = next.clone();
             plasma_protocol::ResourceSettingsPatch {
-                memory: Some(next),
+                memory: next,
                 ..Default::default()
             }
         }
         "res:cpu" => {
-            let next = crate::settings::step_resource_cpu_with_custom(
+            let next = Some(crate::settings::step_resource_cpu_with_custom(
                 &cur.cpu,
                 state.settings_custom.resource_cpu.as_deref(),
                 delta,
-            );
-            cur.cpu = next.clone();
+            ));
+            state.settings_pending.resources.request().cpu = next.clone();
             plasma_protocol::ResourceSettingsPatch {
-                cpu: Some(next),
+                cpu: next,
                 ..Default::default()
             }
         }
         _ => return Vec::new(),
     };
-    state.location.config.resources = Some(cur);
-    state.resources_live_seen = true;
     vec![Effect::SetResourceSettings(patch)]
 }
 
@@ -554,16 +573,16 @@ fn change_setting(state: &mut AppState, setting: Setting, delta: isize) -> Vec<E
             state.settings.screen = Some(crate::settings::screen_label(next).to_string());
             vec![
                 Effect::SetScreen { mode: Some(next) },
-                Effect::PersistSettings(state.settings.clone()),
+                persist(state, Setting::Screen),
             ]
         }
         Setting::Thinking => {
-            let visible = !state.settings.thinking.unwrap_or(true);
+            let visible = !state.reasoning_default();
             state.settings.thinking = Some(visible);
             if let Some(session_id) = state.active_session.clone() {
                 state.overlays.set_reasoning_visible(&session_id, visible);
             }
-            vec![Effect::PersistSettings(state.settings.clone())]
+            vec![persist(state, Setting::Thinking)]
         }
         Setting::Theme => {
             let next = step_theme(state.settings.theme_name(), delta);
@@ -576,7 +595,7 @@ fn change_setting(state: &mut AppState, setting: Setting, delta: isize) -> Vec<E
                 "compact"
             };
             state.settings.tools = Some(next.to_string());
-            vec![Effect::PersistSettings(state.settings.clone())]
+            vec![persist(state, Setting::Tools)]
         }
     }
 }

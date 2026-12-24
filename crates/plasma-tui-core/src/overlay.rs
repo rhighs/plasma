@@ -1154,7 +1154,7 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
                     );
                 }
                 Setting::Screen => screen_label(state.screen),
-                Setting::Thinking if state.settings.thinking.unwrap_or(true) => "shown",
+                Setting::Thinking if state.reasoning_default() => "shown",
                 Setting::Thinking => "hidden",
                 Setting::Theme => state.settings.theme_name(),
                 Setting::Tools if state.settings.compact_tools() => "compact",
@@ -1166,10 +1166,9 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
     if state.sandbox.is_none() {
         rows.extend(skill_rows_for_settings(state));
         rows.push(header("compaction"));
-        let at = state.location.config.compaction.and_then(|c| c.at);
         rows.push(
             Row::new("compact:at", "compact at")
-                .detail(at.map_or_else(|| "default".to_string(), |p| format!("{p}%")))
+                .detail(compact_at_detail(state))
                 .state(RowState::Ready),
         );
     }
@@ -1247,8 +1246,21 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
     rows
 }
 
+fn compact_at_detail(state: &AppState) -> String {
+    if let Some(at) = state.effective_compact_at() {
+        return format!("{at}%");
+    }
+    let cfg = state.location.config.compaction.unwrap_or_default();
+    match (cfg.buffer_percent, cfg.buffer) {
+        (Some(pct), _) => format!("{pct}% kept free"),
+        (None, Some(n)) if n % 1_000 == 0 => format!("{}k tokens kept free", n / 1_000),
+        (None, Some(n)) => format!("{n} tokens kept free"),
+        (None, None) => "default".to_owned(),
+    }
+}
+
 fn skill_rows_for_settings(state: &AppState) -> Vec<Row> {
-    let Some(s) = state.skill_settings else {
+    let Some(s) = state.effective_skills() else {
         return Vec::new();
     };
     let onoff = |on: bool| if on { "on" } else { "off" };

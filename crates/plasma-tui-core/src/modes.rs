@@ -27,7 +27,7 @@ impl AppState {
     pub fn reasoning_shown(&self) -> bool {
         match self.active_session() {
             Some(id) => self.overlays.reasoning_visible(id),
-            None => self.settings.thinking.unwrap_or(true),
+            None => self.reasoning_default(),
         }
     }
 

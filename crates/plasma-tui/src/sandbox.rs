@@ -115,7 +115,7 @@ pub(crate) fn intercept(effect: &Effect) -> Option<Msg> {
         | Effect::CancelForm { .. }
         | Effect::SetScreen { .. }
         | Effect::Quit
-        | Effect::PersistSettings(_)
+        | Effect::PersistSettings { .. }
         | Effect::UpdateSession { .. }
         | Effect::Compact { .. }
         | Effect::RetryNow { .. }

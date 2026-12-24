@@ -7,7 +7,7 @@ use crate::app::AppState;
 use crate::msg::{Effect, Msg};
 use crate::slash::{tell, warn};
 
-pub(crate) use overlay::push_overlay;
+pub(crate) use overlay::{persist, push_overlay};
 pub(crate) use session::{clear_active_session_state, fetch_active, select_session, switch_model};
 
 pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
