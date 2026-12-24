@@ -206,8 +206,6 @@ mod tests {
         let file = AttachedFile {
             path: "example".into(),
             absolute: "/example".into(),
-            start: 8,
-            end: 16,
         };
         assert!(
             matches!(intercept(&prompt(vec![file])), Some(Msg::PromptRejected { client_id, .. }) if client_id == "client")

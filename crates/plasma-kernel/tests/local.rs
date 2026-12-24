@@ -7,8 +7,8 @@ use plasma_kernel::local::{Local, Opts};
 use plasma_kernel::{Config, Kernel};
 use plasma_protocol::{
     Client, CommandRequest, Event, EventClient, FormAnswer, FormValue, InputIntent,
-    MessageListQuery, ModelRef, PromptFile, PromptRequest, SessionCreateRequest, SessionMessage,
-    SessionUpdate, SkillSettingsPatch,
+    MessageListQuery, ModelRef, PromptRequest, SessionCreateRequest, SessionMessage, SessionUpdate,
+    SkillSettingsPatch,
 };
 use plasma_provider::{Auth, AuthSpec, Effort, Model, Patch, Provider, Reasoning, Wire};
 use serde_json::{Value, json};
@@ -1195,17 +1195,15 @@ async fn a_session_moves_relative_to_its_directory_and_a_missing_one_is_flagged(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn attached_files_reach_the_model_and_a_missing_one_is_rejected() -> Test {
+async fn attached_files_reach_the_model_and_a_missing_or_relative_one_is_rejected() -> Test {
     let h = Harness::start(vec![text(&["ok"])]).await?;
     let mut ev = h.events().await?;
     let sid = h.session().await?;
     std::fs::write(h.work.join("notes.txt"), "remember the milk")?;
-    let send = |name: &str, id: &str| {
-        let path = h.work.join(name);
-        let file = PromptFile::local(&path.to_string_lossy(), name, 5, 6 + name.len());
+    let send = |path: std::path::PathBuf, id: &str| {
         let req = PromptRequest {
-            text: format!("read @{name}"),
-            files: file.into_iter().collect(),
+            text: "read the attached file".into(),
+            files: vec![path],
             id: Some(id.into()),
             delivery: None,
         };
@@ -1213,7 +1211,7 @@ async fn attached_files_reach_the_model_and_a_missing_one_is_rejected() -> Test 
         let sid = sid.clone();
         async move { client.prompt(&sid, &req).await }
     };
-    let item = send("notes.txt", "p1").await?;
+    let item = send(h.work.join("notes.txt"), "p1").await?;
     assert!(
         item.payload.notices.is_empty(),
         "{:?}",
@@ -1225,11 +1223,16 @@ async fn attached_files_reach_the_model_and_a_missing_one_is_rejected() -> Test 
         body.contains("remember the milk") && body.contains("notes.txt"),
         "{body}"
     );
-    let err = send("gone.txt", "p2")
+    let err = send(h.work.join("gone.txt"), "p2")
         .await
         .err()
         .ok_or("a missing attachment was accepted")?;
     assert!(err.message().contains("cannot read"), "{err}");
+    let err = send("notes.txt".into(), "p3")
+        .await
+        .err()
+        .ok_or("a relative attachment was accepted")?;
+    assert!(err.message().contains("not an absolute path"), "{err}");
     h.shutdown().await;
     Ok(())
 }
@@ -1243,14 +1246,7 @@ async fn binary_and_truncated_attachments_are_reported_to_the_user() -> Test {
     std::fs::write(h.work.join("big.log"), "x".repeat(300 * 1024))?;
     let files = ["blob.bin", "big.log"]
         .iter()
-        .filter_map(|name| {
-            PromptFile::local(
-                &h.work.join(name).to_string_lossy(),
-                name,
-                0,
-                1 + name.len(),
-            )
-        })
+        .map(|name| h.work.join(name))
         .collect();
     let req = PromptRequest {
         text: "read @blob.bin @big.log".into(),
@@ -1281,10 +1277,9 @@ async fn an_attached_file_with_a_plus_in_its_name_is_read() -> Test {
     let sid = h.session().await?;
     let path = h.work.join("c++ notes.txt");
     std::fs::write(&path, "plus survives")?;
-    let file = PromptFile::local(&path.to_string_lossy(), "c++ notes.txt", 5, 19);
     let req = PromptRequest {
         text: "read @c++ notes.txt".into(),
-        files: file.into_iter().collect(),
+        files: vec![path],
         id: Some("p1".into()),
         delivery: None,
     };
@@ -2007,10 +2002,9 @@ async fn skills_list_run_by_slash_and_turn_off_locally() -> Test {
         (agent.name.as_str(), agent.user_invocable),
         ("agent-only", false)
     );
-    assert!(agent.autoinvoke);
     assert_eq!(skills[5].plugin.as_deref(), Some("kit"));
     assert_eq!(skills[5].args.as_deref(), Some("[where]"));
-    assert!(skills[0].user_invocable && !skills[0].autoinvoke);
+    assert!(skills[0].user_invocable);
 
     let mut ev = h.events().await?;
     let sid = h.session().await?;
@@ -2072,9 +2066,9 @@ async fn compaction_at_is_saved_applied_and_validated() -> Test {
     let file = std::fs::read_to_string(h.tmp.path().join("config.toml"))?;
     assert_eq!(file, "[compaction]\nat = \"70%\"\n");
     let cfg = h.client.config(None).await?;
-    let info = cfg.iter().find_map(|e| match e {
-        plasma_protocol::ConfigEntry::Document { info, .. } => info.compaction,
-        _ => None,
+    let info = cfg.iter().find_map(|e| {
+        let plasma_protocol::ConfigEntry::Document { info, .. } = e;
+        info.compaction
     });
     assert_eq!(info.and_then(|c| c.at), Some(70));
     h.shutdown().await;
@@ -2741,11 +2735,9 @@ async fn resource_settings_persist_validate_and_emit_live_updates() -> Test {
     let entries = client.config(None).await?;
     let initial = entries
         .iter()
-        .find_map(|e| match e {
-            plasma_protocol::ConfigEntry::Document { info, .. } => {
-                info.resources.as_deref().cloned()
-            }
-            _ => None,
+        .find_map(|e| {
+            let plasma_protocol::ConfigEntry::Document { info, .. } = e;
+            info.resources.as_deref().cloned()
         })
         .ok_or("missing resources in ConfigInfo")?;
     assert!(!initial.enabled);

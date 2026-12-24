@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use crate::{Admission, Attachment, Kernel, NewSession};
 use plasma_protocol::client::{
-    Backend, BoxFuture, CommandRequest, MessageListQuery, PromptFile, PromptRequest,
-    SessionCreateRequest, SessionListQuery, SessionUpdate,
+    Backend, BoxFuture, CommandRequest, MessageListQuery, PromptRequest, SessionCreateRequest,
+    SessionListQuery, SessionUpdate,
 };
 use plasma_protocol::{
     AgentInfo, Client, CommandInfo, CompactionSettings, ConfigEntry, Error as ProtocolError,
@@ -1110,19 +1110,18 @@ pub fn is_archived(s: &plasma_store::Session) -> bool {
         == Some(true)
 }
 
-async fn attachments(
-    files: &[PromptFile],
-) -> plasma_protocol::Result<(Vec<Attachment>, Vec<String>)> {
+async fn attachments(files: &[PathBuf]) -> plasma_protocol::Result<(Vec<Attachment>, Vec<String>)> {
     use tokio::io::AsyncReadExt;
     let mut out = Vec::new();
     let mut notices = Vec::new();
-    for f in files {
-        let path = url::Url::parse(&f.uri)
-            .ok()
-            .filter(|u| u.scheme() == "file")
-            .and_then(|u| u.to_file_path().ok())
-            .ok_or_else(|| bad_request(&format!("unsupported attachment {}", f.uri)))?;
-        let file = tokio::fs::File::open(&path)
+    for path in files {
+        if !path.is_absolute() {
+            return Err(bad_request(&format!(
+                "attachment {} is not an absolute path",
+                path.display()
+            )));
+        }
+        let file = tokio::fs::File::open(path)
             .await
             .map_err(|e| bad_request(&format!("cannot read {}: {e}", path.display())))?;
         let len = file.metadata().await.map_or(0, |m| m.len());

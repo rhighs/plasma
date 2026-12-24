@@ -111,5 +111,5 @@
       "error": { "type": "CompactionError", "message": "context too large" }
     }
   ],
-  "cursor": { "previous": null, "next": "cursor_2" }
+  "cursor": { "next": "cursor_2" }
 }

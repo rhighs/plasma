@@ -22,9 +22,6 @@ pub enum ConfigEntry {
         path: Option<String>,
         info: ConfigInfo,
     },
-    Directory {
-        path: String,
-    },
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -233,8 +230,6 @@ pub struct SessionPage {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Cursor {
-    #[serde(default)]
-    pub previous: Option<String>,
     #[serde(default)]
     pub next: Option<String>,
 }
@@ -1026,8 +1021,6 @@ pub struct SkillInfo {
     pub args: Option<String>,
     #[serde(default)]
     pub plugin: Option<String>,
-    #[serde(default)]
-    pub autoinvoke: bool,
     #[serde(default = "yes")]
     pub user_invocable: bool,
 }

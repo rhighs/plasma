@@ -1411,7 +1411,6 @@ dependencies = [
  "tokio-util",
  "toml",
  "toml_edit",
- "url",
 ]
 
 [[package]]
@@ -1443,7 +1442,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "url",
 ]
 
 [[package]]

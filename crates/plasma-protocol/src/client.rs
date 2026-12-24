@@ -10,9 +10,9 @@ use crate::types::{
 use serde::Serialize;
 use serde_json::Value;
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
-use url::Url;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -229,40 +229,11 @@ pub struct SessionCreateRequest {
 pub struct PromptRequest {
     pub text: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub files: Vec<PromptFile>,
+    pub files: Vec<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delivery: Option<crate::InputIntent>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct PromptFile {
-    pub uri: String,
-    pub name: String,
-    pub mention: PromptMention,
-}
-
-impl PromptFile {
-    pub fn local(absolute: &str, name: &str, start: usize, end: usize) -> Option<Self> {
-        let uri = Url::from_file_path(absolute).ok()?;
-        Some(Self {
-            uri: uri.to_string(),
-            name: name.to_string(),
-            mention: PromptMention {
-                start,
-                end,
-                text: format!("@{name}"),
-            },
-        })
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct PromptMention {
-    pub start: usize,
-    pub end: usize,
-    pub text: String,
 }
 
 #[derive(Debug, Clone, Serialize)]

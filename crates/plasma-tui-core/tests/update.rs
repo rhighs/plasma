@@ -2043,7 +2043,7 @@ fn rejected_attachment_manual_submit_updates_offsets_after_editing() -> Test {
     assert!(
         matches!(retry.as_slice(), [Effect::AdmitPrompt { text, files, .. }]
         if text == "α read @src/a.rs" && files == &vec![plasma_tui_core::AttachedFile {
-            path: "src/a.rs".into(), absolute: "/work/src/a.rs".into(), start: 7, end: 16
+            path: "src/a.rs".into(), absolute: "/work/src/a.rs".into()
         }])
     );
     Ok(())

@@ -11,7 +11,6 @@ description = "Typed operations and events for the local Plasma kernel adapter."
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["sync"] }
-url = "2"
 
 [lints]
 workspace = true
