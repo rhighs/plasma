@@ -18,6 +18,8 @@ use crate::rpc::{self, Fail, Kind};
 
 const SESSION: &str = "mcp-session-id";
 const VERSION: &str = "mcp-protocol-version";
+const LAST_EVENT: &str = "last-event-id";
+const ENDED: &str = "the stream ended before the response";
 const BODY_MAX: usize = 32 * 1024 * 1024;
 const ERROR_BODY_MAX: usize = 64 * 1024;
 
@@ -46,6 +48,13 @@ fn challenge(res: &Response) -> String {
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+fn is_sse(res: &Response) -> bool {
+    res.headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.to_ascii_lowercase().starts_with("text/event-stream"))
 }
 
 impl Link {
@@ -135,21 +144,22 @@ impl Link {
         }
     }
 
+    fn broken(&self, msg: String, fatal: bool) -> Fail {
+        if fatal {
+            self.die(msg.clone());
+            Fail::Closed(msg)
+        } else {
+            Fail::Proto(msg)
+        }
+    }
+
     async fn post(
         &self,
         body: &Value,
         extra: &[(String, String)],
         fatal: bool,
     ) -> Result<Response, Fail> {
-        let mut refreshed = false;
-        loop {
-            if let Some(a) = &self.auth
-                && a.expiring()
-                && let Some(t) = a.token()
-            {
-                let _ = a.refresh(&t).await;
-            }
-            let sent = self.auth.as_ref().and_then(|a| a.token());
+        let req = || {
             let mut rb = self
                 .http
                 .post(&self.url)
@@ -162,15 +172,26 @@ impl Link {
                     rb = rb.header(k, v);
                 }
             }
-            let res = self.decorate(rb).send().await.map_err(|e| {
-                let msg = e.to_string();
-                if fatal {
-                    self.die(msg.clone());
-                    Fail::Closed(msg)
-                } else {
-                    Fail::Proto(msg)
-                }
-            })?;
+            rb
+        };
+        self.send(req, fatal).await
+    }
+
+    async fn send(&self, req: impl Fn() -> RequestBuilder, fatal: bool) -> Result<Response, Fail> {
+        let mut refreshed = false;
+        loop {
+            if let Some(a) = &self.auth
+                && a.expiring()
+                && let Some(t) = a.token()
+            {
+                let _ = a.refresh(&t).await;
+            }
+            let sent = self.auth.as_ref().and_then(|a| a.token());
+            let res = self
+                .decorate(req())
+                .send()
+                .await
+                .map_err(|e| self.broken(e.to_string(), fatal))?;
             let status = res.status();
             if status == StatusCode::UNAUTHORIZED
                 && let Some(a) = &self.auth
@@ -283,7 +304,7 @@ impl Link {
         let body = rpc::request(id, method, &params);
         let run = async {
             let res = self.post(&body, extra, fatal).await?;
-            self.response(res, id, fatal).await
+            self.response(res, id, modern, fatal).await
         };
         let stop = |why: &str, fail: Fail| {
             if !modern {
@@ -302,70 +323,63 @@ impl Link {
         }
     }
 
-    async fn response(&self, res: Response, id: u64, fatal: bool) -> Result<Value, Fail> {
-        let ctype = res
-            .headers()
-            .get(CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if ctype.starts_with("text/event-stream") {
+    async fn response(
+        &self,
+        mut res: Response,
+        id: u64,
+        modern: bool,
+        fatal: bool,
+    ) -> Result<Value, Fail> {
+        if is_sse(&res) {
             let mut sse = Sse::default();
-            let mut body = res.bytes_stream();
-            while let Some(chunk) = body.next().await {
-                let chunk = chunk.map_err(|e| {
-                    let msg = e.to_string();
-                    if fatal {
-                        self.die(msg.clone());
-                        Fail::Closed(msg)
-                    } else {
-                        Fail::Proto(msg)
-                    }
-                })?;
-                for data in sse.push(&chunk)? {
-                    let Ok(msg) = serde_json::from_str::<Value>(&data) else {
-                        continue;
+            loop {
+                let mut body = res.bytes_stream();
+                let why = loop {
+                    let (events, end) = match body.next().await {
+                        Some(Ok(chunk)) => (sse.push(&chunk)?, None),
+                        Some(Err(e)) => (Vec::new(), Some(e.to_string())),
+                        None => (sse.finish()?, Some(ENDED.to_owned())),
                     };
-                    if let Kind::Response(rid) = rpc::kind(&msg) {
-                        if rid == id {
-                            return rpc::outcome(&msg);
+                    for data in events {
+                        let Ok(msg) = serde_json::from_str::<Value>(&data) else {
+                            continue;
+                        };
+                        if let Kind::Response(rid) = rpc::kind(&msg) {
+                            if rid == id {
+                                return rpc::outcome(&msg);
+                            }
+                        } else {
+                            self.incoming(&msg);
                         }
-                    } else {
-                        self.incoming(&msg);
                     }
-                }
-            }
-            for data in sse.finish()? {
-                let Ok(msg) = serde_json::from_str::<Value>(&data) else {
-                    continue;
+                    if let Some(why) = end {
+                        break why;
+                    }
                 };
-                if let Kind::Response(rid) = rpc::kind(&msg) {
-                    if rid == id {
-                        return rpc::outcome(&msg);
+                let Some(last) = sse.id.clone().filter(|_| !modern) else {
+                    return Err(self.broken(why, fatal));
+                };
+                tokio::time::sleep(sse.retry.unwrap_or(RETRY_MIN)).await;
+                let get = || {
+                    self.http
+                        .get(&self.url)
+                        .header(ACCEPT, "text/event-stream")
+                        .header(LAST_EVENT, &last)
+                };
+                res = match self.send(get, fatal).await {
+                    Ok(res) if is_sse(&res) => res,
+                    Ok(_) | Err(Fail::Expired | Fail::Status { .. }) => {
+                        return Err(self.broken(ENDED.to_owned(), fatal));
                     }
-                } else {
-                    self.incoming(&msg);
-                }
+                    Err(e) => return Err(e),
+                };
+                sse = sse.resumed();
             }
-            let msg = "the stream ended before the response".to_owned();
-            if fatal {
-                self.die(msg.clone());
-                return Err(Fail::Closed(msg));
-            }
-            return Err(Fail::Proto(msg));
         }
         let mut body = res.bytes_stream();
         let mut buf = Vec::new();
         while let Some(chunk) = body.next().await {
-            let chunk = chunk.map_err(|e| {
-                let msg = e.to_string();
-                if fatal {
-                    self.die(msg.clone());
-                    Fail::Closed(msg)
-                } else {
-                    Fail::Proto(msg)
-                }
-            })?;
+            let chunk = chunk.map_err(|e| self.broken(e.to_string(), fatal))?;
             if buf.len().saturating_add(chunk.len()) > BODY_MAX {
                 return Err(Fail::Proto("the response body is too large".into()));
             }
@@ -628,6 +642,9 @@ pub(crate) struct Sse {
     max: usize,
     started: bool,
     saw_cr: bool,
+    next_id: Option<HeaderValue>,
+    id: Option<HeaderValue>,
+    retry: Option<Duration>,
 }
 
 impl Default for Sse {
@@ -645,6 +662,18 @@ impl Sse {
             max,
             started: false,
             saw_cr: false,
+            next_id: None,
+            id: None,
+            retry: None,
+        }
+    }
+
+    fn resumed(self) -> Self {
+        Self {
+            next_id: self.id.clone(),
+            id: self.id,
+            retry: self.retry,
+            ..Self::with_max(self.max)
         }
     }
 
@@ -657,6 +686,7 @@ impl Sse {
             &line
         };
         if line.is_empty() {
+            self.id.clone_from(&self.next_id);
             if !self.data.is_empty() {
                 out.push(self.data.join("\n"));
                 self.data.clear();
@@ -670,6 +700,18 @@ impl Sse {
             }
             self.data_bytes += added;
             self.data.push(payload.to_owned());
+        } else if let Some(rest) = line.strip_prefix("id:") {
+            let id = rest.strip_prefix(' ').unwrap_or(rest);
+            if let Ok(v) = HeaderValue::from_str(id) {
+                self.next_id = (!id.is_empty()).then_some(v);
+            }
+        } else if let Some(rest) = line.strip_prefix("retry:") {
+            let ms = rest.strip_prefix(' ').unwrap_or(rest);
+            if ms.bytes().all(|b| b.is_ascii_digit())
+                && let Ok(ms) = ms.parse()
+            {
+                self.retry = Some(Duration::from_millis(ms));
+            }
         }
         Ok(())
     }

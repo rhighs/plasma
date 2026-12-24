@@ -349,6 +349,8 @@ struct Mode {
     empty_cursor: bool,
     readers: Option<mpsc::UnboundedSender<Reader>>,
     links: bool,
+    cut: Option<&'static str>,
+    held: Arc<Mutex<String>>,
 }
 
 fn mismatch(why: &str) -> String {
@@ -370,6 +372,19 @@ async fn handle(
     }
     match req.method.as_str() {
         "DELETE" => return reply(sock, "200 OK", &[], "").await,
+        "GET" if headers.contains_key("last-event-id") => {
+            let sse = [("content-type", "text/event-stream")];
+            let held = mode
+                .held
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            return match headers["last-event-id"].as_str() {
+                "1" => reply(sock, "200 OK", &sse, "id: 2\ndata: \n\n").await,
+                "2" => reply(sock, "200 OK", &sse, &format!("id: 3\ndata: {held}\n\n")).await,
+                _ => reply(sock, "404 Not Found", &[], "").await,
+            };
+        }
         "GET" => {
             let Some(readers) = &mode.readers else {
                 return reply(sock, "405 Method Not Allowed", &[], "").await;
@@ -484,6 +499,18 @@ async fn handle(
         first = fields.clone();
         first["jsonrpc"] = json!("2.0");
         first["id"] = body["id"].clone();
+    }
+    if m == "tools/call"
+        && let Some(cut) = mode.cut
+    {
+        *mode.held.lock().unwrap_or_else(PoisonError::into_inner) = first.to_string();
+        return reply(
+            sock,
+            "200 OK",
+            &[("content-type", "text/event-stream")],
+            cut,
+        )
+        .await;
     }
     let status = if matches!(first["error"]["code"].as_i64(), Some(-32022 | -32021)) {
         "400 Bad Request"
@@ -760,6 +787,74 @@ async fn a_dropped_legacy_get_stream_reconnects_and_a_refused_one_does_not() -> 
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_eq!(gets(&refused), 1);
     assert_eq!(s.status()[0].state, "ready");
+    Ok(())
+}
+
+fn resumes(h: &Http) -> Vec<Seen> {
+    h.all()
+        .into_iter()
+        .filter(|r| r.headers.contains_key("last-event-id"))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_2025_stream_closed_after_an_event_id_is_resumed_without_a_second_call() -> R {
+    let h = serve(Mode {
+        cut: Some("id: 1\nretry: 300\ndata: \n\nid: 7\ndata: {"),
+        ..Mode::default()
+    })
+    .await?;
+    let s = start(vec![http_cfg(&h.url, None)]).await?;
+    let t = std::time::Instant::now();
+    assert_eq!(
+        call(&s, "mcp__web__echo", json!({ "text": "late" })).await?,
+        "echo:late"
+    );
+    let took = t.elapsed();
+    assert!(
+        took >= Duration::from_millis(600) && took < Duration::from_secs(2),
+        "{took:?}"
+    );
+    assert_eq!(h.posts("tools/call").len(), 1);
+    let sent: Vec<(String, String)> = resumes(&h)
+        .iter()
+        .map(|r| {
+            (
+                r.headers["last-event-id"].clone(),
+                r.headers["mcp-session-id"].clone(),
+            )
+        })
+        .collect();
+    let want = ["1", "2"].map(|id| (id.to_owned(), "sess-1".to_owned()));
+    assert_eq!(sent, want);
+    assert_eq!(s.status()[0].state, "ready");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stream_that_cannot_be_resumed_fails_the_call_without_a_second_call() -> R {
+    for (modern, cut, gets) in [
+        (false, "retry: 10\ndata: \n\n", 0),
+        (true, "id: 1\nretry: 10\ndata: \n\n", 0),
+        (false, "id: 9\nretry: 10\ndata: \n\n", 1),
+    ] {
+        let h = serve(Mode {
+            modern,
+            cut: Some(cut),
+            ..Mode::default()
+        })
+        .await?;
+        let s = start(vec![http_cfg(&h.url, None)]).await?;
+        assert_eq!(
+            call(&s, "mcp__web__echo", json!({ "text": "x" })).await,
+            Err(CallError::Failed(
+                "server closed: the stream ended before the response".into()
+            )),
+            "{cut:?}"
+        );
+        assert_eq!(resumes(&h).len(), gets, "{cut:?}");
+        assert_eq!(h.posts("tools/call").len(), 1, "{cut:?}");
+    }
     Ok(())
 }
 
