@@ -277,6 +277,35 @@ fn session_reads_do_not_replace_newer_goal_events() -> Test {
 }
 
 #[test]
+fn title_and_metadata_updates_leave_each_other_alone() -> Test {
+    let mut state = ready();
+    goal_event(
+        &mut state,
+        "ses_1",
+        json!({ "text": "first", "status": "active" }),
+    )?;
+    send_json(
+        &mut state,
+        "evt_title",
+        "session.updated",
+        12.0,
+        json!({ "sessionID": "ses_1", "title": "named" }),
+    )?;
+    assert_eq!(state.footer().goal.ok_or("goal")?.text, "first");
+
+    goal_event(
+        &mut state,
+        "ses_1",
+        json!({ "text": "second", "status": "active" }),
+    )?;
+    let session = state.sessions.get("ses_1").ok_or("session")?;
+    assert_eq!(session.title.as_deref(), Some("named"));
+    assert_eq!(session.updated, 12.0);
+    assert_eq!(state.footer().goal.ok_or("goal")?.text, "second");
+    Ok(())
+}
+
+#[test]
 fn failed_optimistic_goal_edit_allows_an_equal_time_reload() -> Test {
     let mut state = ready();
     goal_event(

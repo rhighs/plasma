@@ -309,10 +309,15 @@ impl Translator {
             kind::SESSION_UPDATED if d["model"].is_string() => {
                 vec![("session.model.updated", json!({ "sessionID": sid }))]
             }
-            kind::SESSION_UPDATED if d.get("metadata").is_some() => vec![(
-                "session.updated",
-                json!({ "sessionID": sid, "metadata": d["metadata"] }),
-            )],
+            kind::SESSION_UPDATED if d.get("title").is_some() || d.get("metadata").is_some() => {
+                let mut body = json!({ "sessionID": sid });
+                for key in ["title", "metadata"] {
+                    if let Some(val) = d.get(key) {
+                        body[key] = val.clone();
+                    }
+                }
+                vec![("session.updated", body)]
+            }
             kind::TASK_UPDATED => d
                 .get("task")
                 .and_then(|t| serde_json::from_value::<crate::Task>(t.clone()).ok())

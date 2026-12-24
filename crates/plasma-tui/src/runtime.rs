@@ -3029,22 +3029,14 @@ impl Runtime {
         }
         let mut parts: Vec<String> = parents
             .iter()
-            .map(|session_id| self.session_label(session_id))
+            .map(|session_id| session_label(&self.state, session_id))
             .collect();
-        parts.push(self.session_label(active));
+        parts.push(session_label(&self.state, active));
         let text = format!(
             "{}   esc back",
             parts.join(&format!(" {} ", self.theme.arrow()))
         );
         Some(transcript::omitted_line(&text, width, self.theme))
-    }
-
-    fn session_label(&self, session_id: &str) -> String {
-        self.state
-            .sessions
-            .get(session_id)
-            .and_then(|summary| summary.title.clone())
-            .unwrap_or_else(|| session_id.to_string())
     }
 
     fn status_line(
@@ -3184,6 +3176,14 @@ fn split_inline_tail(
         let rest = above.split_off(above_free);
         (above, rest)
     }
+}
+
+fn session_label(state: &AppState, session_id: &str) -> String {
+    state
+        .sessions
+        .get(session_id)
+        .and_then(|summary| summary.title.clone())
+        .unwrap_or_else(|| "main".to_string())
 }
 
 fn down_reaches_agents(state: &AppState, panel: &agents::AgentPanel) -> bool {
@@ -4174,6 +4174,14 @@ mod runtime_tests {
             );
         }
         Ok(())
+    }
+
+    #[test]
+    fn the_breadcrumb_names_an_untitled_session_main() {
+        let mut state = AppState::default();
+        state.sessions.set_metadata("untitled", json!({}));
+        assert_eq!(session_label(&state, "untitled"), "main");
+        assert_eq!(session_label(&state, "unknown"), "main");
     }
 
     fn enter_action(state: &AppState, view: &View) -> Result<Action, &'static str> {

@@ -545,10 +545,10 @@ fn reduce_session_or_inbox_event(state: &mut AppState, event: &Event) -> Vec<Eff
             Vec::new()
         }
         "session.updated" => {
-            if let Some(data) = decode::<SessionMetadata>(state, event) {
+            if let Some(data) = decode::<SessionUpdated>(state, event) {
                 state
                     .sessions
-                    .update_metadata(&data.session_id, data.metadata, event.created);
+                    .update(&data.session_id, data.title, data.metadata, event.created);
             }
             Vec::new()
         }
@@ -926,10 +926,11 @@ struct TurnEnded {
 }
 
 #[derive(Deserialize)]
-struct SessionMetadata {
+struct SessionUpdated {
     #[serde(rename = "sessionID")]
     session_id: String,
-    metadata: serde_json::Value,
+    title: Option<String>,
+    metadata: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
