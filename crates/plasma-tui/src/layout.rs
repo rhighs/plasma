@@ -57,16 +57,6 @@ pub struct Viewport {
     pub status: Rect,
 }
 
-pub fn viewport_layout(
-    area: Rect,
-    prompt_lines: u16,
-    request_rows: u16,
-    live: bool,
-    agent_rows: u16,
-) -> Viewport {
-    viewport_with_pending(area, prompt_lines, request_rows, live, agent_rows, 0)
-}
-
 pub fn viewport_with_pending(
     area: Rect,
     prompt_lines: u16,
@@ -529,10 +519,6 @@ impl Segment {
     pub fn text(&self) -> String {
         self.parts.iter().map(|part| part.text.as_str()).collect()
     }
-}
-
-pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
-    status_segments_for_width(input, false, Theme::default())
 }
 
 fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool, theme: Theme) -> Vec<Segment> {
@@ -1026,14 +1012,6 @@ fn goal_segment(goal: &GoalFooter) -> Option<Segment> {
     Some(Segment::plain(SegmentKind::Goal, "goal active", role))
 }
 
-pub fn goal_area(status: Rect, goal: Option<&GoalFooter>) -> Rect {
-    let width = goal
-        .and_then(goal_segment)
-        .map_or(0, |seg| u16::try_from(measure(&seg.text())).unwrap_or(0))
-        .min(status.width);
-    Rect::new(status.right() - width, status.y, width, status.height)
-}
-
 pub(crate) fn fit_end(text: &str, room: usize, overflow: &str) -> String {
     if measure(text) <= room {
         return text.to_string();
@@ -1125,11 +1103,7 @@ pub fn compact(value: u64) -> String {
     format!("{:.1}M", value as f64 / 1_000_000.0).replace(".0M", "M")
 }
 
-pub fn shorten(directory: &str, room: usize) -> String {
-    shorten_with(directory, room, "…")
-}
-
-fn shorten_with(directory: &str, room: usize, overflow: &str) -> String {
+pub fn shorten_with(directory: &str, room: usize, overflow: &str) -> String {
     let clean = crate::sanitise::one_line(directory);
     if measure(&clean) <= room {
         return clean;

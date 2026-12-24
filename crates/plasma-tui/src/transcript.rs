@@ -89,66 +89,6 @@ pub fn finished(status: TaskStatus) -> bool {
     status.is_terminal()
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct ChildRow {
-    pub session_id: String,
-    pub title: String,
-    pub agent: Option<String>,
-    pub running: bool,
-    pub cost: f64,
-    pub updated: f64,
-}
-
-pub fn children(state: &AppState) -> Vec<ChildRow> {
-    let Some(active) = state.active_session() else {
-        return Vec::new();
-    };
-    let mut rows: std::collections::BTreeMap<String, ChildRow> = state
-        .sessions
-        .summaries()
-        .into_iter()
-        .filter(|summary| summary.parent_id.as_deref() == Some(active))
-        .map(|summary| {
-            (
-                summary.id.clone(),
-                ChildRow {
-                    session_id: summary.id.clone(),
-                    title: summary.title.clone().unwrap_or_else(|| summary.id.clone()),
-                    agent: summary.agent.clone(),
-                    running: summary.status == plasma_tui_core::SessionStatus::Running,
-                    cost: summary.cost,
-                    updated: summary.updated,
-                },
-            )
-        })
-        .collect();
-    for task in state.tasks.tasks().filter(|task| task.parent_id == active) {
-        let Some(session_id) = &task.session_id else {
-            continue;
-        };
-        let usage = state.tasks.usage(session_id);
-        let running = matches!(task.status, TaskStatus::Running | TaskStatus::Waiting);
-        rows.entry(session_id.clone())
-            .and_modify(|row| row.running = running)
-            .or_insert_with(|| ChildRow {
-                session_id: session_id.clone(),
-                title: task.title.clone(),
-                agent: task.agent.clone(),
-                running,
-                cost: usage.map_or(0.0, |usage| usage.cost),
-                updated: task.time.updated,
-            });
-    }
-    let mut rows: Vec<ChildRow> = rows.into_values().collect();
-    rows.sort_by(|left, right| {
-        right
-            .updated
-            .total_cmp(&left.updated)
-            .then_with(|| left.session_id.cmp(&right.session_id))
-    });
-    rows
-}
-
 pub fn active_child(state: &AppState) -> Option<String> {
     let blocks = subagents(&state.tasks, state.active_session());
     blocks
@@ -161,26 +101,6 @@ pub fn active_child(state: &AppState) -> Option<String> {
             })
         })
         .and_then(|block| block.task.session_id.clone())
-}
-
-pub fn newest_child(state: &AppState) -> Option<String> {
-    let blocks = subagents(&state.tasks, state.active_session());
-    blocks
-        .iter()
-        .rev()
-        .find(|block| block.task.status == TaskStatus::Waiting)
-        .or_else(|| {
-            blocks
-                .iter()
-                .rev()
-                .find(|block| block.task.session_id.is_some())
-        })
-        .and_then(|block| block.task.session_id.clone())
-        .or_else(|| {
-            children(state)
-                .first()
-                .map(|child| child.session_id.clone())
-        })
 }
 
 pub fn subagents<'a>(tasks: &'a TaskState, active: Option<&str>) -> Vec<SubagentBlock<'a>> {
@@ -410,10 +330,6 @@ impl Renderer {
 
     pub fn highlighter(&self) -> &crate::highlight::Highlighter {
         self.markdown.highlighter()
-    }
-
-    pub fn frozen_markdown_blocks(&self) -> usize {
-        self.markdown.frozen_len()
     }
 
     pub fn set_compact(&mut self, compact: bool) {
@@ -839,26 +755,6 @@ impl Renderer {
             .map_or(&[], |cached| cached.lines.as_slice())
     }
 
-    pub fn plan_inline(
-        &mut self,
-        blocks: &[Arc<Block>],
-        subagents: &[SubagentBlock],
-        requests_pending: bool,
-        now: f64,
-        width: u16,
-        tail_budget: usize,
-    ) -> Plan {
-        self.plan_inline_with_keep(
-            blocks,
-            subagents,
-            requests_pending,
-            now,
-            width,
-            tail_budget,
-            tail_budget,
-        )
-    }
-
     #[expect(
         clippy::too_many_arguments,
         reason = "inline planning needs overflow and keep budgets alongside viewport state"
@@ -1220,16 +1116,6 @@ impl Renderer {
 
     pub fn render_item(&mut self, item: Item<'_>, now: f64, width: u16) -> Vec<Line<'static>> {
         self.lines(&item, now, width).to_vec()
-    }
-
-    pub fn reasoning_lines(
-        &mut self,
-        id: &BlockId,
-        text: &str,
-        complete: bool,
-        width: u16,
-    ) -> Vec<Line<'static>> {
-        self.reasoning_lines_with(id, text, complete, width, true)
     }
 
     fn reasoning_lines_with(
@@ -3033,5 +2919,23 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         assert!(text.contains("READ_OUTPUT_ERROR_DETAIL"), "{text:?}");
+    }
+
+    #[test]
+    fn pruning_the_renderer_cache_also_prunes_frozen_markdown() {
+        let blocks = [Arc::new(Block {
+            id: BlockId::new("stream_1", 0),
+            kind: BlockKind::Text {
+                text: "First paragraph.\n\nSecond paragraph still streaming".into(),
+                streaming: true,
+            },
+            complete: false,
+            version: 1,
+        })];
+        let mut renderer = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks));
+        renderer.measure(&sequence(&blocks, &[]), 2_000.0, 80);
+        assert_eq!(renderer.markdown.frozen_len(), 1);
+        renderer.measure(&[], 2_000.0, 80);
+        assert_eq!(renderer.markdown.frozen_len(), 0);
     }
 }

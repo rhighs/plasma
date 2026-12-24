@@ -1,4 +1,6 @@
-use plasma_tui::layout::{blank, clip_line, expand_tabs, measure, measured, shorten, wrap_text};
+use plasma_tui::layout::{
+    blank, clip_line, expand_tabs, measure, measured, shorten_with, wrap_text,
+};
 use plasma_tui::sanitise::{is_clean, sanitise};
 use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
 use ratatui::style::Style;
@@ -115,7 +117,7 @@ fn shorten_bounds_single_long_component_and_zero_room() {
     ];
     for dir in cases {
         for room in [0usize, 1, 2, 3, 5, 20, 32, 40] {
-            let out = shorten(dir, room);
+            let out = shorten_with(dir, room, "…");
             assert!(
                 measure(&out) <= room,
                 "dir={dir:?} room={room} out={out:?} width={}",
@@ -126,9 +128,13 @@ fn shorten_bounds_single_long_component_and_zero_room() {
             assert!(!out.contains('\t'), "dir={dir:?} room={room} out={out:?}");
         }
     }
-    assert_eq!(shorten("/tmp/abc", 0), "");
+    assert_eq!(shorten_with("/tmp/abc", 0, "…"), "");
     assert_eq!(
-        shorten("/日本語ディレクトリ名テストテストテストテストテスト", 20),
+        shorten_with(
+            "/日本語ディレクトリ名テストテストテストテストテスト",
+            20,
+            "…"
+        ),
         "日本語ディレクトリ…"
     );
 }

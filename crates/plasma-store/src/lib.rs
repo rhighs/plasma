@@ -1062,15 +1062,6 @@ pub fn exists(dir: &Path) -> bool {
     s.join(INDEX_FILE).is_file() || s.join(META_FILE).is_file() || s.join(SESSIONS_DIR).is_dir()
 }
 
-pub fn aggregate_path(dir: &Path, aggregate_id: &str) -> PathBuf {
-    let store_dir = dir.join(STORE_DIR);
-    if is_meta_aggregate(aggregate_id) {
-        store_dir.join(META_FILE)
-    } else {
-        session_file_path(&store_dir, aggregate_id)
-    }
-}
-
 fn is_meta_aggregate(agg: &str) -> bool {
     agg == "settings:model" || agg.starts_with("project:")
 }

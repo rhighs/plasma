@@ -107,7 +107,7 @@ fn sessions_sharing_event_and_message_ids_are_read_whole_in_either_order() -> R 
         ])?;
     }
     drop(store);
-    let path = plasma_store::aggregate_path(dir.path(), "b");
+    let path = dir.path().join("store/sessions/b.jsonl");
     let text = std::fs::read_to_string(&path)?;
     std::fs::write(&path, text.replace("-b\"", "-a\""))?;
 
@@ -137,7 +137,7 @@ fn append_after_a_crashed_write_keeps_stream_seqs_unique() -> R {
     s1.append(vec![created("e1", "a")])?;
     let s2 = Store::open(dir.path())?;
 
-    let path = plasma_store::aggregate_path(dir.path(), "a");
+    let path = dir.path().join("store/sessions/a.jsonl");
     let text = std::fs::read_to_string(&path)?;
     let mut orphan: Value = serde_json::from_str(text.lines().next().ok_or("no line")?)?;
     orphan["stream_seq"] = json!(2);
@@ -179,9 +179,9 @@ fn a_batch_that_fails_partway_leaves_nothing_and_can_be_retried() -> R {
     store.append(vec![created("e1", "a")])?;
     let reader = store.reader()?;
     let before = state(&reader)?;
-    let a_path = plasma_store::aggregate_path(dir.path(), "a");
+    let a_path = dir.path().join("store/sessions/a.jsonl");
     let a_len = std::fs::metadata(&a_path)?.len();
-    let blocker = plasma_store::aggregate_path(dir.path(), "b");
+    let blocker = dir.path().join("store/sessions/b.jsonl");
     std::fs::create_dir(&blocker)?;
 
     let batch = || {
@@ -1058,13 +1058,13 @@ fn only_an_unclean_write_makes_the_next_append_scan_the_sessions_folder() -> R {
     let mut store = Store::open(dir.path())?;
     let mut other = Store::open(dir.path())?;
     store.append(vec![created("e1", "a")])?;
-    let line = std::fs::read_to_string(plasma_store::aggregate_path(dir.path(), "a"))?;
+    let line = std::fs::read_to_string(dir.path().join("store/sessions/a.jsonl"))?;
     let mut orphan: Value = serde_json::from_str(&line)?;
     orphan["stream_seq"] = json!(10);
     orphan["id"] = json!("orphan");
     orphan["aggregate_id"] = json!("lost");
     std::fs::write(
-        plasma_store::aggregate_path(dir.path(), "lost"),
+        dir.path().join("store/sessions/lost.jsonl"),
         format!("{orphan}\n"),
     )?;
 
@@ -1194,7 +1194,7 @@ fn a_damaged_session_is_skipped_and_its_file_is_left_alone() -> R {
         store.append(vec![created("e1", "s1"), created("e2", "s2")])?;
         let before = Reader::open_read_only(dir.path())?;
         drop(store);
-        let path = plasma_store::aggregate_path(dir.path(), "s1");
+        let path = dir.path().join("store/sessions/s1.jsonl");
         append_raw(&path, bad)?;
         let bytes = std::fs::read(&path)?;
 

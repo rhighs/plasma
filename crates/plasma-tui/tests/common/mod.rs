@@ -9,7 +9,10 @@ use plasma_protocol::{
     LocationRef, MessageTime, ModelRef, ReasoningTime, SessionInfo, SessionMessage, SessionTime,
     TaskInfo, TaskStatus, TaskTime, TokenCache, TokenUsage, ToolContent, ToolState,
 };
-use plasma_tui_core::{AppState, Msg, update};
+use plasma_tui::theme::Theme;
+use plasma_tui::transcript::Renderer;
+use plasma_tui_core::{AppState, Msg, Requests, update};
+use ratatui::text::Line;
 use serde_json::{Value, json};
 
 pub fn connect(state: &mut AppState) {
@@ -359,4 +362,39 @@ pub fn tool_event(id: &str, event_type: &str, created: f64) -> Event {
             "executed": true
         }),
     )
+}
+
+pub fn panel_lines(
+    panel: &plasma_tui::agents::AgentPanel,
+    focus: Option<usize>,
+    scroll: Option<usize>,
+    budget: u16,
+    now: f64,
+    width: u16,
+    theme: Theme,
+) -> Vec<Line<'static>> {
+    let shown = plasma_tui::agents::window(panel, focus, scroll, budget, width);
+    plasma_tui::agents::panel_lines_in(panel, focus, shown, budget, now, width, theme)
+}
+
+pub fn request_zone(
+    requests: &Requests,
+    scope: &[String],
+    width: u16,
+    theme: Theme,
+) -> Vec<Line<'static>> {
+    let rows = usize::from(plasma_tui::layout::REQUEST_ROWS);
+    plasma_tui::overlays::request_zone_in(requests, scope, width, rows, theme)
+}
+
+pub fn toggle_expand_all(
+    renderer: &mut Renderer,
+    state: &mut AppState,
+    now: f64,
+    width: u16,
+    height: usize,
+) {
+    plasma_tui::runtime::refold_with_banner(renderer, state, now, width, height, 0, |renderer| {
+        renderer.set_expand_all(!renderer.expand_all());
+    });
 }

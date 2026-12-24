@@ -1,6 +1,6 @@
 mod common;
 
-use plasma_tui::runtime::{draw_wait, orb_time, tick_period, tick_redraws, welcome_tick_for};
+use plasma_tui::runtime::{draw_wait, orb_time, tick_period_for, tick_redraws, welcome_tick_for};
 use plasma_tui_core::{Msg, update};
 use std::time::Duration;
 
@@ -38,11 +38,11 @@ fn an_idle_connected_client_schedules_no_render() -> Result<(), serde_json::Erro
     };
     update(&mut state, Msg::Tick { now: 2_000.0 });
     assert!(!tick_redraws(&state), "an idle session must not repaint");
-    assert!(tick_period(false) >= Duration::from_millis(250));
+    assert!(tick_period_for(false, false) >= Duration::from_millis(250));
 
     update(&mut state, status("status")?);
     assert!(tick_redraws(&state), "a running turn repaints its clock");
-    assert_eq!(tick_period(true), Duration::from_millis(33));
+    assert_eq!(tick_period_for(true, false), Duration::from_millis(33));
 
     update(&mut state, status("idle")?);
     update(&mut state, Msg::Tick { now: 2_300.0 });
@@ -131,7 +131,7 @@ fn with_motion_off_a_running_turn_changes_only_its_clock() -> Result<(), &'stati
                         .into_iter()
                         .collect(),
                     Renderer::new(theme).render_item(Item::Block(block), now, 96),
-                    agents::panel_lines(&panel, None, None, 10, now, 96, theme),
+                    common::panel_lines(&panel, None, None, 10, now, 96, theme),
                 ]
             };
             let still = rows(false, 21_000.0);

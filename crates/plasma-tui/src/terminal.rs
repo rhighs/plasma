@@ -49,7 +49,6 @@ pub const HISTORY_MOUSE_ON: &str = "\x1b[?1000h\x1b[?1006h";
 pub const HISTORY_MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1000l";
 pub const CURSOR_ON: &str = "\x1b[?25h";
 pub const CURSOR_OFF: &str = "\x1b[?25l";
-pub const CLEAR_ALL: &str = "\x1b[2J\x1b[H\x1b[3J";
 pub const TITLE_PUSH: &str = "\x1b[22;0t";
 pub const TITLE_POP: &str = "\x1b[23;0t";
 pub const OSC52_PREFIX: &str = "\x1b]52;c;";
@@ -196,10 +195,6 @@ pub fn supports_sync_update(get: &impl Fn(&str) -> Option<String>) -> bool {
     !(matches!(term_lower.as_str(), "dumb" | "linux" | "vt")
         || is_dec_vt(&term_lower)
         || term_lower.starts_with("screen"))
-}
-
-pub fn should_probe_keyboard(get: &impl Fn(&str) -> Option<String>) -> bool {
-    should_probe_keyboard_with(get, || "", false)
 }
 
 pub fn should_probe_keyboard_with(
@@ -443,10 +438,6 @@ fn record_live_top_end(end: u16) {
 
 pub fn stop_requested() -> bool {
     STOP.load(Ordering::Relaxed)
-}
-
-pub fn restore_sequence(setup: Setup, viewport_top: Option<u16>, inserted: u16) -> String {
-    restore_sequence_with_welcome(setup, viewport_top, inserted, 0)
 }
 
 pub fn restore_sequence_with_welcome(
@@ -1444,7 +1435,7 @@ impl Drop for TerminalSession {
 mod tests {
     #[cfg(unix)]
     use super::bounded_command_stdout;
-    use super::{should_probe_keyboard, tmux_fallback, tmux_session_command};
+    use super::{should_probe_keyboard_with, tmux_fallback, tmux_session_command};
     use std::collections::HashMap;
     #[cfg(unix)]
     use std::time::{Duration, Instant};
@@ -1489,7 +1480,11 @@ mod tests {
     fn should_probe_keyboard_skips_unsupported_and_keeps_modern_terminals() {
         let check = |pairs: &[(&str, &str)]| {
             let map: HashMap<&str, &str> = pairs.iter().copied().collect();
-            should_probe_keyboard(&|key| map.get(key).map(|value| (*value).to_string()))
+            should_probe_keyboard_with(
+                &|key| map.get(key).map(|value| (*value).to_string()),
+                || "",
+                false,
+            )
         };
 
         assert!(!check(&[

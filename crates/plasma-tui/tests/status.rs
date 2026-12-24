@@ -135,7 +135,7 @@ fn status_line_normalizes_newlines_and_tabs_without_joining_words() {
         focused: true,
         ..StatusInput::default()
     };
-    let segments = layout::status_segments(&input);
+    let segments = layout::fitted_segments(&input, u16::MAX, Theme::default());
     let model = segments
         .iter()
         .find(|s| s.kind == SegmentKind::Model)

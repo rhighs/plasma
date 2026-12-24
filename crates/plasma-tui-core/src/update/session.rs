@@ -395,16 +395,13 @@ pub(super) fn cancel_form(state: &mut AppState, form_id: &str) -> Vec<Effect> {
 }
 
 pub(super) fn settle_form(state: &mut AppState, form_id: &str, cancelled: bool, now: f64) {
-    if let Some(form) = state.requests.resolve_form(form_id) {
-        state.requests.reset_scroll();
-        if cancelled || !crate::is_question(&form) {
-            let verb = if cancelled { "cancelled" } else { "answered" };
-            state.transcript.append_notice(
-                &form.session_id,
-                now,
-                &format!("{verb} {}", form.title),
-            );
-        }
+    if let Some(form) = state.requests.resolve_form(form_id)
+        && (cancelled || !crate::is_question(&form))
+    {
+        let verb = if cancelled { "cancelled" } else { "answered" };
+        state
+            .transcript
+            .append_notice(&form.session_id, now, &format!("{verb} {}", form.title));
     }
 }
 

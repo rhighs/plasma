@@ -757,10 +757,6 @@ fn line_spans(
     (spans, cursor_span)
 }
 
-pub fn popup_lines(popup: &Popup, width: u16, theme: Theme) -> Vec<Line<'static>> {
-    popup_lines_in(popup, width, POPUP_ROWS, theme)
-}
-
 pub fn popup_lines_in(
     popup: &Popup,
     width: u16,

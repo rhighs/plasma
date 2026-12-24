@@ -529,7 +529,7 @@ async fn a_session_tree_list_does_not_open_the_log_of_a_session_with_tasks() -> 
     drop(store);
 
     let k = Kernel::open(&db, cfg(&dir))?;
-    let log = plasma_store::aggregate_path(&db, "parent");
+    let log = db.join("store/sessions/parent.jsonl");
     std::fs::remove_file(&log)?;
     std::fs::create_dir(&log)?;
 
@@ -578,7 +578,7 @@ async fn sessions_damaged_in_place_do_not_stop_the_kernel_from_opening() -> Test
     drop(store);
     let mut files = Vec::new();
     for (sid, ..) in &damaged {
-        let path = plasma_store::aggregate_path(&db, sid);
+        let path = db.join(format!("store/sessions/{sid}.jsonl"));
         let mut bytes = std::fs::read(&path)?;
         bytes[0] = b'#';
         std::fs::write(&path, &bytes)?;
@@ -608,7 +608,7 @@ async fn kernel_open_does_not_probe_the_lock_of_an_idle_session() -> Test {
     let mut store = Store::open(&db)?;
     store.append(seed_session("idle", &dir))?;
     drop(store);
-    let lock = plasma_store::aggregate_path(&db, "idle").with_extension("lock");
+    let lock = db.join("store/sessions/idle.lock");
     assert!(
         std::process::Command::new("mkfifo")
             .arg(&lock)

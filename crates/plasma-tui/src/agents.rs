@@ -443,19 +443,6 @@ pub fn window(
     }
 }
 
-pub fn panel_lines(
-    panel: &AgentPanel,
-    focus: Option<usize>,
-    scroll: Option<usize>,
-    budget: u16,
-    now: f64,
-    width: u16,
-    theme: Theme,
-) -> Vec<Line<'static>> {
-    let shown = window(panel, focus, scroll, budget, width);
-    panel_lines_in(panel, focus, shown, budget, now, width, theme)
-}
-
 pub fn panel_lines_in(
     panel: &AgentPanel,
     focus: Option<usize>,

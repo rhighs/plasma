@@ -176,23 +176,6 @@ impl Runner {
         )
     }
 
-    pub fn create_for(
-        context: Option<&str>,
-        image: Option<&str>,
-        network: &str,
-        id: &str,
-    ) -> Result<Self, String> {
-        Self::create_inner(
-            context,
-            image,
-            network,
-            Some(id),
-            |_| ContainerLimits::default(),
-            |_| Ok(()),
-            |_| {},
-        )
-    }
-
     pub fn create_for_with_options(
         context: Option<&str>,
         image: Option<&str>,

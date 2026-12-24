@@ -3082,10 +3082,6 @@ pub fn draw_wait(since_draw: Duration) -> Duration {
     DRAW_GAP.saturating_sub(since_draw)
 }
 
-pub fn tick_period(redraws: bool) -> Duration {
-    tick_period_for(redraws, false)
-}
-
 pub fn tick_period_for(redraws: bool, remote: bool) -> Duration {
     if !redraws {
         IDLE_TICK
@@ -3336,19 +3332,7 @@ pub fn output_grew(prev: (u16, u64, usize), cur: (u16, u64, usize)) -> bool {
     (prev.0, prev.1) == (cur.0, cur.1) && cur.2 > prev.2
 }
 
-pub fn toggle_expand_all(
-    renderer: &mut Renderer,
-    state: &mut AppState,
-    now: f64,
-    width: u16,
-    height: usize,
-) {
-    refold_with_banner(renderer, state, now, width, height, 0, |renderer| {
-        renderer.set_expand_all(!renderer.expand_all());
-    });
-}
-
-fn refold_with_banner(
+pub fn refold_with_banner(
     renderer: &mut Renderer,
     state: &mut AppState,
     now: f64,
@@ -3986,7 +3970,7 @@ mod runtime_tests {
             );
         }
 
-        assert_eq!(transcript::newest_child(&state).as_deref(), Some("other"));
+        assert_eq!(transcript::active_child(&state).as_deref(), Some("other"));
         let view = View::default();
         let enter = enter_action(&state, &view)?;
         assert_eq!(enter, Action::OverlayAccept);
@@ -4055,7 +4039,9 @@ mod runtime_tests {
         assert!(matches!(&view.agent_focus, Some(AgentFocus::Task(id)) if id == &task_only.id));
         assert_eq!(view.agent_index(&panel), Some(3));
         assert_eq!(view.agent_open_target(&state, &enter), Some(None));
-        let lines = agents::panel_lines(&panel, view.agent_index(&panel), None, 10, 3.0, 80, theme);
+        let focus = view.agent_index(&panel);
+        let shown = agents::window(&panel, focus, None, 10, 80);
+        let lines = agents::panel_lines_in(&panel, focus, shown, 10, 3.0, 80, theme);
         assert!(
             !lines
                 .iter()
@@ -4079,7 +4065,7 @@ mod runtime_tests {
             completed.time.updated = 4.0;
             state.tasks.apply_task(&completed);
 
-            assert_eq!(transcript::newest_child(&state).as_deref(), Some("other"));
+            assert_eq!(transcript::active_child(&state).as_deref(), Some("other"));
             assert_eq!(
                 view.agent_open_target(&state, &enter_action(&state, &view)?),
                 Some(None)
@@ -4088,7 +4074,8 @@ mod runtime_tests {
             let panel = agents::panel(&state);
             let index = view.agent_index(&panel);
             assert_eq!(index, None);
-            assert!(!agents::panel_lines(&panel, index, None, 10, 4.0, 80, theme).is_empty());
+            let shown = agents::window(&panel, index, None, 10, 80);
+            assert!(!agents::panel_lines_in(&panel, index, shown, 10, 4.0, 80, theme).is_empty());
             assert_eq!(
                 view.agent_open_target(&state, &enter_action(&state, &view)?),
                 Some(None)

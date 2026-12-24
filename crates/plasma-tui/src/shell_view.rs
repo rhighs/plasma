@@ -471,10 +471,6 @@ fn build_body_rows(
     rows
 }
 
-pub fn footer_line(running: bool, following: bool, width: u16, theme: Theme) -> Line<'static> {
-    footer_line_for(running, running, following, width, theme)
-}
-
 pub fn footer_line_for(
     is_live: bool,
     can_stop: bool,

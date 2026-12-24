@@ -26,16 +26,6 @@ pub fn welcome_visible(state: &AppState) -> bool {
     !state.home_visible() && state.overlays.is_empty()
 }
 
-pub fn welcome_lines(
-    state: &AppState,
-    version: &str,
-    now: f64,
-    width: u16,
-    theme: Theme,
-) -> Vec<Line<'static>> {
-    welcome_lines_in(state, version, now, width, u16::MAX, theme)
-}
-
 pub fn welcome_lines_in(
     state: &AppState,
     version: &str,

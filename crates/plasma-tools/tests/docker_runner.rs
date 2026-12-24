@@ -1,4 +1,4 @@
-use plasma_tools::docker::Runner;
+use plasma_tools::docker::{ContainerLimits, Runner};
 use std::process::Command;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -47,7 +47,14 @@ fn local_lifecycle_and_record_binding() -> Result {
     ]))?;
     assert!(endpoint.starts_with("unix:///"));
     for network in ["none", "default"] {
-        let r = Runner::create_for(Some(&context), image.as_deref(), network, "lifecycle-test")?;
+        let r = Runner::create_for_with_options(
+            Some(&context),
+            image.as_deref(),
+            network,
+            "lifecycle-test",
+            |_| ContainerLimits::default(),
+            |_| {},
+        )?;
         let verify = || -> Result {
             r.validate_for("lifecycle-test")?;
             assert!(r.validate_for("other-record").is_err());

@@ -51,11 +51,15 @@ fn status_bar_renders_pressure_colored_system_stats_across_all_tiers_and_widths(
         (warning, TextRole::FeedbackWarning),
         (critical, TextRole::FeedbackError),
     ] {
-        let segs = layout::status_segments(&StatusInput {
-            model: Some("openai/gpt-5.4"),
-            system_stats: Some(stats),
-            ..StatusInput::default()
-        });
+        let segs = layout::fitted_segments(
+            &StatusInput {
+                model: Some("openai/gpt-5.4"),
+                system_stats: Some(stats),
+                ..StatusInput::default()
+            },
+            u16::MAX,
+            Theme::default(),
+        );
         for kind in [
             SegmentKind::SystemCpu,
             SegmentKind::SystemRam,
@@ -247,11 +251,15 @@ fn status_bar_renders_governor_usage_and_queued_commands_across_all_tiers()
         ..Default::default()
     };
     assert!(
-        !layout::status_segments(&StatusInput {
-            model: Some("openai/gpt-5.4"),
-            resources: Some(&disabled),
-            ..StatusInput::default()
-        })
+        !layout::fitted_segments(
+            &StatusInput {
+                model: Some("openai/gpt-5.4"),
+                resources: Some(&disabled),
+                ..StatusInput::default()
+            },
+            u16::MAX,
+            Theme::default()
+        )
         .iter()
         .any(|s| {
             matches!(

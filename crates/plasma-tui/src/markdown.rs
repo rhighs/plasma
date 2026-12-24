@@ -240,19 +240,7 @@ impl Markdown {
         lines
     }
 
-    pub fn committed_prefix_rows(
-        &mut self,
-        block: &BlockId,
-        text: &str,
-        width: u16,
-        theme: Theme,
-    ) -> usize {
-        let text = clean_source(text);
-        let boundary = committed_boundary(&text);
-        self.prefix_rows(block, &text, boundary, width, theme)
-    }
-
-    pub(crate) fn prefix_rows(
+    pub fn prefix_rows(
         &mut self,
         block: &BlockId,
         text: &str,

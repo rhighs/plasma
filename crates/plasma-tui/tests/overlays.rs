@@ -1,9 +1,10 @@
 mod common;
 
 use common as fixture;
+use common::request_zone;
 use plasma_tui::keys::{Action, KeyMap, KeyState};
 use plasma_tui::layout;
-use plasma_tui::overlays::{OVERLAY_ROWS, request_zone, view};
+use plasma_tui::overlays::{OVERLAY_ROWS, view};
 use plasma_tui::runtime::{emission, key_context};
 use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
 use plasma_tui::transcript::Renderer;
@@ -177,7 +178,7 @@ fn a_long_overlay_scrolls_with_the_selection() -> Test {
 }
 
 #[test]
-fn the_request_zone_scrolls_and_counts_only_answerable_requests() {
+fn the_request_zone_counts_only_answerable_requests() {
     let scope = ["ses_1".to_string()];
     let mut requests = plasma_tui_core::Requests::default();
     requests.queue_form(fixture::form("frm_1", "Release name", "name"));
@@ -196,11 +197,6 @@ fn the_request_zone_scrolls_and_counts_only_answerable_requests() {
     let rendered = text(&before);
     assert!(rendered.contains("1 more waiting"), "{rendered}");
     assert!(!rendered.contains("Second form"), "{rendered}");
-    requests.scroll_by(1, 10);
-    assert_eq!(
-        requests.forms().first().map(|r| r.id.as_str()),
-        Some("frm_1")
-    );
 }
 
 #[test]

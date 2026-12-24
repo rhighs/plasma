@@ -45,12 +45,13 @@ fn questions_survive_the_real_composer_height_and_selection_changes()
                             }))?],
                         },
                     );
-                    let rows = layout::viewport_layout(
+                    let rows = layout::viewport_with_pending(
                         Rect::new(0, 0, width, height),
                         u16::try_from(dialog_rows(height))?,
                         0,
                         false,
                         3,
+                        0,
                     )
                     .prompt
                     .height;

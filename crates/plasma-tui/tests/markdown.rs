@@ -734,7 +734,7 @@ fn committed_boundary_and_prefix_rows_stay_immutable_as_streaming_extends() {
     let b1 = plasma_tui::markdown::committed_boundary(step1);
     assert!(b1 > 0 && &step1[..b1] == "First paragraph here.\n\n");
     let lines1 = md.render(&id, step1, false, 80, theme, true);
-    let prefix1 = md.committed_prefix_rows(&id, step1, 80, theme);
+    let prefix1 = md.prefix_rows(&id, step1, b1, 80, theme);
     assert!(prefix1 > 0 && prefix1 < lines1.len());
 
     let step2 = "First paragraph here.\n\nSecond paragraph starts and grows.\n\nThird begins";

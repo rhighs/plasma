@@ -246,7 +246,7 @@ fn the_popup_window_follows_the_selection_and_stays_short() -> Test {
     let last =
         state.catalog.commands.items.len() + plasma_tui_core::commands::discoverable().count() - 1;
     let mut popup = composer::popup(&state, last).ok_or("a slash popup opens")?;
-    let lines = composer::popup_lines(&popup, 60, theme());
+    let lines = composer::popup_lines_in(&popup, 60, POPUP_ROWS, theme());
     assert_eq!(lines.len(), POPUP_ROWS);
     let first = &popup.items[last + 1 - POPUP_ROWS].label;
     assert!(line_text(&lines[0]).contains(first.as_str()));
@@ -265,7 +265,7 @@ fn popup_labels_and_details_from_the_server_are_sanitised_onto_one_line() -> Tes
     update(&mut state, Msg::CommandsLoaded(vec![command]));
     state.composer.set_draft("/dep");
     let popup = composer::popup(&state, 0).ok_or("a slash popup opens")?;
-    let text = line_text(&composer::popup_lines(&popup, 80, theme())[0]);
+    let text = line_text(&composer::popup_lines_in(&popup, 80, POPUP_ROWS, theme())[0]);
     assert!(text.contains("deploygnp.exe"), "{text:?}");
     assert!(text.contains("ships it rm -rf / hidden"), "{text:?}");
     Ok(())
@@ -474,7 +474,7 @@ fn slash_rows_show_the_goal_state() -> Test {
     );
     let mono = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
     assert!(
-        composer::popup_lines(&popup, 90, mono)
+        composer::popup_lines_in(&popup, 90, POPUP_ROWS, mono)
             .iter()
             .any(|row| line_text(row).contains("/goal off"))
     );

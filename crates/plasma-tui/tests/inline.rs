@@ -2,7 +2,7 @@ mod common;
 
 use plasma_tui::agents;
 use plasma_tui::layout::{
-    self, StatusInput, fitted_segments, inline_height, measure, viewport_layout,
+    self, StatusInput, fitted_segments, inline_height, measure, viewport_with_pending,
 };
 use plasma_tui::runtime::{OverlayView, Screen, render_screen};
 use plasma_tui::terminal;
@@ -65,35 +65,32 @@ fn setup_turns_capabilities_on_and_restore_turns_them_off() {
     );
     assert!(full.restore().contains(terminal::MOUSE_OFF));
     assert!(full.restore().ends_with(terminal::ALT_SCREEN_OFF));
-
-    let clear = terminal::CLEAR_ALL;
-    assert!(clear.find("\x1b[2J") < clear.find("\x1b[3J"));
 }
 
 #[test]
 fn every_restore_erases_the_inline_viewport_first() {
     let inline = terminal::Setup::new(false);
-    let seq = terminal::restore_sequence(inline, Some(17), 0);
+    let seq = terminal::restore_sequence_with_welcome(inline, Some(17), 0, 0);
     assert!(seq.starts_with("\x1b[18;1H\x1b[J"), "{seq:?}");
     assert!(seq.ends_with(&inline.restore()));
     assert_eq!(
-        terminal::restore_sequence(inline, None, 4),
+        terminal::restore_sequence_with_welcome(inline, None, 4, 0),
         inline.restore()
     );
-    let seq = terminal::restore_sequence(inline, Some(17), 4);
+    let seq = terminal::restore_sequence_with_welcome(inline, Some(17), 4, 0);
     assert!(seq.starts_with("\x1b[14;1H\x1b[J"), "{seq:?}");
-    let seq = terminal::restore_sequence(inline, Some(3), 40);
+    let seq = terminal::restore_sequence_with_welcome(inline, Some(3), 40, 0);
     assert!(seq.starts_with("\x1b[1;1H\x1b[J"), "{seq:?}");
     let full = inline.with_fullscreen(true);
     assert_eq!(
-        terminal::restore_sequence(full, Some(17), 4),
+        terminal::restore_sequence_with_welcome(full, Some(17), 4, 0),
         full.restore()
     );
 }
 
 #[test]
 fn the_agents_panel_uses_its_requested_rows_when_the_terminal_has_room() {
-    let view = viewport_layout(Rect::new(0, 0, 80, 40), 1, 0, false, 20);
+    let view = viewport_with_pending(Rect::new(0, 0, 80, 40), 1, 0, false, 20, 0);
     assert_eq!(view.agents.height, 20);
 }
 
@@ -102,7 +99,7 @@ fn the_viewport_is_bounded_and_its_stack_never_overlaps() {
     assert_eq!(inline_height(8), 6);
     assert_eq!(inline_height(100), 22);
     let area = Rect::new(0, 0, 80, 24);
-    let v = viewport_layout(area, 1, 3, true, 2);
+    let v = viewport_with_pending(area, 1, 3, true, 2, 0);
     assert_eq!(v.status, Rect::new(0, 23, 80, 1));
     assert_eq!(v.agents, Rect::new(0, 21, 80, 2));
     assert_eq!(v.tail, Rect::new(0, 0, 80, 12));
@@ -111,10 +108,13 @@ fn the_viewport_is_bounded_and_its_stack_never_overlaps() {
         v.tail, v.request, v.live, v.rule, v.prompt, v.bottom, v.agents, v.status,
     ];
     assert!(stack.windows(2).all(|w| w[0].bottom() <= w[1].top()));
-    assert_eq!(viewport_layout(area, 1, 0, false, 0).live.height, 0);
+    assert_eq!(
+        viewport_with_pending(area, 1, 0, false, 0, 0).live.height,
+        0
+    );
 
     let tiny = Rect::new(0, 0, 40, 5);
-    let v = viewport_layout(tiny, 3, 6, true, 0);
+    let v = viewport_with_pending(tiny, 3, 6, true, 0, 0);
     assert!(v.status.bottom() <= tiny.bottom());
     assert!(v.tail.top() >= tiny.top());
 }
@@ -128,7 +128,7 @@ fn live_layout_reserves_transcript_space_and_clips_chrome() {
                     for request in [0, 3, u16::MAX] {
                         for live in [false, true] {
                             let area = Rect::new(7, 11, width, height);
-                            let v = viewport_layout(area, prompt, request, live, agents);
+                            let v = viewport_with_pending(area, prompt, request, live, agents, 0);
                             let stack = [
                                 v.tail, v.request, v.live, v.rule, v.prompt, v.bottom, v.agents,
                                 v.status,
@@ -717,7 +717,7 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
                 "w={width} working spinner at col 1 and text at col 3: {work_text:?}"
             );
 
-            let unfocused = agents::panel_lines(&panel, None, None, 10, 2_000.0, width, t);
+            let unfocused = common::panel_lines(&panel, None, None, 10, 2_000.0, width, t);
             let unfocused_rows: Vec<String> = unfocused.iter().map(text).collect();
             for row in &unfocused_rows {
                 assert!(
@@ -736,7 +736,7 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
                 unfocused_rows[2]
             );
 
-            let focused = agents::panel_lines(&panel, Some(1), None, 10, 2_000.0, width, t);
+            let focused = common::panel_lines(&panel, Some(1), None, 10, 2_000.0, width, t);
             let focused_rows: Vec<String> = focused.iter().map(text).collect();
             for row in &focused_rows {
                 assert!(
@@ -808,7 +808,7 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
                 "w={width} working leaked raw tab: {work_text:?}"
             );
 
-            let focused = agents::panel_lines(&many, Some(1), None, 10, 2_000.0, width, t);
+            let focused = common::panel_lines(&many, Some(1), None, 10, 2_000.0, width, t);
             let rows: Vec<String> = focused.iter().map(text).collect();
             for row in &rows {
                 assert!(
@@ -871,7 +871,7 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
             current: false,
         }],
     };
-    let nl_rows: Vec<String> = agents::panel_lines(&nl_panel, None, None, 10, 2_000.0, 120, t)
+    let nl_rows: Vec<String> = common::panel_lines(&nl_panel, None, None, 10, 2_000.0, 120, t)
         .iter()
         .map(text)
         .collect();
@@ -1259,11 +1259,12 @@ fn working_strip_spinner_and_shimmer_sweep_plasma_hues_and_stay_bold_mono_withou
 fn tail_from_top_preserves_orb_top_and_wordmark_on_short_viewport() -> Test {
     let mut state = common::ready();
     state.home_on = false;
-    let welcome = plasma_tui::home::welcome_lines(
+    let welcome = plasma_tui::home::welcome_lines_in(
         &state,
         "0.1.0",
         1_790_000_000_000.0,
         80,
+        u16::MAX,
         Theme::new(ColorTier::TrueColor, GlyphTier::Blocks),
     );
     assert_eq!(welcome.len(), 7);
@@ -1332,11 +1333,11 @@ fn configured_panels_keep_the_focused_agent_and_composer_on_screen() -> Test {
             (inline, Viewport::Inline(inline)),
             (total, Viewport::Fullscreen),
         ] {
-            let budget = viewport_layout(Rect::new(0, 0, 80, height), 1, 0, true, wanted)
+            let budget = viewport_with_pending(Rect::new(0, 0, 80, height), 1, 0, true, wanted, 0)
                 .agents
                 .height;
             let lines =
-                agents::panel_lines(&panel, Some(10), Some(0), budget, 5_000.0, 80, theme());
+                common::panel_lines(&panel, Some(10), Some(0), budget, 5_000.0, 80, theme());
             assert_eq!(lines.len(), usize::from(budget));
             assert_eq!(
                 agents::window(&panel, Some(10), Some(0), budget, 80).len(),
