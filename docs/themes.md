@@ -19,7 +19,6 @@ Color communicates state rather than identity, with one practical exception: you
 | `Dim` | `#8f95a3` | gray | Secondary metadata and reasoning text (dim, not italic; `#5f6672` on light; dim in mono). |
 | `Faint` | `#6d7482` | gray | Separators, key hints, help text, and paths (at least 3:1 contrast on `#1e1e1e`, black, and white; dim in mono). |
 | `Running` | `#f0a842` | yellow | Active work (`#a35c00` on light). |
-| `ResumedRunning` | `#c2a4ff` | light magenta | Active resumed subagent tasks (`#6a3eab` on light). |
 | `Waiting` | `#7aa7ff` | light blue | Pending user input, timers, queued resource-governor shells, or connecting streams (`#2f62c9` on light; bold in mono). |
 | `Done` | `#5fd79a` | light green | Completed work (`#1a7f4b` on light). |
 | `Failed`, `Error` | `#f26d6d` | light red | Failures and context usage above 90% (`#c0362f` on light; bold in mono). |

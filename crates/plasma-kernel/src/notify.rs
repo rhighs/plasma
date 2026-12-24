@@ -623,7 +623,7 @@ pub(crate) fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
         let seen = notified(&log);
         let notes: Vec<Note> = task::fold(&log)
             .iter()
-            .filter(|t| t.done() && t.background && t.kind != "resumed")
+            .filter(|t| t.done() && t.background && t.kind != plasma_store::LEGACY_RESUMED_TASK)
             .map(|t| {
                 if t.kind == "shell" {
                     note_of(t)
@@ -956,8 +956,8 @@ mod tests {
             session_id: "ses_old".into(),
             agent: None,
             slug: None,
-            kind: "resumed".into(),
-            title: "resumed".into(),
+            kind: plasma_store::LEGACY_RESUMED_TASK.into(),
+            title: "old".into(),
             prompt: "carry on".into(),
             model: None,
             background: true,

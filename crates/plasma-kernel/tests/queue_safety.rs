@@ -869,13 +869,13 @@ async fn a_session_a_task_resumes_runs_its_carried_input_again_only_once() {
     let mut store = plasma_store::Store::open(&db).unwrap();
     store
         .append(vec![plasma_store::NewEvent {
-            id: "resumed-task".into(),
+            id: "open-task".into(),
             aggregate_id: parent.clone(),
             kind: kind::TASK_UPDATED.into(),
             version: 1,
             data: json!({"task": {
                 "id": "task-1", "parent_id": parent, "session_id": sid, "agent": "build",
-                "kind": "resumed", "title": "resumed", "prompt": "carry on", "model": null,
+                "kind": "agent", "title": "open", "prompt": "carry on", "model": null,
                 "background": true, "status": "running", "attempt": 1, "result": null,
                 "error": null, "created": 1, "updated": 1, "started": 1, "completed": null,
             }}),

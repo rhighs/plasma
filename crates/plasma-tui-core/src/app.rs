@@ -3,7 +3,7 @@ use crate::config::Config;
 use crate::overlay::Overlays;
 use crate::scroll::TranscriptScroll;
 use crate::session::Sessions;
-use crate::tasks::{TaskState, is_resumed_attachment};
+use crate::tasks::TaskState;
 use crate::transcript::{Block, Emission, Shape, Transcript};
 use plasma_protocol::{
     AgentInfo, CommandInfo, FileEntry, FormAnswer, FormField, FormInfo, FormOption, FormValue,
@@ -1180,22 +1180,14 @@ impl AppState {
         self.active_session.as_deref()
     }
 
-    pub(crate) fn resumed_parent(&self, session_id: &str) -> Option<&str> {
-        let hint = self
-            .sessions
-            .get(session_id)
-            .and_then(|summary| summary.resumed_parent_id.as_deref());
-        self.tasks.resumed_parent(session_id, hint)
-    }
-
     pub fn task_parent(&self, session_id: &str) -> Option<&str> {
-        self.resumed_parent(session_id)
-            .or_else(|| self.sessions.get(session_id)?.parent_id.as_deref())
+        self.sessions
+            .get(session_id)
+            .and_then(|summary| summary.parent_id.as_deref())
             .or_else(|| {
                 self.tasks.tasks().find_map(|task| {
-                    (task.session_id.as_deref() == Some(session_id)
-                        && task.kind.as_deref() != Some("resumed"))
-                    .then_some(task.parent_id.as_str())
+                    (task.session_id.as_deref() == Some(session_id))
+                        .then_some(task.parent_id.as_str())
                 })
             })
     }
@@ -1337,19 +1329,9 @@ impl AppState {
                     .or_default()
                     .push(summary.id.as_str());
             }
-            if let Some(hint) = summary.resumed_parent_id.as_deref()
-                && let Some(parent) = self.tasks.resumed_parent(&summary.id, Some(hint))
-            {
-                children
-                    .entry(parent)
-                    .or_default()
-                    .push(summary.id.as_str());
-            }
         }
         for task in self.tasks.tasks() {
-            if (task.kind.as_deref() != Some("resumed") || is_resumed_attachment(task))
-                && let Some(child) = task.session_id.as_deref()
-            {
+            if let Some(child) = task.session_id.as_deref() {
                 children
                     .entry(task.parent_id.as_str())
                     .or_default()

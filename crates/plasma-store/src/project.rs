@@ -132,7 +132,8 @@ impl SessionTracker {
                     .get("background")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                let notifiable = task.get("kind").and_then(Value::as_str) != Some("resumed");
+                let notifiable =
+                    task.get("kind").and_then(Value::as_str) != Some(crate::LEGACY_RESUMED_TASK);
                 let attempt = task
                     .get("attempt")
                     .and_then(Value::as_u64)

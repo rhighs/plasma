@@ -23,6 +23,8 @@ pub mod kind {
     pub const SESSION_COMPACTED: &str = "session.compacted";
 }
 
+pub const LEGACY_RESUMED_TASK: &str = "resumed";
+
 const STORE_DIR: &str = "store";
 const SESSIONS_DIR: &str = "sessions";
 const INDEX_FILE: &str = "index.json";
@@ -2160,7 +2162,7 @@ mod tests {
             aggregate_seq: 1,
             kind: "task.updated".into(),
             version: 1,
-            data: json!({ "task": { "id": "t1", "kind": "resumed" } }),
+            data: json!({ "task": { "id": "t1", "kind": "agent" } }),
             created: 101,
         })?;
         state.push_event(Event {

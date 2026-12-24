@@ -43,7 +43,6 @@ pub struct TaskState {
     tasks: BTreeMap<String, TaskInfo>,
     task_events: BTreeSet<String>,
     task_missed: BTreeSet<String>,
-    detached: BTreeMap<String, BTreeSet<String>>,
     pub(crate) task_refresh_seen: BTreeSet<String>,
     usage: BTreeMap<String, SessionUsage>,
     step_usage: BTreeMap<String, StepUsage>,
@@ -93,10 +92,6 @@ fn merge_task_usage(
     Some(incoming)
 }
 
-pub(crate) fn is_resumed_attachment(task: &TaskInfo) -> bool {
-    task.kind.as_deref() == Some("resumed") && !task.status.is_terminal()
-}
-
 impl TaskState {
     pub fn task(&self, task_id: &str) -> Option<&TaskInfo> {
         self.tasks.get(task_id)
@@ -104,64 +99,6 @@ impl TaskState {
 
     pub fn tasks(&self) -> impl Iterator<Item = &TaskInfo> {
         self.tasks.values()
-    }
-
-    pub(crate) fn resumed_task(&self, session_id: &str) -> Option<&TaskInfo> {
-        self.tasks()
-            .filter(|task| {
-                task.session_id.as_deref() == Some(session_id) && is_resumed_attachment(task)
-            })
-            .max_by(|a, b| {
-                a.time
-                    .updated
-                    .total_cmp(&b.time.updated)
-                    .then_with(|| a.id.cmp(&b.id))
-            })
-    }
-
-    pub(crate) fn resumed_parent<'a>(
-        &'a self,
-        session_id: &str,
-        hint: Option<&'a str>,
-    ) -> Option<&'a str> {
-        if let Some(task) = self.resumed_task(session_id) {
-            return Some(&task.parent_id);
-        }
-        self.attachment_hint(session_id, hint)
-    }
-
-    pub(crate) fn attachment_hint<'a>(
-        &self,
-        child: &str,
-        hint: Option<&'a str>,
-    ) -> Option<&'a str> {
-        hint.filter(|parent| {
-            !self
-                .detached
-                .get(*parent)
-                .is_some_and(|ids| ids.contains(child))
-        })
-    }
-
-    pub(crate) fn reconcile_attachment(&mut self, parent: &str, child: &str) {
-        let attached = self.tasks().any(|task| {
-            task.parent_id == parent
-                && task.session_id.as_deref() == Some(child)
-                && is_resumed_attachment(task)
-        });
-        if attached {
-            if let Some(ids) = self.detached.get_mut(parent) {
-                ids.remove(child);
-                if ids.is_empty() {
-                    self.detached.remove(parent);
-                }
-            }
-        } else {
-            self.detached
-                .entry(parent.to_owned())
-                .or_default()
-                .insert(child.to_owned());
-        }
     }
 
     pub fn usage(&self, session_id: &str) -> Option<&SessionUsage> {
@@ -327,11 +264,6 @@ impl TaskState {
             } else {
                 self.task_events.remove(&id);
                 self.task_missed.remove(&id);
-                if task.kind.as_deref() == Some("resumed")
-                    && let Some(child) = task.session_id.as_deref()
-                {
-                    self.reconcile_attachment(session_id, child);
-                }
             }
         }
         self.step_usage.retain(|session_id, _| {

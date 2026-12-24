@@ -89,12 +89,9 @@ impl AppState {
         {
             return false;
         }
-        self.sessions
-            .iter()
-            .any(|s| s.parent_id.is_none() && self.resumed_parent(&s.id).is_none())
+        self.sessions.iter().any(|s| s.parent_id.is_none())
             || self.tasks.tasks().any(|t| {
                 matches!(t.status, TaskStatus::Running | TaskStatus::Waiting)
-                    && t.kind.as_deref() != Some("resumed")
                     && t.session_id.is_some()
             })
     }
@@ -103,9 +100,7 @@ impl AppState {
         if !self.home_visible() {
             return false;
         }
-        let is_root = |s: &crate::session::SessionSummary| {
-            s.parent_id.is_none() && self.resumed_parent(&s.id).is_none()
-        };
+        let is_root = |s: &crate::session::SessionSummary| s.parent_id.is_none();
         self.sessions.iter().any(|s| {
             if is_root(s) {
                 self.sessions.is_running(&s.id) || self.requests.pending_for(&s.id) > 0
@@ -116,10 +111,10 @@ impl AppState {
                     .is_some_and(is_root)
                     && self.requests.pending_for(&s.id) > 0
             }
-        }) || self.tasks.tasks().any(|t| {
-            matches!(t.status, TaskStatus::Running | TaskStatus::Waiting)
-                && t.kind.as_deref() != Some("resumed")
-        })
+        }) || self
+            .tasks
+            .tasks()
+            .any(|t| matches!(t.status, TaskStatus::Running | TaskStatus::Waiting))
     }
 }
 
@@ -150,7 +145,7 @@ fn running_sessions(state: &AppState, now: f64) -> ((Vec<Item>, usize), Vec<Stri
     }
     let mut found: Vec<(bool, f64, Item)> = Vec::new();
     for s in summaries {
-        if s.parent_id.is_some() || state.resumed_parent(&s.id).is_some() {
+        if s.parent_id.is_some() {
             continue;
         }
         let asking = state.requests.pending_for(&s.id)
@@ -205,10 +200,7 @@ fn running_tasks(state: &AppState, now: f64) -> (Vec<Item>, usize) {
     let mut tasks: Vec<_> = state
         .tasks
         .tasks()
-        .filter(|t| {
-            matches!(t.status, TaskStatus::Running | TaskStatus::Waiting)
-                && t.kind.as_deref() != Some("resumed")
-        })
+        .filter(|t| matches!(t.status, TaskStatus::Running | TaskStatus::Waiting))
         .collect();
     tasks.sort_by(|a, b| {
         b.time
@@ -244,11 +236,7 @@ fn recent(state: &AppState, now: f64, here: Option<&str>, running: &[String]) ->
         .sessions
         .summaries()
         .into_iter()
-        .filter(|s| {
-            s.parent_id.is_none()
-                && state.resumed_parent(&s.id).is_none()
-                && !running.contains(&s.id)
-        })
+        .filter(|s| s.parent_id.is_none() && !running.contains(&s.id))
         .collect();
     found.sort_by(|a, b| {
         let a_here = a.directory.as_deref() == here;

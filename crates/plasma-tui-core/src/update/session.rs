@@ -185,25 +185,6 @@ pub(super) fn tasks_loaded(
     if !state.sessions.loading() || !crate::overlay::agent_rows(state).is_empty() {
         settle(state, Overlay::Agents);
     }
-    let attachments: HashSet<_> = state
-        .sessions
-        .summaries()
-        .into_iter()
-        .filter(|summary| summary.resumed_parent_id.as_deref() == Some(session_id.as_str()))
-        .map(|summary| summary.id.clone())
-        .chain(
-            state
-                .tasks
-                .tasks()
-                .filter(|task| {
-                    task.parent_id == session_id && task.kind.as_deref() == Some("resumed")
-                })
-                .filter_map(|task| task.session_id.clone()),
-        )
-        .collect();
-    for id in attachments {
-        sync_attachment(state, &session_id, &id);
-    }
     let children: Vec<_> = state
         .tasks
         .tasks()
@@ -265,11 +246,6 @@ pub(super) fn sessions_loaded(state: &mut AppState, sessions: &[SessionInfo]) ->
     let before_scope = state.request_scope();
     for info in sessions {
         state.sessions.insert(info);
-        let parent = state
-            .tasks
-            .attachment_hint(&info.id, info.resumed_parent_id.as_deref())
-            .map(str::to_owned);
-        state.sessions.set_attachment(&info.id, parent);
         if !info.usage_omitted {
             state.tasks.apply_usage(&info.id, info.cost, &info.tokens);
         }
@@ -667,7 +643,7 @@ pub(super) fn refetch_active(state: &mut AppState) -> Vec<Effect> {
     effects
 }
 
-pub(super) fn fetch_task_requests(
+fn fetch_task_requests(
     state: &AppState,
     before_scope: &[String],
     refreshed_parent: Option<&str>,
@@ -695,17 +671,6 @@ pub(super) fn fetch_task_requests(
         }
     }
     effects
-}
-
-pub(super) fn sync_attachment(state: &mut AppState, parent: &str, child: &str) {
-    state.tasks.reconcile_attachment(parent, child);
-    let hint = state
-        .sessions
-        .get(child)
-        .and_then(|summary| summary.resumed_parent_id.as_deref());
-    if hint == Some(parent) && state.tasks.attachment_hint(child, hint).is_none() {
-        state.sessions.set_attachment(child, None);
-    }
 }
 
 fn finish_queue_read(pending: &mut BTreeMap<String, u64>, session_id: &str, generation: u64) {

@@ -667,7 +667,6 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
                 AgentRow {
                     kind: agents::RowKind::Agent,
                     name: "lead".into(),
-                    resumed: false,
                     title: String::new(),
                     model: Some("anthropic/claude-opus-4-6#high".into()),
                     status: TaskStatus::Running,
@@ -687,7 +686,6 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
                 AgentRow {
                     kind: agents::RowKind::Agent,
                     name: "explore".into(),
-                    resumed: false,
                     title: "audit rails".into(),
                     model: Some("anthropic/claude-sonnet-4-5".into()),
                     status: TaskStatus::Running,
@@ -768,7 +766,6 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
                 .map(|i| AgentRow {
                     kind: agents::RowKind::Agent,
                     name: format!("agent\t{i}"),
-                    resumed: false,
                     title: format!("task\t{i}"),
                     model: Some(format!("anthropic/claude\t{i}")),
                     status: TaskStatus::Running,
@@ -857,7 +854,6 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
         agents: vec![AgentRow {
             kind: agents::RowKind::Agent,
             name: "worker\none\ttwo".into(),
-            resumed: false,
             title: "audit\ncode\tbase".into(),
             model: Some("anthropic/claude\nsonnet\t4.5".into()),
             status: TaskStatus::Running,

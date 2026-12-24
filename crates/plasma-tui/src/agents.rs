@@ -24,7 +24,6 @@ pub enum RowKind {
 pub struct AgentRow {
     pub kind: RowKind,
     pub name: String,
-    pub resumed: bool,
     pub title: String,
     pub model: Option<String>,
     pub status: TaskStatus,
@@ -45,7 +44,7 @@ pub struct AgentRow {
 impl AgentRow {
     pub fn stoppable(&self) -> Option<&str> {
         let id = self.task_id.as_deref()?;
-        (!self.resumed && !finished(self.status)).then_some(id)
+        (!finished(self.status)).then_some(id)
     }
 }
 
@@ -178,59 +177,20 @@ pub fn panel(state: &AppState) -> AgentPanel {
     let Some(active) = state.active_session() else {
         return AgentPanel::default();
     };
-    let mut attached = HashMap::<&str, &TaskInfo>::new();
-    for task in state.tasks.tasks() {
-        if task.kind.as_deref() == Some("resumed")
-            && visible(task)
-            && let Some(id) = task.session_id.as_deref()
-        {
-            let preferred = attached.entry(id).or_insert(task);
-            if task
-                .time
-                .updated
-                .total_cmp(&preferred.time.updated)
-                .then_with(|| task.id.cmp(&preferred.id))
-                .is_gt()
-            {
-                *preferred = task;
-            }
-        }
-    }
     let mut root = active;
     let mut lineage = HashSet::new();
     while lineage.insert(root.to_string()) {
-        let parent = attached
-            .get(root)
-            .map(|task| task.parent_id.as_str())
-            .or_else(|| {
-                state
-                    .sessions
-                    .get(root)
-                    .and_then(|session| session.parent_id.as_deref())
-            })
-            .or_else(|| {
-                state.tasks.tasks().find_map(|task| {
-                    (task.session_id.as_deref() == Some(root)
-                        && task.kind.as_deref() != Some("resumed"))
-                    .then_some(task.parent_id.as_str())
-                })
-            });
-        let Some(parent) = parent.filter(|parent| !lineage.contains(*parent)) else {
+        let Some(parent) = state
+            .task_parent(root)
+            .filter(|parent| !lineage.contains(*parent))
+        else {
             break;
         };
         root = parent;
     }
     let mut agents = Vec::new();
     let mut seen = HashSet::from([root.to_string()]);
-    collect(
-        state,
-        root,
-        None,
-        &lineage,
-        &attached,
-        &mut seen,
-        &mut agents,
-    );
+    collect(state, root, None, &lineage, &mut seen, &mut agents);
     if !agents.is_empty() {
         let summary = state.sessions.get(root);
         let input = transcript_step_usage(state, root).map(input_tokens);
@@ -239,7 +199,6 @@ pub fn panel(state: &AppState) -> AgentPanel {
             AgentRow {
                 kind: RowKind::Agent,
                 name: "main".to_string(),
-                resumed: false,
                 title: summary
                     .and_then(|session| session.title.clone())
                     .unwrap_or_else(|| root.to_string()),
@@ -306,7 +265,6 @@ fn collect(
     parent: &str,
     indent: Option<&str>,
     lineage: &HashSet<String>,
-    attached: &HashMap<&str, &TaskInfo>,
     seen: &mut HashSet<String>,
     out: &mut Vec<AgentRow>,
 ) {
@@ -335,10 +293,7 @@ fn collect(
             return true;
         }
         task.session_id.as_deref().is_none_or(|id| {
-            attached
-                .get(id)
-                .is_none_or(|preferred| preferred.id == task.id)
-                && (seen.insert(id.to_owned()) || (lineage.contains(id) && cyclic.insert(id)))
+            seen.insert(id.to_owned()) || (lineage.contains(id) && cyclic.insert(id))
         })
     });
     let total = tasks.len();
@@ -376,7 +331,6 @@ fn collect(
             } else {
                 task_name(task)
             },
-            resumed: task.kind.as_deref() == Some("resumed"),
             title: task.title.clone(),
             model,
             status: task.status,
@@ -413,15 +367,7 @@ fn collect(
             let nested = indent.map_or_else(String::new, |indent| {
                 format!("{indent}{}", Theme::default().tree_branch(!last, false))
             });
-            collect(
-                state,
-                session_id,
-                Some(&nested),
-                lineage,
-                attached,
-                seen,
-                out,
-            );
+            collect(state, session_id, Some(&nested), lineage, seen, out);
         }
     }
 }
@@ -638,7 +584,6 @@ fn row(
         TaskStatus::Running if is_shell => (theme.spinner(now), TextRole::CommandPrompt),
         TaskStatus::Running if retrying => (theme.spinner(now), TextRole::Waiting),
         TaskStatus::Running if stalled_ms.is_some() => (theme.bullet(), TextRole::Warning),
-        TaskStatus::Running if agent.resumed => (theme.spinner(now), TextRole::ResumedRunning),
         TaskStatus::Running => (theme.spinner(now), TextRole::Running),
         TaskStatus::Waiting => (theme.bullet(), TextRole::Waiting),
         TaskStatus::Completed => (theme.check(), TextRole::Done),
@@ -724,15 +669,12 @@ fn row(
                 spans.push(Span::styled(model.to_owned(), theme.style(TextRole::Faint)));
             }
         }
-        for label in [
-            agent.resumed.then_some("resumed"),
-            (!agent.title.is_empty() && agent.title.trim() != agent.name).then_some(&agent.title),
-        ]
-        .into_iter()
-        .flatten()
-        {
+        if !agent.title.is_empty() && agent.title.trim() != agent.name {
             spans.push(Span::styled(separator, theme.style(TextRole::Faint)));
-            spans.push(Span::styled(one_line(label), theme.style(TextRole::Dim)));
+            spans.push(Span::styled(
+                one_line(&agent.title),
+                theme.style(TextRole::Dim),
+            ));
         }
     }
     if agent.status == TaskStatus::Waiting {

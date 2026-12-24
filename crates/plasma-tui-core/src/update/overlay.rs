@@ -909,10 +909,6 @@ fn agent_overlay_restart(state: &mut AppState) -> Vec<Effect> {
         tell(state, "shell tasks cannot be restarted");
         return Vec::new();
     }
-    if task.kind.as_deref() == Some("resumed") {
-        tell(state, "resumed tasks cannot be restarted");
-        return Vec::new();
-    }
     if !task.status.is_terminal() || state.sessions.is_running(&row.id) {
         tell(state, "task is already running");
         return Vec::new();

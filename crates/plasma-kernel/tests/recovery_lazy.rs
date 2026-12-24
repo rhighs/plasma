@@ -476,40 +476,13 @@ async fn session_tree_and_questions_leave_closed_task_and_question_sessions_unlo
     let k = Kernel::open(&db, cfg(&dir))?;
     let mut store = Store::open(&db)?;
     store.append(vec![
-        session_created("res-parent", &workdir, None),
-        session_created("res-child", &workdir, Some("res-parent")),
-        ev(
-            "res-task",
-            "res-parent",
-            kind::TASK_UPDATED,
-            json!({
-                "task": {
-                    "id": "res-1",
-                    "parent_id": "res-parent",
-                    "session_id": "res-child",
-                    "kind": "resumed",
-                    "title": "resumed",
-                    "prompt": "carry on",
-                    "model": null,
-                    "background": true,
-                    "status": "running",
-                    "attempt": 1,
-                    "result": null,
-                    "error": null,
-                    "created": 1,
-                    "updated": 1,
-                    "started": 1,
-                    "completed": null,
-                }
-            }),
-        ),
         session_created("asker", &workdir, None),
         question_opened("still-open", "asker"),
     ])?;
     drop(store);
 
     let reader = k.reader().await?;
-    assert_eq!(reader.sessions()?.val.len(), 63);
+    assert_eq!(reader.sessions()?.val.len(), 61);
     let baseline = reader.loaded_sessions_count();
 
     let local = Local::new(
@@ -529,13 +502,7 @@ async fn session_tree_and_questions_leave_closed_task_and_question_sessions_unlo
             ..Default::default()
         })
         .await?;
-    assert_eq!(page.data.len(), 63);
-    let child = page
-        .data
-        .iter()
-        .find(|s| s.id == "res-child")
-        .ok_or("missing resumed child")?;
-    assert_eq!(child.resumed_parent_id.as_deref(), Some("res-parent"));
+    assert_eq!(page.data.len(), 61);
 
     let open = k.questions().await?;
     let ids: Vec<&str> = open.iter().map(|a| a.question.id.as_str()).collect();
@@ -543,6 +510,48 @@ async fn session_tree_and_questions_leave_closed_task_and_question_sessions_unlo
 
     assert_eq!(reader.loaded_sessions_count(), baseline);
     assert!(baseline < 5, "baseline loaded {baseline} sessions");
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_session_tree_list_does_not_open_the_log_of_a_session_with_tasks() -> Test {
+    let dir = TempDir::new()?;
+    let db = dir.path().join("store");
+    let mut store = Store::open(&db)?;
+    store.append(seed_session("parent", &dir))?;
+    store.append(vec![ev(
+        "finished",
+        "parent",
+        kind::TASK_UPDATED,
+        json!({ "task": { "id": "t1", "kind": "agent", "status": "completed", "attempt": 1 } }),
+    )])?;
+    drop(store);
+
+    let k = Kernel::open(&db, cfg(&dir))?;
+    let log = plasma_store::aggregate_path(&db, "parent");
+    std::fs::remove_file(&log)?;
+    std::fs::create_dir(&log)?;
+
+    let local = Local::new(
+        k.clone(),
+        Opts {
+            dir: dir.path().display().to_string(),
+            model: None,
+            config: Some(dir.path().join("config.toml")),
+            oauth: plasma_provider::OAuth::default(),
+        },
+    );
+    let page = local
+        .client()
+        .sessions(&SessionListQuery {
+            tree: true,
+            usage_limit: Some(0),
+            ..Default::default()
+        })
+        .await?;
+    assert_eq!(page.data.len(), 1);
+    assert_eq!(page.data[0].id, "parent");
     k.shutdown().await;
     Ok(())
 }

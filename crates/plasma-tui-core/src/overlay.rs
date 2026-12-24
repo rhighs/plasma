@@ -121,7 +121,6 @@ pub struct Row {
     pub kind: RowKind,
     pub missing: bool,
     pub branches: Vec<bool>,
-    pub resumed: bool,
     pub subagent: bool,
 }
 
@@ -137,7 +136,6 @@ impl Row {
             kind: RowKind::Item,
             missing: false,
             branches: Vec::new(),
-            resumed: false,
             subagent: false,
         }
     }
@@ -473,9 +471,7 @@ fn session_tree(state: &AppState, needle: &str) -> Vec<Row> {
                     dir.clone()
                 });
             }
-            let resumed = state.resumed_parent(&s.id);
-            row.resumed = resumed.is_some();
-            let parent = resumed.or(s.parent_id.as_deref());
+            let parent = s.parent_id.as_deref();
             row.subagent = parent.is_some();
             (row, parent)
         })
@@ -620,12 +616,6 @@ fn task_tree_owners(state: &AppState, root: &str) -> HashSet<String> {
     let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
     for summary in state.sessions.iter() {
         if let Some(parent) = summary.parent_id.as_deref() {
-            children
-                .entry(parent)
-                .or_default()
-                .push(summary.id.as_str());
-        }
-        if let Some(parent) = state.resumed_parent(&summary.id) {
             children
                 .entry(parent)
                 .or_default()
@@ -785,12 +775,12 @@ pub fn agent_rows(state: &AppState) -> Vec<Row> {
             .or_else(|| summary.title.clone())
             .unwrap_or_else(|| summary.id.clone());
         let updated = task.map_or(summary.updated, |t| summary.updated.max(t.time.updated));
-        let mut row = Row::new(summary.id.clone(), title)
-            .detail(agent_task_detail(task, Some(summary)))
-            .state(row_state)
-            .usage(summary.cost, updated);
-        row.resumed = task.is_some_and(|t| t.kind.as_deref() == Some("resumed"));
-        rows.push(row);
+        rows.push(
+            Row::new(summary.id.clone(), title)
+                .detail(agent_task_detail(task, Some(summary)))
+                .state(row_state)
+                .usage(summary.cost, updated),
+        );
     }
 
     for (sid, task) in newest_by_session {
@@ -798,12 +788,12 @@ pub fn agent_rows(state: &AppState) -> Vec<Row> {
             continue;
         }
         let usage = state.tasks.usage(sid);
-        let mut row = Row::new(sid.to_owned(), task.title.clone())
-            .detail(agent_task_detail(Some(task), None))
-            .state(task_state(task.status))
-            .usage(usage.map_or(0.0, |usage| usage.cost), task.time.updated);
-        row.resumed = task.kind.as_deref() == Some("resumed");
-        rows.push(row);
+        rows.push(
+            Row::new(sid.to_owned(), task.title.clone())
+                .detail(agent_task_detail(Some(task), None))
+                .state(task_state(task.status))
+                .usage(usage.map_or(0.0, |usage| usage.cost), task.time.updated),
+        );
     }
 
     for task in shell_tasks {
