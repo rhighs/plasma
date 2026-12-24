@@ -556,8 +556,7 @@ pub(crate) struct Runtime {
     input_wake: Option<std::io::PipeWriter>,
     input_thread: Option<std::thread::JoinHandle<()>>,
     effect_tx: UnboundedSender<Msg>,
-    ordered_tx: UnboundedSender<(Effect, Option<LocationQuery>)>,
-    ordered_task: Option<tokio::task::JoinHandle<()>>,
+    queues: Queues,
     effect_tasks: tokio::task::JoinSet<()>,
     inflight: Arc<Mutex<HashMap<String, bool>>>,
     effects: Vec<Effect>,
@@ -687,7 +686,8 @@ impl Runtime {
         #[cfg(not(unix))]
         let input_thread = Some(spawn_input(input_tx, Arc::clone(&input_stop)));
         let client = Arc::new(client);
-        let (ordered_tx, ordered_task) = spawn_ordered(Arc::clone(&client), inbox_tx.clone());
+        let mut effect_tasks = tokio::task::JoinSet::new();
+        let queues = Queues::spawn(&client, &inbox_tx, &mut effect_tasks);
         let mut state = AppState {
             sandbox: sandbox.is_some().then(|| args.sandbox.clone()).flatten(),
             keybinds: keymap.labels(),
@@ -725,9 +725,8 @@ impl Runtime {
             #[cfg(unix)]
             input_wake,
             input_thread,
-            ordered_tx,
-            ordered_task: Some(ordered_task),
-            effect_tasks: tokio::task::JoinSet::new(),
+            queues,
+            effect_tasks,
             effect_tx: inbox_tx,
             inflight: Arc::default(),
             effects,
@@ -907,9 +906,6 @@ impl Runtime {
         };
         update(&mut self.state, Msg::Shutdown);
         if let Some(task) = self.stats_task.take() {
-            task.abort();
-        }
-        if let Some(task) = self.ordered_task.take() {
             task.abort();
         }
         self.effect_tasks.abort_all();
@@ -2187,7 +2183,7 @@ impl Runtime {
                 _ => {}
             }
             if wiring::is_ordered(&effect) {
-                let _ = self.ordered_tx.send((effect, self.location.clone()));
+                self.queues.push(effect, self.location.clone());
                 continue;
             }
             let key = wiring::coalesce_key(&effect);
@@ -3397,16 +3393,43 @@ fn rerun(inflight: &Mutex<HashMap<String, bool>>, k: &str) -> bool {
     false
 }
 
+type OrderedSender = UnboundedSender<(Effect, Option<LocationQuery>)>;
+
+struct Queues {
+    session: OrderedSender,
+    mcp: OrderedSender,
+}
+
+impl Queues {
+    fn spawn(
+        client: &Arc<Client>,
+        tx: &UnboundedSender<Msg>,
+        tasks: &mut tokio::task::JoinSet<()>,
+    ) -> Self {
+        Self {
+            session: spawn_ordered(Arc::clone(client), tx.clone(), tasks),
+            mcp: spawn_ordered(Arc::clone(client), tx.clone(), tasks),
+        }
+    }
+
+    fn push(&self, effect: Effect, location: Option<LocationQuery>) {
+        let queue = if wiring::is_mcp_action(&effect) {
+            &self.mcp
+        } else {
+            &self.session
+        };
+        let _ = queue.send((effect, location));
+    }
+}
+
 fn spawn_ordered(
     client: Arc<Client>,
     tx: UnboundedSender<Msg>,
-) -> (
-    UnboundedSender<(Effect, Option<LocationQuery>)>,
-    tokio::task::JoinHandle<()>,
-) {
+    tasks: &mut tokio::task::JoinSet<()>,
+) -> OrderedSender {
     let (ordered_tx, mut ordered) =
         tokio::sync::mpsc::unbounded_channel::<(Effect, Option<LocationQuery>)>();
-    let handle = tokio::spawn(async move {
+    tasks.spawn(async move {
         while let Some((effect, location)) = ordered.recv().await {
             if tx.is_closed() {
                 break;
@@ -3417,7 +3440,7 @@ fn spawn_ordered(
             }
         }
     });
-    (ordered_tx, handle)
+    ordered_tx
 }
 
 #[cfg(unix)]
@@ -3583,6 +3606,214 @@ fn themed(theme: Theme, settings: &plasma_tui_core::Settings) -> Theme {
 mod runtime_tests {
     use super::*;
     use plasma_protocol::TaskStatus;
+    use serde_json::json;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn question_replay() -> std::io::Result<String> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 8192];
+                let asked = loop {
+                    let Ok(n @ 1..) = sock.read(&mut chunk).await else {
+                        return;
+                    };
+                    buf.extend_from_slice(&chunk[..n]);
+                    let text = String::from_utf8_lossy(&buf);
+                    let Some((head, _)) = text.split_once("\r\n\r\n") else {
+                        continue;
+                    };
+                    let len = head
+                        .to_ascii_lowercase()
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:")?.trim().parse().ok())
+                        .unwrap_or(0);
+                    if buf.len() >= head.len() + 4 + len {
+                        break text.contains(r#""role":"tool""#);
+                    }
+                };
+                let (delta, finish) = if asked {
+                    (json!({ "content": "ok" }), "stop")
+                } else {
+                    let args = json!({
+                        "questions": [{ "question": "Which db?", "options": ["pg", "sqlite"] }],
+                        "blocking": false
+                    });
+                    (
+                        json!({ "tool_calls": [{ "index": 0, "id": "call_1", "type": "function",
+                            "function": { "name": "question", "arguments": args.to_string() } }] }),
+                        "tool_calls",
+                    )
+                };
+                let body = [
+                    json!({ "choices": [{ "index": 0, "delta": delta }] }),
+                    json!({ "choices": [{ "index": 0, "delta": {}, "finish_reason": finish }] }),
+                    json!({ "choices": [], "usage": { "prompt_tokens": 10, "completion_tokens": 3 } }),
+                ]
+                .map(|c| format!("data: {c}\n\n"))
+                .concat();
+                let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+                let _ = sock
+                    .write_all(format!("{head}{body}data: [DONE]\n\n").as_bytes())
+                    .await;
+            }
+        });
+        Ok(url)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_waiting_mcp_login_holds_back_only_later_mcp_actions()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use plasma_kernel::local::{Local, Opts};
+        use plasma_kernel::{Config, Kernel};
+        use plasma_protocol::{
+            FormValue, InputIntent, ModelRef, ModelSelectionUpdate, PromptRequest,
+            SessionCreateRequest,
+        };
+        use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
+
+        const WAIT: Duration = Duration::from_secs(5);
+        let hanging = TcpListener::bind("127.0.0.1:0").await?;
+        let mcp_url = format!("http://{}/mcp", hanging.local_addr()?);
+        let (reached_tx, mut reached) = tokio::sync::mpsc::unbounded_channel();
+        let hanging = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((sock, _)) = hanging.accept().await {
+                held.push(sock);
+                let _ = reached_tx.send(());
+            }
+        });
+
+        let tmp = tempfile::tempdir()?;
+        let data = tmp.path().join("data");
+        let mut cfg = Config::new(
+            vec![Provider {
+                name: "local".into(),
+                wire: Wire::OpenaiChat,
+                base_url: question_replay().await?,
+                auth: Auth::None,
+                headers: Vec::new(),
+                models: vec![Model {
+                    id: "m".into(),
+                    ..Model::default()
+                }],
+                reasoning: Reasoning::default(),
+            }],
+            data.join("cred"),
+        );
+        cfg.model = Some("local/m".into());
+        cfg.skill_load = |work| plasma_kernel::skills::scan(&work.join("home"), work);
+        cfg.mcp.push(plasma_mcp::ServerCfg {
+            name: "slow".into(),
+            transport: plasma_mcp::Transport::Http {
+                url: mcp_url,
+                headers: Vec::new(),
+                oauth: None,
+            },
+            tools: None,
+            timeout: Duration::from_secs(10),
+            instructions: false,
+        });
+        let opts = Opts {
+            dir: tmp.path().display().to_string(),
+            model: cfg.model.clone(),
+            config: None,
+        };
+        let kernel = Kernel::open(&data, cfg)?;
+        let local = Local::new(kernel.clone(), opts);
+        let client = Arc::new(local.client());
+        client.mcp_connect(None, "slow", false).await?;
+
+        let sid = client
+            .create_session(&SessionCreateRequest::default())
+            .await?
+            .id;
+        let mut events = local.events();
+        events.subscribe().await?;
+        let ask = PromptRequest {
+            text: "ask me".into(),
+            files: Vec::new(),
+            id: None,
+            delivery: None,
+        };
+        client.prompt(&sid, &ask).await?;
+        while tokio::time::timeout(WAIT, events.next()).await??.event_type
+            != "session.execution.succeeded"
+        {}
+        let form = client.questions().await?.pop().ok_or("no open question")?;
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut tasks = tokio::task::JoinSet::new();
+        let queues = Queues::spawn(&client, &tx, &mut tasks);
+        let slow = || "slow".to_owned();
+        queues.push(Effect::LoginMcp { name: slow() }, None);
+        tokio::time::timeout(WAIT, reached.recv()).await?;
+        for effect in [
+            Effect::ToggleMcp {
+                name: slow(),
+                connect: true,
+            },
+            Effect::AdmitPrompt {
+                client_id: "c1".into(),
+                prompt_id: wiring::prompt_id("c1"),
+                intent: InputIntent::Queue,
+                session_id: sid.clone(),
+                text: "hello".into(),
+                files: Vec::new(),
+            },
+            Effect::ReplyForm {
+                session_id: sid.clone(),
+                form_id: form.id,
+                answer: [("q0".to_owned(), FormValue::String("pg".into()))].into(),
+            },
+            Effect::SelectModel(ModelSelectionUpdate {
+                session_id: Some(sid),
+                model: Some(ModelRef {
+                    id: "m".into(),
+                    provider_id: "local".into(),
+                    variant: None,
+                }),
+                effort: None,
+            }),
+        ] {
+            queues.push(effect, None);
+        }
+
+        let done = tokio::time::timeout(WAIT, async {
+            [rx.recv().await, rx.recv().await, rx.recv().await]
+        })
+        .await?;
+        assert!(
+            matches!(
+                &done,
+                [
+                    Some(Msg::PromptAdmitted { .. }),
+                    Some(Msg::FormSettled {
+                        cancelled: false,
+                        ..
+                    }),
+                    Some(Msg::ModelSelectionSaved { result: Ok(_), .. })
+                ]
+            ),
+            "{done:?}"
+        );
+        assert!(rx.try_recv().is_err(), "the login still waits");
+        assert_eq!(client.mcp_servers(None).await?[0].status.status, "disabled");
+
+        hanging.abort();
+        let login = tokio::time::timeout(WAIT, rx.recv()).await?;
+        assert!(
+            matches!(&login, Some(Msg::ManageFailed { .. })),
+            "{login:?}"
+        );
+        let toggle = tokio::time::timeout(WAIT, rx.recv()).await?;
+        assert!(matches!(&toggle, Some(Msg::McpChanged)), "{toggle:?}");
+        kernel.shutdown().await;
+        Ok(())
+    }
 
     #[test]
     fn an_oversized_paste_is_cut_with_an_error_notice() {

@@ -243,8 +243,10 @@ async fn a_failed_reply_names_the_session_that_asked() -> Test {
 
 #[test]
 fn mutations_are_ordered_and_reads_interrupts_and_local_effects_are_not() {
-    use plasma_tui::wiring::is_ordered;
+    use plasma_tui::wiring::{is_mcp_action, is_ordered};
+    use plasma_tui_core::manage::McpSave;
     let ses = || "ses_1".to_string();
+    let name = || "gh".to_string();
     for effect in [
         Effect::CreateSession {
             text: "first".to_string(),
@@ -263,6 +265,31 @@ fn mutations_are_ordered_and_reads_interrupts_and_local_effects_are_not() {
         },
     ] {
         assert!(is_ordered(&effect), "{effect:?}");
+        assert!(!is_mcp_action(&effect), "{effect:?}");
+    }
+    for effect in [
+        Effect::SaveMcp {
+            save: McpSave {
+                name: name(),
+                edit: false,
+                layer: None,
+                url: Some("https://g.test/mcp".to_string()),
+                command: None,
+                args: Vec::new(),
+                env: Vec::new(),
+                headers: Vec::new(),
+            },
+        },
+        Effect::RemoveMcp { name: name() },
+        Effect::LoginMcp { name: name() },
+        Effect::LogoutMcp { name: name() },
+        Effect::ToggleMcp {
+            name: name(),
+            connect: true,
+        },
+    ] {
+        assert!(is_ordered(&effect), "{effect:?}");
+        assert!(is_mcp_action(&effect), "{effect:?}");
     }
     for effect in [
         Effect::FetchActive { generation: 1 },

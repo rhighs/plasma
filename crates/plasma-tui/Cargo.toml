@@ -40,6 +40,7 @@ rustix = { version = "1", default-features = false, features = ["std", "pty", "t
 
 [dev-dependencies]
 plasma-kernel = { path = "../plasma-kernel", version = "=0.5.0" }
+plasma-mcp = { path = "../plasma-mcp", version = "=0.5.0" }
 plasma-provider = { path = "../plasma-provider", version = "=0.5.0" }
 plasma-store = { path = "../plasma-store", version = "=0.5.0" }
 tempfile = "3"
