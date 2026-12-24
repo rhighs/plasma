@@ -991,19 +991,6 @@ pub enum CatalogPart {
     Integrations,
 }
 
-impl CatalogPart {
-    pub fn overlay(self) -> crate::overlay::Overlay {
-        match self {
-            Self::Sessions => crate::overlay::Overlay::Sessions,
-            Self::Models => crate::overlay::Overlay::Models,
-            Self::Skills => crate::overlay::Overlay::Skills,
-            Self::Mcp => crate::overlay::Overlay::Mcp,
-            Self::Integrations => crate::overlay::Overlay::Connect,
-            Self::Commands | Self::Agents => crate::overlay::Overlay::Palette,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct Catalog {
     pub models: Loaded<ModelInfo>,

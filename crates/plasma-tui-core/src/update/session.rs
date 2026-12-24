@@ -1,5 +1,4 @@
 use super::composer::{history_messages, retry_prompt};
-use super::overlay::settle;
 use crate::app::{AppState, Notice, StopAsk};
 use crate::msg::Effect;
 use crate::overlay::Overlay;
@@ -182,9 +181,6 @@ pub(super) fn tasks_loaded(
         }
     }
     state.tasks.replace_tasks(&session_id, tasks);
-    if !state.sessions.loading() || !crate::overlay::agent_rows(state).is_empty() {
-        settle(state, Overlay::Agents);
-    }
     let children: Vec<_> = state
         .tasks
         .tasks()
@@ -251,8 +247,6 @@ pub(super) fn sessions_loaded(state: &mut AppState, sessions: &[SessionInfo]) ->
         }
     }
     state.sessions.succeed();
-    settle(state, Overlay::Sessions);
-    settle(state, Overlay::Agents);
     if state.connection.is_connected() {
         let mut effects = fetch_new_ancestors(state, &before);
         effects.extend(fetch_task_requests(state, &before_scope, None));
