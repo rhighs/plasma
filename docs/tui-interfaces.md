@@ -96,8 +96,8 @@ Overlays stack so only the topmost overlay receives keys; typing filters rows im
 | commands | `ctrl+p` | Searchable palette of slash commands and skills. |
 | help | `?` (empty draft), `ctrl+g`, `f1`, `/help` | Grouped commands with live keybindings plus fixed keys. |
 | settings | `/settings` | Interactive controls (`screen`, `reasoning`, `theme`, `motion`, `tool calls`, `subagent rows`, `[skills]`, `compact at`, and `[resources]` governor/memory/CPU budgets) saved to `state.toml` or `config.toml` (sandbox resource changes stay session-only), followed by active session details. |
-| theme | **Theme** row in `/settings` | Select active color tier. |
-| motion | **motion** row in `/settings` | Turn animation `on` or `off`. Off keeps the orb and caret still, shows a fixed running mark without shimmer, and updates clocks once a second. |
+| goal | `/goal`, `/goal status` | The session goal with its status, continuation count, and pause reason. |
+| effort | `/effort` without a level | Reasoning levels of the current model. |
 | skills | `/skills` | User-invocable skills with scope, argument hints, and descriptions (also refreshes completion list). |
 | mcp servers | `/mcp` | Configured MCP servers for connecting/disconnecting, adding, editing, deleting, and OAuth login. |
 | integrations | `/connect` | Provider login and custom OpenAI-, Anthropic-, and Gemini-compatible gateway setup. |

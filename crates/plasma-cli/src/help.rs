@@ -71,7 +71,7 @@ fn page(name: &str) -> Option<Page> {
     Some(match name {
         "run" => Page {
             usage: vec![run::USAGE, "plasma run -c|-s <id> [<prompt>... | -]"],
-            about: "Run one prompt without the TUI in this process. The answer streams to stdout. Look for `plasma -s <id>` on stderr to resume; an error may follow it. Exits 0, or 1 when the last turn failed.",
+            about: "Run one prompt without the TUI in this process. The answer streams to stdout. Look for `plasma -s <id>` on stderr to resume; an error may follow it. Exits 0, 1 on an error or a failed last turn, 130 on SIGINT or an interrupted turn, 141 when stdout closes early, or 143 on SIGTERM.",
             sections: &[(
                 "Options",
                 &[

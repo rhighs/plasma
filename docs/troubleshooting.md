@@ -10,11 +10,11 @@
 - **`TERM=dumb`**: Interactive mode requires cursor addressing. Switch to a capable terminal and set `TERM` accordingly.
 - **Interrupting and clearing input**: `esc` closes popups and overlays first; press it again to interrupt a running turn. `ctrl+c` clears the current draft without stopping the turn or exiting.
 - **`shift+enter` submits instead of inserting a newline**: Your terminal sends the same byte as bare `enter`. Use `ctrl+j` or `alt+enter` instead. Inside tmux 3.2+, enable extended keys with `set -s extended-keys on`.
-- **Copying text**: Select text and use your terminal's copy command. If you use tmux copy mode, configure clipboard integration in tmux and the outer terminal. Plasma does not send a copy confirmation.
+- **Copying text**: In fullscreen, drag across transcript or draft text. Plasma sends it to the terminal through OSC 52 and shows `copied`, which does not confirm that the terminal accepted it. If pasting gives nothing, allow clipboard access in your terminal and, inside tmux, run `set -s set-clipboard on`. Otherwise hold `Shift` or `Option` while dragging and use your terminal's copy command. In inline mode, always select and copy with the terminal.
 
 ## Diagnostic logs
 
-Client logs live at `$XDG_DATA_HOME/plasma/log/tui.log` (default `~/.local/share/plasma/log/tui.log`), with secrets redacted. Transcript text stays out of the log unless `PLASMA_LOG_TRANSCRIPT=1` is set. When a provider rejects a request, the session shows the error type and `tui.log` also records the provider's own message, redacted and capped at 500 characters.
+Client logs live at `$XDG_DATA_HOME/plasma/log/tui.log` (default `~/.local/share/plasma/log/tui.log`), with secrets redacted. Transcript text is never logged. When a provider rejects a request, the session shows the error type and `tui.log` also records the provider's own message, redacted and capped at 500 characters.
 
 ## macOS permissions
 

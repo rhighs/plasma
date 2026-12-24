@@ -112,7 +112,15 @@ Send a follow-up prompt to correct or clarify work that has already started.
 
 ## Mouse
 
-Plasma does not capture mouse events. Your terminal emulator owns scrolling, text selection, and copy/paste directly in both `--inline` and fullscreen modes. Use keyboard shortcuts (`pgup`/`pgdn`, `ctrl+o` to expand/collapse tool output, `↓` into the agents/shells panel) for in-app navigation.
+Fullscreen captures the mouse:
+
+- The wheel scrolls the transcript, or the open overlay, popup, agents panel, or shell viewer.
+- Dragging across transcript or draft text selects it and copies it through OSC 52 on release.
+- Holding `Shift` or `Option` (depending on the terminal) while dragging gives native selection.
+
+`--inline` leaves scrolling, selection, and copying to your terminal. The exceptions are the history view (`pgup`) and the shell viewer, where Plasma captures the mouse so the wheel scrolls them.
+
+See [Screen modes](tui-interfaces.md#screen-modes).
 
 ## Popups
 
