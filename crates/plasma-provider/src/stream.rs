@@ -177,7 +177,7 @@ async fn open(
     let run = Run {
         body: Box::pin(res.bytes_stream()),
         sse: Decoder::default(),
-        wire: wire::State::new(kind),
+        wire: wire::State::new(kind, provider.reasoning.style),
         out: VecDeque::new(),
         err: None,
         idle,

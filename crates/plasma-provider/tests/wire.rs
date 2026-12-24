@@ -335,6 +335,7 @@ fn expected() -> Vec<Delta> {
             cache_read: 2,
             cache_write: 0,
             reasoning: 0,
+            charge: None,
         }),
         Delta::Finish(Finish::ToolUse),
     ]
@@ -1095,6 +1096,96 @@ async fn current_turn_reasoning_stays_append_only_for_a_chat_model() -> Test {
 }
 
 #[tokio::test]
+async fn openrouter_merges_reasoning_details_caches_claude_and_reports_its_charge() -> Test {
+    let details = json!([
+        {
+            "type": "reasoning.text", "text": "Look closer.", "signature": "sig",
+            "format": "anthropic-claude-v1", "index": 0,
+        },
+        { "type": "reasoning.text", "text": "Again.", "index": 0 },
+        { "type": "reasoning.encrypted", "data": "opaque", "id": "r1", "index": 1 },
+    ]);
+    let fragments = [
+        json!([{
+            "type": "reasoning.text", "text": "Look ", "signature": null,
+            "format": "anthropic-claude-v1", "index": 0,
+        }]),
+        json!([{ "type": "reasoning.text", "text": "closer.", "format": null, "index": 0 }]),
+        json!([{ "type": "reasoning.text", "signature": "sig", "index": 0 }]),
+        json!([details[1], details[2]]),
+    ];
+    let stored = details.as_array().ok_or("details")?.clone();
+    let mut req = request();
+    req.messages[1]
+        .parts
+        .push(Part::ReasoningDetails(stored.clone()));
+    let ask = async |style: Style,
+                     model: &str,
+                     usage: Value|
+           -> Result<(Vec<Delta>, Value), Box<dyn std::error::Error>> {
+        let sse: String = fragments
+            .iter()
+            .map(|d| json!({ "choices": [{ "delta": { "reasoning_details": d } }] }))
+            .chain([
+                json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }),
+                json!({ "choices": [], "usage": usage }),
+            ])
+            .map(|v| format!("data: {v}\n\n"))
+            .chain(["data: [DONE]\n\n".to_owned()])
+            .collect();
+        let (url, server) = serve(SSE_HEAD, vec![sse.into_bytes()], Duration::ZERO).await?;
+        let mut c = provider(Wire::OpenaiChat, &format!("{url}/v1"));
+        c.reasoning.style = style;
+        let req = ModelRequest {
+            model: model.into(),
+            ..req.clone()
+        };
+        let out = ok(stream(&http_client()?, &c, None, &req, IDLE)
+            .await?
+            .collect()
+            .await)?;
+        let raw = server.await??;
+        let body = serde_json::from_str(raw.split("\r\n\r\n").nth(1).ok_or("no body")?)?;
+        Ok((out, body))
+    };
+    let charge = |out: &[Delta]| {
+        out.iter().find_map(|d| match d {
+            Delta::Usage(u) => u.charge,
+            _ => None,
+        })
+    };
+    let paid = json!({ "prompt_tokens": 10, "completion_tokens": 5, "cost": 0.25 });
+    let byok = json!({
+        "prompt_tokens": 10, "completion_tokens": 5, "cost": 0.25, "is_byok": true,
+    });
+
+    let claude = "anthropic/claude-opus-5.6";
+    let (out, body) = ask(Style::Openrouter, claude, paid.clone()).await?;
+    assert_eq!(
+        out[out.len() - 2..],
+        [Delta::ReasoningDetails(stored), Delta::Finish(Finish::Stop)]
+    );
+    assert_eq!(charge(&out), Some(0.25));
+    assert_eq!(body["cache_control"], json!({ "type": "ephemeral" }));
+    assert_eq!(body["messages"][2]["reasoning_details"], details, "{body}");
+
+    let (out, body) = ask(Style::Openrouter, "openai/gpt-6.2-sol", byok).await?;
+    assert_eq!(charge(&out), None);
+    assert!(body.get("cache_control").is_none(), "{body}");
+    assert_eq!(body["messages"][2]["reasoning_details"], details, "{body}");
+
+    let (out, body) = ask(Style::Default, claude, paid).await?;
+    assert_eq!(charge(&out), None);
+    assert!(
+        !out.iter().any(|d| matches!(d, Delta::ReasoningDetails(_))),
+        "{out:?}"
+    );
+    assert!(body.get("cache_control").is_none(), "{body}");
+    assert!(!body.to_string().contains("reasoning_details"), "{body}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn chat_round_trips_signed_thinking_blocks() -> Test {
     let sse = concat!(
         "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"plan\"}}]}\n\n",
@@ -1553,6 +1644,7 @@ async fn openai_cache_writes_are_reported_apart_from_uncached_input() -> Test {
                 cache_read: 40,
                 cache_write: 30,
                 reasoning: 0,
+                charge: None,
             }),
             "{wire:?}"
         );
@@ -2107,6 +2199,7 @@ async fn chat_ignores_empty_finish_reason_and_null_error_and_reads_deepseek_cach
                 cache_read: 60,
                 cache_write: 0,
                 reasoning: 0,
+                charge: None,
             }),
             Delta::Finish(Finish::ToolUse),
         ]
@@ -2242,6 +2335,7 @@ async fn responses_preserve_multiple_reasoning_items_and_handle_cancelled() -> T
                 cache_read: 0,
                 cache_write: 0,
                 reasoning: 0,
+                charge: None,
             }),
             Delta::Finish(Finish::Other("cancelled".into())),
         ]
@@ -2415,6 +2509,7 @@ async fn gemini_wire_streams_text_thinking_signatures_and_parallel_tools() -> Te
                 cache_read: 40,
                 cache_write: 0,
                 reasoning: 30,
+                charge: None,
             }),
             Delta::Finish(Finish::ToolUse),
         ]

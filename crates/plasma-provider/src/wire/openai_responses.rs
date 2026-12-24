@@ -239,6 +239,7 @@ impl State {
                         cache_read: cached,
                         cache_write: written,
                         reasoning: num(u, "/output_tokens_details/reasoning_tokens"),
+                        charge: None,
                     }));
                 }
                 let finish = match (kind, text(&v, "/response/incomplete_details/reason")) {

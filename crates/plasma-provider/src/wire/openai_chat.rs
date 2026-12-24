@@ -1,14 +1,17 @@
 use std::collections::VecDeque;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::{emit, joined_text, json, num, obj, text};
 use crate::error::Error;
 use crate::sse::Frame;
 use crate::types::{Delta, Finish, ModelRequest, Part, Role, Style, Usage};
 
-fn carries_reasoning(style: Style) -> bool {
-    style != Style::Openrouter
+fn claude(model: &str) -> bool {
+    model
+        .rsplit('/')
+        .next()
+        .is_some_and(|id| id.starts_with("claude-"))
 }
 
 pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
@@ -17,7 +20,6 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
         .iter()
         .map(|s| json!({ "role": "system", "content": s }))
         .collect();
-    let carry = carries_reasoning(style);
     let turn = req
         .messages
         .iter()
@@ -106,7 +108,21 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
                         _ => None,
                     })
                     .collect();
-                if carry && turn.is_none_or(|t| i > t) {
+                if style == Style::Openrouter {
+                    let details: Vec<Value> = m
+                        .parts
+                        .iter()
+                        .filter_map(|p| match p {
+                            Part::ReasoningDetails(d) => Some(d),
+                            _ => None,
+                        })
+                        .flatten()
+                        .cloned()
+                        .collect();
+                    if !details.is_empty() {
+                        msg.insert("reasoning_details".into(), Value::Array(details));
+                    }
+                } else if turn.is_none_or(|t| i > t) {
                     if !signed.is_empty() {
                         msg.insert("thinking_blocks".into(), Value::Array(signed));
                     } else if !thought.is_empty() {
@@ -120,6 +136,7 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
                     || msg.contains_key("tool_calls")
                     || msg.contains_key("reasoning_content")
                     || msg.contains_key("thinking_blocks")
+                    || msg.contains_key("reasoning_details")
                 {
                     msgs.push(Value::Object(msg));
                 }
@@ -136,6 +153,9 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
         && let Some(key) = req.cache_key.as_deref().filter(|k| !k.is_empty())
     {
         b.insert("prompt_cache_key".into(), json!(key));
+    }
+    if style == Style::Openrouter && claude(&req.model) {
+        b.insert("cache_control".into(), json!({ "type": "ephemeral" }));
     }
     if let Some(n) = req.max_tokens {
         let cap = if style == Style::Openai {
@@ -196,6 +216,8 @@ pub(crate) struct State {
     trim: bool,
     hold: String,
     refused: bool,
+    style: Style,
+    details: Vec<Value>,
 }
 
 fn start_tool(
@@ -270,7 +292,49 @@ fn details(choice: &Value) -> String {
         })
 }
 
+fn merge_detail(details: &mut Vec<Value>, new: &Map<String, Value>) {
+    let field = match new.get("type").and_then(Value::as_str) {
+        Some("reasoning.text") => Some("text"),
+        Some("reasoning.summary") => Some("summary"),
+        _ => None,
+    };
+    let last = details
+        .last_mut()
+        .and_then(Value::as_object_mut)
+        .filter(|last| {
+            ["type", "index"]
+                .iter()
+                .all(|k| last.get(*k) == new.get(*k))
+                && last.get("signature").is_none_or(Value::is_null)
+        });
+    let (Some(field), Some(last)) = (field, last) else {
+        details.push(Value::Object(new.clone()));
+        return;
+    };
+    for (k, v) in new.iter().filter(|(_, v)| !v.is_null()) {
+        match (last.get_mut(k), v) {
+            (Some(Value::String(all)), Value::String(s)) if k == field => all.push_str(s),
+            _ => {
+                last.insert(k.clone(), v.clone());
+            }
+        }
+    }
+}
+
+fn charge(style: Style, u: &Value) -> Option<f64> {
+    u["cost"]
+        .as_f64()
+        .filter(|c| style == Style::Openrouter && *c >= 0.0 && u["is_byok"] != true)
+}
+
 impl State {
+    pub fn new(style: Style) -> Self {
+        Self {
+            style,
+            ..Self::default()
+        }
+    }
+
     pub fn frame(&mut self, f: &Frame, out: &mut VecDeque<Delta>) -> Result<bool, Error> {
         if f.data == "[DONE]" {
             self.eof(out)?;
@@ -304,6 +368,7 @@ impl State {
                 cache_read: cached,
                 cache_write: written,
                 reasoning: num(u, "/completion_tokens_details/reasoning_tokens"),
+                charge: charge(self.style, u),
             }));
         }
         let Some(choice) = v.pointer("/choices/0") else {
@@ -314,6 +379,17 @@ impl State {
             self.past = true;
         }
         emit(out, &reasoning, Delta::Reasoning);
+        if self.style == Style::Openrouter {
+            for d in choice
+                .pointer("/delta/reasoning_details")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_object)
+            {
+                merge_detail(&mut self.details, d);
+            }
+        }
         for b in choice
             .pointer("/delta/thinking_blocks")
             .and_then(Value::as_array)
@@ -500,6 +576,9 @@ impl State {
     fn end(&mut self, out: &mut VecDeque<Delta>) -> Result<(), Error> {
         self.flush(out);
         self.close(out)?;
+        if !self.details.is_empty() {
+            out.push_back(Delta::ReasoningDetails(std::mem::take(&mut self.details)));
+        }
         out.push_back(Delta::Finish(self.finish.take().unwrap_or(Finish::Stop)));
         Ok(())
     }

@@ -418,7 +418,9 @@ impl Enc {
                 self.finish = f;
                 return String::new();
             }
-            Delta::Phase(_) | Delta::ToolExtra { .. } => return String::new(),
+            Delta::ReasoningDetails(_) | Delta::Phase(_) | Delta::ToolExtra { .. } => {
+                return String::new();
+            }
             Delta::Text(_) | Delta::Reasoning(_) | Delta::Signature(_) | Delta::Redacted(_)
                 if self.tool_streaming() =>
             {
@@ -515,7 +517,11 @@ impl Enc {
                     p.ended = true;
                 }
             }
-            Delta::Usage(_) | Delta::Finish(_) | Delta::Phase(_) | Delta::ToolExtra { .. } => {}
+            Delta::Usage(_)
+            | Delta::Finish(_)
+            | Delta::ReasoningDetails(_)
+            | Delta::Phase(_)
+            | Delta::ToolExtra { .. } => {}
         }
         out
     }

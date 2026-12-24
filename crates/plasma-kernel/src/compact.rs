@@ -1,6 +1,6 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use plasma_provider::{Clear, Finish, Message, ModelRequest, Part, Role, Usage, Wire};
+use plasma_provider::{Clear, Finish, Message, ModelRequest, Part, Role, Style, Usage, Wire};
 use plasma_tools::Output;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -87,8 +87,8 @@ impl std::str::FromStr for Buffer {
 
 const PROMPT: &str = "Summarize this session so far so the work can continue from the summary alone. Do not call tools. Use these sections: Goal; Decisions; Files touched (paths and what changed); Current state; Open tasks; Next step. Quote exact paths, names, commands and errors. Stay under 2000 tokens.";
 
-fn claude(m: &Resolved) -> bool {
-    m.provider.wire_of(&m.id) == Wire::Anthropic
+fn claude(m: &Resolved, wire: Wire) -> bool {
+    m.provider.wire_of(&m.id) == wire
         && m.id
             .rsplit('/')
             .next()
@@ -96,7 +96,7 @@ fn claude(m: &Resolved) -> bool {
 }
 
 pub(crate) fn clear(m: &Resolved) -> Option<Clear> {
-    claude(m).then(|| Clear {
+    claude(m, Wire::Anthropic).then(|| Clear {
         keep: u32::try_from(KEEP).unwrap_or(u32::MAX),
         batch: u32::try_from(BATCH).unwrap_or(u32::MAX),
         exclude: KEPT_TOOLS.map(str::to_owned).to_vec(),
@@ -113,7 +113,9 @@ pub(crate) fn prefix_id(req: &ModelRequest) -> String {
 }
 
 fn thinking(m: &Resolved, req: &ModelRequest) -> Thinking {
-    if claude(m) && req.budget.is_none() {
+    let bound = claude(m, Wire::Anthropic)
+        || m.provider.reasoning.style == Style::Openrouter && claude(m, Wire::OpenaiChat);
+    if bound && req.budget.is_none() {
         Thinking::Prefix(prefix_id(req))
     } else {
         Thinking::Own

@@ -371,7 +371,9 @@ impl Enc {
                 return String::new();
             }
             Delta::Reasoning(_) | Delta::Signature(_) | Delta::Redacted(_) => return self.begin(),
-            Delta::Phase(_) | Delta::ToolExtra { .. } => return String::new(),
+            Delta::ReasoningDetails(_) | Delta::Phase(_) | Delta::ToolExtra { .. } => {
+                return String::new();
+            }
             _ => {}
         }
         let mut out = self.begin();
@@ -461,6 +463,7 @@ impl Enc {
             | Delta::Reasoning(_)
             | Delta::Signature(_)
             | Delta::Redacted(_)
+            | Delta::ReasoningDetails(_)
             | Delta::Phase(_)
             | Delta::ToolExtra { .. } => {}
         }

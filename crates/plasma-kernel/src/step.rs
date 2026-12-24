@@ -96,6 +96,10 @@ impl Step {
                 self.reasoning_open = false;
                 self.thoughts.push(Part::Redacted(d));
             }
+            Delta::ReasoningDetails(d) => {
+                self.reasoning_open = false;
+                self.thoughts.push(Part::ReasoningDetails(d));
+            }
             Delta::Phase(p) => self.phase = Some(p),
             Delta::ToolStart { id, name, .. } => {
                 self.reasoning_open = false;

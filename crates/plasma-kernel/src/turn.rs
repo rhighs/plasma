@@ -921,7 +921,7 @@ impl Kernel {
             };
             tries += 1;
             if let Some(u) = acc.usage.take() {
-                spent = Some(add_usage(spent, u));
+                spent = Some(spent.map_or(u, |s| add_usage(s, u)));
             }
             log::info!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "step.retry", "turn_id": turn_id, "step": step, "attempt": tries, "wait_ms": wait.as_millis()}));
             self.clear_activity(sid);
@@ -960,9 +960,7 @@ impl Kernel {
             retried: spent,
             cost: None,
         };
-        usage.cost = usage
-            .billed()
-            .and_then(|u| m.provider.price(&m.id).map(|p| u.cost(&p)));
+        usage.cost = usage.billed().and_then(|u| m.provider.cost(&m.id, &u));
         Ok((acc, end, usage))
     }
 
@@ -993,6 +991,7 @@ impl Kernel {
                         data
                     }
                     Part::Redacted(d) => json!({ "text": "", "redacted": d }),
+                    Part::ReasoningDetails(d) => json!({ "details": d }),
                     _ => return None,
                 };
                 let id = if i == 0 {
@@ -2215,9 +2214,9 @@ pub(crate) struct StepUsage {
 
 impl StepUsage {
     fn billed(self) -> Option<Usage> {
-        match self.retried {
-            Some(prior) => Some(add_usage(Some(prior), self.current.unwrap_or_default())),
-            None => self.current,
+        match (self.retried, self.current) {
+            (Some(prior), Some(cur)) => Some(add_usage(prior, cur)),
+            (prior, cur) => prior.or(cur),
         }
     }
 
@@ -2230,14 +2229,14 @@ impl StepUsage {
     }
 }
 
-fn add_usage(a: Option<Usage>, b: Usage) -> Usage {
-    let a = a.unwrap_or_default();
+fn add_usage(a: Usage, b: Usage) -> Usage {
     Usage {
         input: a.input + b.input,
         output: a.output + b.output,
         cache_read: a.cache_read + b.cache_read,
         cache_write: a.cache_write + b.cache_write,
         reasoning: a.reasoning + b.reasoning,
+        charge: a.charge.zip(b.charge).map(|(x, y)| x + y),
     }
 }
 
@@ -2490,6 +2489,27 @@ mod tests {
         assert_eq!(leftovers(&k, &parent).await, (false, false, false));
         k.shutdown().await;
         Ok(())
+    }
+
+    #[test]
+    fn a_retried_step_sums_its_charges_only_when_every_attempt_has_one() {
+        let attempt = |charge| Usage {
+            input: 1,
+            charge,
+            ..Usage::default()
+        };
+        let charge = |retried, current| {
+            StepUsage {
+                current,
+                retried: Some(attempt(retried)),
+                cost: None,
+            }
+            .billed()
+            .and_then(|u| u.charge)
+        };
+        assert_eq!(charge(Some(0.5), Some(attempt(Some(0.25)))), Some(0.75));
+        assert_eq!(charge(Some(0.5), None), Some(0.5));
+        assert_eq!(charge(None, Some(attempt(Some(0.25)))), None);
     }
 
     #[test]

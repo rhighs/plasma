@@ -111,7 +111,7 @@ fn message(m: &Message) -> Option<Value> {
 fn part(p: &Part) -> Option<Value> {
     Some(match p {
         Part::Text(t) if !t.is_empty() => json!({ "type": "text", "text": t }),
-        Part::Text(_) | Part::Phase(_) => return None,
+        Part::Text(_) | Part::Phase(_) | Part::ReasoningDetails(_) => return None,
         Part::Reasoning { text, signature } => {
             json!({ "type": "thinking", "thinking": text, "signature": signature.as_ref()? })
         }
@@ -169,6 +169,7 @@ impl State {
                         cache_read: num(u, "/cache_read_input_tokens"),
                         cache_write: num(u, "/cache_creation_input_tokens"),
                         reasoning: 0,
+                        charge: None,
                     };
                     self.usage = Some(usage);
                     out.push_back(Delta::Usage(usage));

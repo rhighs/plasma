@@ -55,6 +55,7 @@ pub enum Part {
         signature: Option<String>,
     },
     Redacted(String),
+    ReasoningDetails(Vec<Value>),
     Phase(String),
     ToolCall {
         id: String,
@@ -166,6 +167,7 @@ pub enum Delta {
     Reasoning(String),
     Signature(String),
     Redacted(String),
+    ReasoningDetails(Vec<Value>),
     Phase(String),
     ToolStart { idx: u32, id: String, name: String },
     ToolArgs { idx: u32, fragment: String },
@@ -175,13 +177,14 @@ pub enum Delta {
     Finish(Finish),
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Usage {
     pub input: u64,
     pub output: u64,
     pub cache_read: u64,
     pub cache_write: u64,
     pub reasoning: u64,
+    pub charge: Option<f64>,
 }
 
 impl Usage {
