@@ -349,8 +349,6 @@ pub struct AssistantMessage {
     pub tokens: Option<TokenUsage>,
     #[serde(default)]
     pub error: Option<StructuredError>,
-    #[serde(default)]
-    pub retry: Option<RetryInfo>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -461,16 +459,6 @@ pub struct FailureCause {
 pub enum FailureKind {
     Provider,
     Execution,
-}
-
-#[derive(Debug, Clone, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct RetryInfo {
-    #[serde(default)]
-    pub attempt: u32,
-    #[serde(default)]
-    pub at: f64,
-    pub error: StructuredError,
 }
 
 #[derive(Debug, Clone, Deserialize)]

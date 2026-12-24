@@ -109,7 +109,7 @@ pub(super) fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
     let Some(submitted) = state.composer.submit(&session_id) else {
         return Vec::new();
     };
-    state.clear_retry(&session_id);
+    state.clear_retry(&session_id, None);
     command_word_hint(state, &submitted.text);
     stamp_prompt(state, &submitted.client_id, state.connection.now());
     vec![Effect::AdmitPrompt {

@@ -298,12 +298,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
 
 fn tick(state: &mut AppState, now: f64) -> Vec<Effect> {
     state.connection.tick(now);
-    if let Some((_, notice, clock)) = &mut state.retry_notice {
-        let text = clock.text(now);
-        if notice.text != text {
-            notice.text = text;
-        }
-    }
     if state.notice.as_ref().is_some_and(|notice| !notice.error)
         && now >= *state.notice_until.get_or_insert(now + 3_000.0)
     {
@@ -327,10 +321,7 @@ pub(super) fn connected(state: &mut AppState) -> Vec<Effect> {
 fn resync(state: &mut AppState) -> Vec<Effect> {
     state.requests.invalidate_reads();
     state.resources_live_seen = false;
-    state.retry_notice = None;
     state.retry_feedback = None;
-    state.retry_statuses.clear();
-    state.retry_notices.clear();
     let mut effects = session::refetch_active(state);
     effects.push(Effect::FetchModelSelection);
     effects.extend(session::refetch_held_queues(state));

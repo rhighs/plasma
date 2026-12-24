@@ -110,7 +110,6 @@ pub fn assistant(
         cost: Some(0.02),
         tokens: Some(tokens()),
         error: None,
-        retry: None,
     })
 }
 

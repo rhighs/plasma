@@ -500,7 +500,7 @@ fn a_long_session_is_never_trimmed() -> Test {
 
 #[test]
 fn leaving_or_switching_session_clears_transient_session_state() -> Test {
-    use plasma_tui_core::app::{Notice, RetryClock, StopAsk};
+    use plasma_tui_core::app::{Notice, RetryStatus, StopAsk};
     let leave: [fn(&mut plasma_tui_core::AppState); 2] = [
         |state| {
             submitted(state, "/new");
@@ -520,20 +520,22 @@ fn leaving_or_switching_session_clears_transient_session_state() -> Test {
             tasks: vec!["t1".into()],
             label: "task".into(),
         });
-        state.retry_notice = Some((
-            Some("msg_1".into()),
-            Notice::info("retrying"),
-            RetryClock {
-                deadline: Some(5_000.0),
-                tail: String::new(),
+        state.retry_statuses.insert(
+            "ses_1".into(),
+            RetryStatus {
+                attempt: None,
+                of: None,
+                next_at: Some(5_000.0),
+                message_id: Some("msg_1".into()),
+                reason: None,
             },
-        ));
+        );
         state.retry_feedback = Some(("ses_1".into(), Notice::info("retried"), 5_000.0));
         state.model_retry = Some("rej_1".into());
         leave(&mut state);
         assert_eq!(state.active_session(), active);
         assert!(state.stop_ask.is_none());
-        assert!(state.retry_notice.is_none());
+        assert!(state.retry_notice().is_none());
         assert!(state.retry_feedback.is_none());
         assert!(state.model_retry.is_none());
     }
@@ -650,7 +652,7 @@ fn session_status_marks_a_running_turn() -> Test {
     )?;
     assert!(state.sessions.is_running("ses_1"));
     assert_eq!(
-        state.retry_notice.as_ref().map(|(_, n, _)| n.text.as_str()),
+        state.retry_notice().map(|notice| notice.text).as_deref(),
         Some("retrying in 4s · attempt 8 of 8: limited")
     );
     assert!(state.notice.is_none());
@@ -678,8 +680,7 @@ fn session_status_marks_a_running_turn() -> Test {
 #[test]
 fn the_retry_notice_counts_down_to_the_next_attempt() -> Test {
     let reason = "provider returned HTTP 503 Service Unavailable with a long explanation";
-    let notice =
-        |state: &plasma_tui_core::AppState| state.retry_notice().map(|notice| notice.text.clone());
+    let notice = |state: &plasma_tui_core::AppState| state.retry_notice().map(|notice| notice.text);
     for next in [10_000, 1_000_000] {
         let mut state = ready();
         update(&mut state, Msg::Tick { now: 1000.0 });
@@ -802,14 +803,11 @@ fn a_retry_clears_when_the_step_recovers_or_the_turn_ends() -> Test {
             },
         );
         assert_eq!(
-            state
-                .retry_notice
-                .as_ref()
-                .map(|(_, n, _)| (n.text.as_str(), n.error)),
-            Some(("retrying: rate limited", true))
+            state.retry_notice(),
+            Some(plasma_tui_core::Notice::error("retrying: rate limited"))
         );
         send_json(&mut state, "evt_resolved", kind, 1300.0, data)?;
-        assert!(state.retry_notice.is_none(), "{kind}");
+        assert!(state.retry_notice().is_none(), "{kind}");
         assert_eq!(
             state.notice.as_ref().map(|n| n.text.as_str()),
             Some("copied"),
@@ -836,7 +834,7 @@ fn retry_feedback_respects_session_and_step_and_preserves_terminal_errors() -> T
                 "sessionID": session, "assistantMessageID": message
             }),
         )?;
-        assert!(state.retry_notice.is_some());
+        assert!(state.retry_notice().is_some());
     }
     update(
         &mut state,
@@ -855,7 +853,7 @@ fn retry_feedback_respects_session_and_step_and_preserves_terminal_errors() -> T
         }),
     )?;
     update(&mut state, Msg::Tick { now: 6000.0 });
-    assert!(state.retry_notice.is_none());
+    assert!(state.retry_notice().is_none());
     assert_eq!(
         state.notice.as_ref().map(|n| n.text.as_str()),
         Some("terminal write failed")
@@ -869,9 +867,9 @@ fn retry_feedback_respects_session_and_step_and_preserves_terminal_errors() -> T
             session_id: "ses_2".into(),
         },
     );
-    assert!(state.retry_notice.is_none());
+    assert!(state.retry_notice().is_none());
     retrying(&mut state, "ses_1", "evt_retry_in_background")?;
-    assert!(state.retry_notice.is_none());
+    assert!(state.retry_notice().is_none());
     Ok(())
 }
 
@@ -887,7 +885,7 @@ fn manual_retry_feedback_expires_without_a_transcript_notice() {
         },
     );
     assert_eq!(
-        state.retry_notice().map(|notice| notice.text.as_str()),
+        state.retry_notice().map(|notice| notice.text).as_deref(),
         Some("nothing to retry: the turn did not fail")
     );
     assert!(state.notice.is_none());
@@ -2817,9 +2815,9 @@ fn per_session_retry_status_and_progress_track_subagents_and_clear_on_idle() -> 
             of: Some(8),
             next_at: Some(15_000.0),
             message_id: Some("msg_c1".to_string()),
+            reason: Some("rate limited".to_string()),
         })
     );
-    assert!(state.sessions.get("ses_child").is_some_and(|s| s.retrying));
 
     send_json(
         &mut state,
@@ -2829,7 +2827,6 @@ fn per_session_retry_status_and_progress_track_subagents_and_clear_on_idle() -> 
         serde_json::json!({ "sessionID": "ses_child", "status": { "type": "busy" } }),
     )?;
     assert!(state.retry_status("ses_child").is_none());
-    assert!(state.sessions.get("ses_child").is_some_and(|s| !s.retrying));
     assert_eq!(state.last_progress("ses_child"), Some(12_000.0));
 
     for (id, kind, ts, data) in [

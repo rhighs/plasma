@@ -1013,10 +1013,8 @@ pub struct AppState {
     pub creating: Option<Creating>,
     pub notice: Option<Notice>,
     pub notice_until: Option<f64>,
-    pub retry_notice: Option<(Option<String>, Notice, RetryClock)>,
     pub retry_feedback: Option<(String, Notice, f64)>,
     pub retry_statuses: HashMap<String, RetryStatus>,
-    pub retry_notices: HashMap<String, (Option<String>, Notice, RetryClock)>,
     pub last_progress: HashMap<String, f64>,
     pub turns: HashMap<String, Turn>,
     pub message_fetches: BTreeMap<String, u64>,
@@ -1076,21 +1074,28 @@ pub struct RetryStatus {
     pub of: Option<u32>,
     pub next_at: Option<f64>,
     pub message_id: Option<String>,
+    pub reason: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct RetryClock {
-    pub deadline: Option<f64>,
-    pub tail: String,
-}
+impl RetryStatus {
+    pub fn countdown(&self, now: f64) -> String {
+        match self.next_at.map(|next_at| next_at - now) {
+            Some(left) if left > 0.0 => format!("retrying in {}s", (left / 1000.0).ceil()),
+            _ => "retrying".to_owned(),
+        }
+    }
 
-impl RetryClock {
-    pub fn text(&self, now: f64) -> String {
-        match self.deadline.map(|deadline| deadline - now) {
-            Some(left) if left > 0.0 => {
-                format!("retrying in {}s{}", (left / 1000.0).ceil(), self.tail)
+    pub fn notice(&self, now: f64) -> Notice {
+        let mut text = self.countdown(now);
+        if let Some(attempt) = self.attempt {
+            text.push_str(&format!(" · attempt {attempt}"));
+            if let Some(total) = self.of {
+                text.push_str(&format!(" of {total}"));
             }
-            _ => format!("retrying{}", self.tail),
+        }
+        match &self.reason {
+            Some(reason) => Notice::error(format!("{text}: {reason}")),
+            None => Notice::info(text),
         }
     }
 }
@@ -1175,13 +1180,19 @@ impl AppState {
             })
     }
 
-    pub fn retry_notice(&self) -> Option<&Notice> {
+    pub fn retry_feedback(&self) -> Option<&Notice> {
         let active = self.active_session()?;
         self.retry_feedback
             .as_ref()
             .filter(|(session, _, until)| session == active && self.connection.now() < *until)
             .map(|(_, notice, _)| notice)
-            .or_else(|| self.retry_notice.as_ref().map(|(_, notice, _)| notice))
+    }
+
+    pub fn retry_notice(&self) -> Option<Notice> {
+        self.retry_feedback().cloned().or_else(|| {
+            self.retry_status(self.active_session()?)
+                .map(|status| status.notice(self.connection.now()))
+        })
     }
 
     pub fn retry_status(&self, session_id: &str) -> Option<&RetryStatus> {
@@ -1257,52 +1268,26 @@ impl AppState {
                 .cloned()
         {
             self.retry_statuses.remove(&evict);
-            self.retry_notices.remove(&evict);
         }
         self.retry_statuses.insert(session_id.to_string(), status);
     }
 
-    pub(crate) fn set_retry_notice(
-        &mut self,
-        session_id: &str,
-        entry: (Option<String>, Notice, RetryClock),
-    ) {
-        if self.active_session() == Some(session_id) {
-            self.retry_notice = Some(entry.clone());
-        }
-        self.retry_notices.insert(session_id.to_string(), entry);
-    }
-
-    pub(crate) fn restore_retry_notice(&mut self, session_id: &str) {
-        let now = self.connection.now();
-        self.retry_notice =
-            self.retry_notices
-                .get(session_id)
-                .cloned()
-                .map(|(mid, mut notice, clock)| {
-                    notice.text = clock.text(now);
-                    (mid, notice, clock)
-                });
-    }
-
-    pub(crate) fn clear_retry_status(&mut self, session_id: &str, message_id: Option<&str>) {
-        let should_clear = self.retry_statuses.get(session_id).is_some_and(|status| {
-            message_id.is_none()
-                || status.message_id.is_none()
-                || status.message_id.as_deref() == message_id
-        });
-        if should_clear {
-            self.retry_statuses.remove(session_id);
-            self.retry_notices.remove(session_id);
-            self.sessions.set_retrying(session_id, false);
-        } else if self
-            .retry_notices
-            .get(session_id)
-            .is_some_and(|(retry_id, _, _)| {
-                message_id.is_none() || retry_id.is_none() || retry_id.as_deref() == message_id
-            })
+    pub(crate) fn clear_retry(&mut self, session_id: &str, message_id: Option<&str>) {
+        let retrying = self
+            .retry_status(session_id)
+            .and_then(|status| status.message_id.as_deref());
+        if let (Some(retrying), Some(message_id)) = (retrying, message_id)
+            && retrying != message_id
         {
-            self.retry_notices.remove(session_id);
+            return;
+        }
+        self.retry_statuses.remove(session_id);
+        if self
+            .retry_feedback
+            .as_ref()
+            .is_some_and(|(id, _, _)| id == session_id)
+        {
+            self.retry_feedback = None;
         }
     }
 
@@ -1343,22 +1328,6 @@ impl AppState {
             self.turns.remove(session_id);
         }
         self.activity.remove(session_id);
-    }
-
-    pub(crate) fn clear_retry(&mut self, session: &str) {
-        if self.active_session() == Some(session) {
-            self.retry_notice = None;
-        }
-        if self
-            .retry_feedback
-            .as_ref()
-            .is_some_and(|(id, _, _)| id == session)
-        {
-            self.retry_feedback = None;
-        }
-        self.retry_statuses.remove(session);
-        self.retry_notices.remove(session);
-        self.sessions.set_retrying(session, false);
     }
 
     pub fn request_scope(&self) -> Vec<String> {

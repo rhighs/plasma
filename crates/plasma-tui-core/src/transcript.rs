@@ -1,12 +1,13 @@
 use plasma_protocol::{
-    AssistantMessage, CompactionMessage, CompactionState, FinishReason, ModelRef, RetryInfo,
-    SessionMessage, StructuredError, TaskStatus, TokenUsage, ToolContent, ToolState,
+    AssistantMessage, CompactionMessage, CompactionState, FinishReason, ModelRef, SessionMessage,
+    StructuredError, TaskStatus, TokenUsage, ToolContent, ToolState,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 pub const MESSAGE_WINDOW: usize = 100_000;
+pub(crate) const TURN_FAILED: &str = "turn failed: ";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum AssistantPart {
@@ -71,7 +72,6 @@ pub struct Assistant {
     pub cost: Option<f64>,
     pub tokens: Option<TokenUsage>,
     pub error: Option<StructuredError>,
-    pub retry: Option<RetryInfo>,
 }
 
 impl Assistant {
@@ -86,7 +86,6 @@ impl Assistant {
             cost: None,
             tokens: None,
             error: None,
-            retry: None,
         }
     }
 
@@ -415,10 +414,23 @@ impl TranscriptMessage {
                 cost: message.cost,
                 tokens: message.tokens.clone(),
                 error: message.error.clone(),
-                retry: message.retry.clone(),
             })),
             local: false,
             revision: 0,
+        }
+    }
+
+    fn failure(&self) -> Option<&str> {
+        match &self.kind {
+            MessageKind::Assistant(assistant) => {
+                assistant.error.as_ref().map(|error| error.message.as_str())
+            }
+            MessageKind::Synthetic {
+                text,
+                source: Some(source),
+                ..
+            } if source == "turn-failed" => Some(text),
+            _ => None,
         }
     }
 
@@ -678,6 +690,24 @@ impl SessionTranscript {
     fn pending(&self, message: &TranscriptMessage) -> bool {
         matches!(message.kind, MessageKind::User { .. })
             && (message.local || self.undelivered.contains(&message.id))
+    }
+
+    fn drop_repeated_failures(&mut self) {
+        let undelivered = &self.undelivered;
+        let mut failed: Option<String> = None;
+        self.messages.retain(|message| {
+            if let Some(error) = message.failure() {
+                failed = Some(error.to_owned());
+            }
+            match &message.kind {
+                MessageKind::User { .. } if !undelivered.contains(&message.id) => failed = None,
+                MessageKind::Notice { text } if message.local && failed.is_some() => {
+                    return text.strip_prefix(TURN_FAILED) != failed.as_deref();
+                }
+                _ => {}
+            }
+            true
+        });
     }
 
     fn invalidate_cache(&mut self) {
@@ -1022,7 +1052,6 @@ impl Transcript {
                         incoming.cost = live.cost;
                         incoming.tokens = live.tokens.clone();
                         incoming.error = live.error.clone();
-                        incoming.retry = live.retry.clone();
                     }
                 }
                 if let Some(existing) = existing {
@@ -1066,6 +1095,7 @@ impl Transcript {
             }
             session.messages.extend(local);
             session.messages.extend(pending);
+            session.drop_repeated_failures();
             session.loaded = true;
             session.invalidate_cache();
         }
@@ -1148,6 +1178,12 @@ impl Transcript {
                 },
             );
         }
+    }
+
+    pub(crate) fn failed_since(&self, session_id: &str, since: Option<f64>, error: &str) -> bool {
+        self.messages(session_id).iter().any(|message| {
+            since.is_none_or(|at| message.created >= at) && message.failure() == Some(error)
+        })
     }
 
     pub fn append_notice(&mut self, session_id: &str, created: f64, text: &str) -> String {
@@ -1326,26 +1362,6 @@ impl Transcript {
         };
         if let MessageKind::Assistant(assistant) = &mut message.kind {
             assistant.close(created);
-            message.revision = revision;
-            session.invalidate_cache();
-        }
-    }
-
-    pub fn clear_active_retry(&mut self, session_id: &str) {
-        let revision = self.bump();
-        let Some(session) = self.sessions.get_mut(session_id) else {
-            return;
-        };
-        let target = session
-            .messages
-            .iter_mut()
-            .rev()
-            .find(|message| matches!(&message.kind, MessageKind::Assistant(_)));
-        let Some(message) = target else {
-            return;
-        };
-        if let MessageKind::Assistant(assistant) = &mut message.kind {
-            assistant.retry = None;
             message.revision = revision;
             session.invalidate_cache();
         }
