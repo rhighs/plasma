@@ -19,11 +19,11 @@ use plasma_protocol::client::{
 };
 use plasma_protocol::{
     AgentInfo, Client, CommandInfo, CompactionSettings, ConfigEntry, Error as ProtocolError,
-    EventClient, FileDiff, FileEntry, FormAnswer, FormInfo, InboxUser, InputReceipt,
-    IntegrationInfo, InterruptResponse, LocationInfo, LocationList, LocationQuery, McpConfig,
-    McpDraft, McpLogin, McpSaved, McpServer, MessagePage, ModelInfo, ModelRef, ModelSelection,
-    ModelSelectionUpdate, ResourceSettings, ResourceSettingsPatch, ResourceStatus, RetryResponse,
-    SessionInfo, SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsInfo,
+    EventClient, FileDiff, FileEntry, FormAnswer, FormInfo, InboxUser, IntegrationInfo,
+    InterruptResponse, LocationInfo, LocationList, LocationQuery, McpConfig, McpDraft, McpLogin,
+    McpSaved, McpServer, MessagePage, ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate,
+    ResourceSettings, ResourceSettingsPatch, ResourceStatus, RetryResponse, SessionInfo,
+    SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsInfo,
 };
 use plasma_provider::{Listed, Provider};
 use plasma_store::Reader;
@@ -490,26 +490,6 @@ impl Backend for Local {
         })
     }
 
-    fn input<'a>(
-        &'a self,
-        session_id: &'a str,
-        request_id: &'a str,
-    ) -> BoxFuture<'a, plasma_protocol::Result<Option<InputReceipt>>> {
-        Box::pin(async move {
-            let session = session_id.to_owned();
-            let request = request_id.to_owned();
-            let val = self
-                .0
-                .blocking(move |r| {
-                    need(r, &session)?;
-                    serde_json::to_value(r.input(&session, &request)?.val)
-                        .map_err(|e| ProtocolError::Retryable(e.to_string()).into())
-                })
-                .await?;
-            decode(val)
-        })
-    }
-
     fn interrupt<'a>(
         &'a self,
         session_id: &'a str,
@@ -692,13 +672,6 @@ impl Backend for Local {
                 })
                 .await?;
             decode(Value::Array(data))
-        })
-    }
-
-    fn task<'a>(&'a self, task_id: &'a str) -> BoxFuture<'a, plasma_protocol::Result<TaskInfo>> {
-        Box::pin(async move {
-            let t = self.0.find_task(task_id).await?;
-            decode(self.0.task(t).await?)
         })
     }
 

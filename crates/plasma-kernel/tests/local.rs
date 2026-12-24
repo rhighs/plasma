@@ -6,7 +6,7 @@ use std::time::Duration;
 use plasma_kernel::local::{Local, Opts};
 use plasma_kernel::{Config, Kernel};
 use plasma_protocol::{
-    Client, CommandRequest, Event, EventClient, FormAnswer, FormValue, InputIntent,
+    Client, CommandRequest, Event, EventClient, FormAnswer, FormValue, InputIntent, InputReceipt,
     MessageListQuery, ModelRef, PromptRequest, SessionCreateRequest, SessionMessage, SessionUpdate,
     SkillSettingsPatch,
 };
@@ -246,6 +246,15 @@ impl Harness {
         let first = ev.next().await?;
         assert_eq!(first.event_type, "kernel.ready");
         Ok(ev)
+    }
+
+    async fn receipt(
+        &self,
+        sid: &str,
+        rid: &str,
+    ) -> Result<Option<InputReceipt>, Box<dyn std::error::Error>> {
+        let val = self.kernel.input(sid, rid).await?;
+        Ok(val.map(serde_json::from_value).transpose()?)
     }
 
     async fn session(&self) -> Result<String, Box<dyn std::error::Error>> {
@@ -551,8 +560,7 @@ async fn provider_http_failures_preserve_public_cause_and_finalize_once() -> Tes
         .await??;
 
         let receipt = h
-            .client
-            .input(&sid, request_id)
+            .receipt(&sid, request_id)
             .await?
             .ok_or("missing input receipt")?;
         assert_eq!(receipt.session_id, sid);
@@ -732,8 +740,7 @@ async fn interrupt_during_provider_retry_backoff_finalizes_once() -> Test {
     assert_eq!(h.bodies.lock().map_err(|e| e.to_string())?.len(), 1);
 
     let receipt = h
-        .client
-        .input(&sid, request_id)
+        .receipt(&sid, request_id)
         .await?
         .ok_or("missing input receipt")?;
     let turn = receipt.turn_id.as_deref().ok_or("missing receipt turn")?;
@@ -900,10 +907,10 @@ async fn prompt_preflight_rejects_unknown_session_and_model_provider() -> Test {
     );
 
     assert!(matches!(
-        h.client.input(MISSING, UNKNOWN_SESSION_REQUEST).await,
-        Err(Error::NotFound(message)) if message == format!("unknown session {MISSING}")
+        h.kernel.input(MISSING, UNKNOWN_SESSION_REQUEST).await,
+        Err(plasma_kernel::Error::UnknownSession(id)) if id == MISSING
     ));
-    assert_eq!(h.client.input(SID, UNKNOWN_PROVIDER_REQUEST).await?, None);
+    assert_eq!(h.receipt(SID, UNKNOWN_PROVIDER_REQUEST).await?, None);
 
     let reader = h.kernel.reader().await?;
     assert!(reader.aggregate(MISSING)?.is_empty());
@@ -2210,7 +2217,11 @@ async fn background_shell_failure_and_log_tail_are_retrievable_locally() -> Test
             )
         })
         .await?;
-        let task = tokio::time::timeout(WAIT, h.client.task(&terminal.id)).await??;
+        let tasks = tokio::time::timeout(WAIT, h.client.tasks(&sid)).await??;
+        let task = tasks
+            .iter()
+            .find(|t| t.id == terminal.id)
+            .ok_or("missing shell task")?;
         assert_eq!(task.parent_id, sid);
         assert_eq!(task.kind.as_deref(), Some("shell"));
         assert!(task.background);
@@ -2303,7 +2314,7 @@ async fn a_full_session_queue_does_not_block_another_sessions_shell() -> Test {
             "unexpected prompt response: {response:?}"
         );
         assert_eq!(
-            tokio::time::timeout(WAIT, h.client.input(&first, request_id)).await??,
+            tokio::time::timeout(WAIT, h.receipt(&first, request_id)).await??,
             None
         );
 
@@ -2407,7 +2418,7 @@ async fn prompt_delivery_preserves_steer_and_queue_at_local_boundary() -> Test {
                 },
             )
             .await?;
-        let receipt = h.client.input(&sid, id).await?.ok_or("missing receipt")?;
+        let receipt = h.receipt(&sid, id).await?.ok_or("missing receipt")?;
         assert_eq!(receipt.intent, intent);
         assert_eq!(receipt.admission, Some(admission));
         assert_eq!(receipt.state, InputState::Admitted);
@@ -2416,11 +2427,7 @@ async fn prompt_delivery_preserves_steer_and_queue_at_local_boundary() -> Test {
     let second = tokio::time::timeout(WAIT, received.recv())
         .await?
         .ok_or("missing second call")?;
-    let pending = h
-        .client
-        .input(&sid, "queued")
-        .await?
-        .ok_or("missing queue")?;
+    let pending = h.receipt(&sid, "queued").await?.ok_or("missing queue")?;
     assert_eq!(pending.state, InputState::Admitted);
     assert_eq!(pending.turn_id, None);
     assert!(second.contains("steered-boundary-input"));
@@ -2430,21 +2437,9 @@ async fn prompt_delivery_preserves_steer_and_queue_at_local_boundary() -> Test {
         .await?
         .ok_or("missing queued call")?;
     until(&mut events, "session.execution.succeeded").await?;
-    let first = h
-        .client
-        .input(&sid, "first")
-        .await?
-        .ok_or("missing first")?;
-    let steered = h
-        .client
-        .input(&sid, "steered")
-        .await?
-        .ok_or("missing steer")?;
-    let queued = h
-        .client
-        .input(&sid, "queued")
-        .await?
-        .ok_or("missing queue")?;
+    let first = h.receipt(&sid, "first").await?.ok_or("missing first")?;
+    let steered = h.receipt(&sid, "steered").await?.ok_or("missing steer")?;
+    let queued = h.receipt(&sid, "queued").await?.ok_or("missing queue")?;
     assert_eq!(steered.intent, InputIntent::Steer);
     assert_eq!(steered.actual_delivery, Some(InputDelivery::Steer));
     assert_eq!(steered.turn_id, first.turn_id);
@@ -2464,15 +2459,11 @@ async fn prompt_delivery_preserves_steer_and_queue_at_local_boundary() -> Test {
 async fn input_receipts_match_durable_events_and_survive_a_lost_ack() -> Test {
     let h = Harness::start(vec![text(&["done"])]).await?;
     let sid = h.session().await?;
-    assert_eq!(h.client.input(&sid, "missing").await?, None);
+    assert_eq!(h.receipt(&sid, "missing").await?, None);
     let mut events = h.events().await?;
     h.prompt(&sid, "receipt", "input").await?;
     let seen = until(&mut events, "session.execution.succeeded").await?;
-    let receipt = h
-        .client
-        .input(&sid, "receipt")
-        .await?
-        .ok_or("missing receipt")?;
+    let receipt = h.receipt(&sid, "receipt").await?.ok_or("missing receipt")?;
     assert_eq!(receipt.state, plasma_protocol::InputState::Consumed);
     assert!(receipt.message_id.is_some());
     assert!(receipt.turn_id.is_some());
@@ -2482,7 +2473,7 @@ async fn input_receipts_match_durable_events_and_survive_a_lost_ack() -> Test {
         .rfind(|e| e.event_type == "session.input.updated")
         .ok_or("missing receipt event")?;
     assert_eq!(
-        serde_json::from_value::<plasma_protocol::InputReceipt>(frame.data.clone())?,
+        serde_json::from_value::<InputReceipt>(frame.data.clone())?,
         receipt
     );
     let first = seen
@@ -2492,11 +2483,11 @@ async fn input_receipts_match_durable_events_and_survive_a_lost_ack() -> Test {
     assert!(first.data.get("turnID").is_none());
     h.prompt(&sid, "receipt", "lost acknowledgement retry")
         .await?;
-    assert_eq!(h.client.input(&sid, "receipt").await?, Some(receipt));
+    assert_eq!(h.receipt(&sid, "receipt").await?, Some(receipt));
     assert_eq!(h.bodies.lock().map_err(|e| e.to_string())?.len(), 1);
     assert!(matches!(
-        h.client.input("missing-session", "receipt").await,
-        Err(plasma_protocol::Error::NotFound(_))
+        h.kernel.input("missing-session", "receipt").await,
+        Err(plasma_kernel::Error::UnknownSession(_))
     ));
     h.shutdown().await;
     Ok(())

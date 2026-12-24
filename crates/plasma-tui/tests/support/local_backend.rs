@@ -4,11 +4,11 @@ use plasma_protocol::client::{
 };
 use plasma_protocol::{
     AgentInfo, CommandInfo, CompactionSettings, ConfigEntry, Error, FileDiff, FileEntry,
-    FormAnswer, FormInfo, InboxUser, InputReceipt, IntegrationInfo, InterruptResponse,
-    LocationInfo, LocationList, LocationQuery, McpConfig, McpDraft, McpLogin, McpSaved, McpServer,
-    MessagePage, ModelInfo, ModelSelection, ModelSelectionUpdate, ResourceSettings,
-    ResourceSettingsPatch, ResourceStatus, Result, RetryResponse, SessionInfo, SessionPage,
-    SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsInfo,
+    FormAnswer, FormInfo, InboxUser, IntegrationInfo, InterruptResponse, LocationInfo,
+    LocationList, LocationQuery, McpConfig, McpDraft, McpLogin, McpSaved, McpServer, MessagePage,
+    ModelInfo, ModelSelection, ModelSelectionUpdate, ResourceSettings, ResourceSettingsPatch,
+    ResourceStatus, Result, RetryResponse, SessionInfo, SessionPage, SkillInfo, SkillSettings,
+    SkillSettingsPatch, TaskInfo, VcsInfo,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -234,13 +234,6 @@ impl Backend for RecordingBackend {
         };
         self.record_unit("session.shell", &[id], vec![], body)
     }
-    fn input<'a>(
-        &'a self,
-        id: &'a str,
-        rid: &'a str,
-    ) -> BoxFuture<'a, Result<Option<InputReceipt>>> {
-        self.record("session.input.get", &[id, rid], vec![], Value::Null)
-    }
     fn interrupt<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<InterruptResponse>> {
         self.record_page("session.interrupt", &[id], vec![], Value::Null)
     }
@@ -316,9 +309,6 @@ impl Backend for RecordingBackend {
     }
     fn tasks<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Vec<TaskInfo>>> {
         self.record("task.list", &[id], vec![], Value::Null)
-    }
-    fn task<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<TaskInfo>> {
-        self.record("task.get", &[id], vec![], Value::Null)
     }
     fn cancel_task<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<TaskInfo>> {
         self.record("task.cancel", &[id], vec![], Value::Null)

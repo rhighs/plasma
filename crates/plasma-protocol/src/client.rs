@@ -59,11 +59,6 @@ pub trait Backend: Send + Sync {
         command: &'a str,
         background: bool,
     ) -> BoxFuture<'a, Result<()>>;
-    fn input<'a>(
-        &'a self,
-        session_id: &'a str,
-        request_id: &'a str,
-    ) -> BoxFuture<'a, Result<Option<crate::InputReceipt>>>;
     fn interrupt<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, Result<InterruptResponse>>;
     fn forms<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, Result<Vec<FormInfo>>>;
     fn questions(&self) -> BoxFuture<'_, Result<Vec<FormInfo>>>;
@@ -112,7 +107,6 @@ pub trait Backend: Send + Sync {
         location: Option<&'a LocationQuery>,
     ) -> BoxFuture<'a, Result<Vec<AgentInfo>>>;
     fn tasks<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, Result<Vec<TaskInfo>>>;
-    fn task<'a>(&'a self, task_id: &'a str) -> BoxFuture<'a, Result<TaskInfo>>;
     fn cancel_task<'a>(&'a self, task_id: &'a str) -> BoxFuture<'a, Result<TaskInfo>>;
     fn restart_task<'a>(&'a self, task_id: &'a str) -> BoxFuture<'a, Result<TaskInfo>>;
     fn find_files<'a>(
