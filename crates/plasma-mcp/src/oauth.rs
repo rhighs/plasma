@@ -66,8 +66,13 @@ fn file(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("mcp-oauth-{}.toml", slug(name)))
 }
 
-pub(crate) fn forget(dir: &Path, name: &str) {
-    let _ = std::fs::remove_file(file(dir, name));
+pub(crate) fn forget(dir: &Path, name: &str) -> Result<bool, String> {
+    let p = file(dir, name);
+    match std::fs::remove_file(&p) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("{}: {e}", p.display())),
+    }
 }
 
 fn read(p: &Path, endpoint: &str) -> Option<Saved> {

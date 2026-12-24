@@ -40,7 +40,7 @@ Open `/resume` inside the TUI to browse past conversations. `-c` (`--continue`) 
 | Command | Behavior |
 | --- | --- |
 | `plasma run <prompt>` | Streams the answer to stdout and writes reasoning, tool progress, background task transitions (`task <title>: <status>`), and a `plasma -s <id>` resume line to stderr after opening the session. An error may appear after the resume line. Pass `--json` to emit newline-delimited JSON events (including owned `task.updated` events); once the turn settles and its session outcome is read, it emits a final `run.finished` frame. Under load, `--json` can skip `session.text.delta` events, but `session.text.ended` always has the full text. Startup failure, interruption, or event-stream loss can end the process before that frame, so callers must also handle process exit without a terminal JSON event. |
-| `plasma ask <prompt>` | Prints only the final reply to stdout in an archived session. Supports `--max-chars <n>` to cap reply length, `--json-schema <json-or-file>` to validate structured output, and `--mcp` to enable configured MCP servers. |
+| `plasma ask <prompt>` | Prints only the final reply to stdout in an archived session. Supports `--max-chars <n>` to cap reply length, `--json-schema <json-or-file>` to validate structured output, and `--mcp` to enable configured MCP servers. A failed turn prints its error and a `plasma -s <id>` hint to stderr and exits 1. |
 | `plasma acp` | Runs a foreground Agent Client Protocol (ACP v1 and v2) server over stdin/stdout for editors such as Zed. See [ACP](acp.md). |
 
 Both `run` and `ask` read from stdin when `<prompt>` is omitted or `-`. Both accept `--dir <path>` to set the working directory and `--model <provider>/<model>` (optionally `#<effort>`) to override the default model.
@@ -52,6 +52,8 @@ plasma run --worktree 'Review the latest commit'
 plasma ask --dir ./src --max-chars 200 'What does this directory contain?'
 ```
 
+If the reader of stdout goes away (for example `plasma run --json ... | head -2`), `run` and `ask` cancel the turn, stop its tools and exit 141. Redirect stdout to `/dev/null` to let the turn finish without output. On Windows the turn stops at the next write.
+
 Tool calls execute directly without permission prompts.
 
 ## Local model gateway
@@ -62,8 +64,8 @@ Tool calls execute directly without permission prompts.
 
 | Command | Purpose |
 | --- | --- |
-| `plasma login <provider>` / `plasma logout <provider>` | Save or remove a provider API key. `login` reads the key from a prompt, or from stdin when piped. |
-| `plasma mcp` | List, add, remove, enable, disable, test, or OAuth-login MCP servers. See [MCP servers](settings.md#mcp-servers). |
+| `plasma login <provider>` / `plasma logout <provider>` | Save or remove a provider API key. `login` reads the key from a prompt, or from stdin when piped. `logout` exits 1 when no key was saved. |
+| `plasma mcp` | List, add, remove, enable, disable, test, or OAuth-login MCP servers. `plasma mcp logout <name>` exits 1 when no login was saved. See [MCP servers](settings.md#mcp-servers). |
 | `plasma init` | Scaffold `.plasma/config.toml` in the current directory. |
 | `plasma config` | Inspect effective settings, read or update keys in `~/.plasma/config.toml` (`get`, `set`, `unset`, `path`), or pass `--prompt` to print the assembled system prompt. |
 | `plasma doctor` | Print version, resolved paths, providers and credential status, active model, resource limits, MCP server status, and first-request token estimate. |

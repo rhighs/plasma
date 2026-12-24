@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use crate::out::outln;
 use crate::paint::Paint;
 
 pub const USAGE: &str = "usage: plasma config get <key> | set <key> <value> | unset <key> | path";
@@ -134,7 +135,7 @@ pub fn run(args: &[String]) -> Result<u8, String> {
     let path = file()?;
     match args {
         [c] if c == "path" => {
-            println!("{}", path.display());
+            outln!("{}", path.display());
             Ok(0)
         }
         [c, key] if c == "get" => {
@@ -142,12 +143,12 @@ pub fn run(args: &[String]) -> Result<u8, String> {
             let doc: toml::Table =
                 toml::from_str(&read(&path)?).map_err(|e| format!("{}: {e}", path.display()))?;
             match get_value(&doc, table, k) {
-                Some(toml::Value::String(v)) => println!("{v}"),
-                Some(toml::Value::Boolean(v)) => println!("{v}"),
-                Some(toml::Value::Integer(v)) => println!("{v}"),
-                Some(toml::Value::Float(v)) => println!("{v}"),
-                Some(_) => println!("(not a scalar)"),
-                None => println!("(unset)"),
+                Some(toml::Value::String(v)) => outln!("{v}"),
+                Some(toml::Value::Boolean(v)) => outln!("{v}"),
+                Some(toml::Value::Integer(v)) => outln!("{v}"),
+                Some(toml::Value::Float(v)) => outln!("{v}"),
+                Some(_) => outln!("(not a scalar)"),
+                None => outln!("(unset)"),
             }
             Ok(0)
         }
@@ -169,7 +170,7 @@ pub fn run(args: &[String]) -> Result<u8, String> {
                     Ok(next)
                 })?;
             }
-            println!("unset {key}");
+            outln!("unset {key}");
             Ok(0)
         }
         [c, key, val] if c == "set" => {
@@ -184,7 +185,7 @@ pub fn run(args: &[String]) -> Result<u8, String> {
                 })?;
                 Ok(next)
             })?;
-            println!(
+            outln!(
                 "{}",
                 Paint::stdout().green(&format!("set {key} in {}", path.display()))
             );

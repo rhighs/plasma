@@ -149,3 +149,74 @@ fn login_stores_an_api_key_for_a_known_provider_only() -> R {
     assert_eq!(saved.trim(), "sk-ant-test-key");
     Ok(())
 }
+
+#[test]
+fn a_closed_stdout_ends_one_shot_commands_quietly() -> R {
+    let env = common::TestEnv::new()?;
+    for args in [
+        &["--help"][..],
+        &["--version"],
+        &["config"],
+        &["config", "path"],
+        &["doctor"],
+        &["mcp", "list"],
+    ] {
+        let out = env
+            .cmd()
+            .args(args)
+            .current_dir(env.home())
+            .stdout(std::io::pipe()?.1)
+            .output()?;
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
+        assert!(out.stderr.is_empty(), "{args:?}: {out:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn logout_succeeds_only_when_a_saved_login_was_removed() -> R {
+    let env = common::TestEnv::new()?;
+    let creds = env.home().join("data/plasma/credentials");
+    std::fs::create_dir_all(creds.join("stuck"))?;
+    std::fs::create_dir_all(creds.join("mcp-oauth-stuck.toml"))?;
+    std::fs::write(creds.join("anthropic"), "test-key")?;
+    std::fs::write(creds.join("mcp-oauth-docs.toml"), "")?;
+    for (args, want) in [
+        (&["logout", "anthropic"][..], None),
+        (
+            &["logout", "anthropic"],
+            Some("no saved login for anthropic"),
+        ),
+        (&["logout", "nosuch"], Some("no saved login for nosuch")),
+        (&["logout", "stuck"], Some("credentials/stuck: ")),
+        (&["mcp", "logout", "docs"], None),
+        (&["mcp", "logout", "docs"], Some("no saved login for docs")),
+        (
+            &["mcp", "logout", "nosuch"],
+            Some("no saved login for nosuch"),
+        ),
+        (
+            &["mcp", "logout", "stuck"],
+            Some("credentials/mcp-oauth-stuck.toml: "),
+        ),
+    ] {
+        let out = env.cmd().args(args).current_dir(env.home()).output()?;
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr).replace('\\', "/");
+        let name = args.last().ok_or("no name")?;
+        assert_eq!(
+            out.status.code(),
+            Some(i32::from(want.is_some())),
+            "{args:?}"
+        );
+        assert!(stderr.contains(want.unwrap_or_default()), "{stderr}");
+        assert_eq!(
+            stdout.contains(&format!("logged out of {name}")),
+            want.is_none(),
+            "{args:?}: {stdout}"
+        );
+    }
+    assert!(!creds.join("anthropic").exists());
+    assert!(!creds.join("mcp-oauth-docs.toml").exists());
+    Ok(())
+}

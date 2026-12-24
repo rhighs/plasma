@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::out::outln;
 use crate::paint::Paint;
 use plasma_kernel::mcpcfg::{self, Draft, Layer};
 
@@ -84,12 +85,12 @@ async fn list(args: &[String]) -> Result<u8, String> {
                 })
             })
             .collect();
-        println!("{}", serde_json::Value::Array(rows));
+        outln!("{}", serde_json::Value::Array(rows));
         return Ok(0);
     }
     let p = Paint::stdout();
     if all.is_empty() {
-        println!("no MCP servers; plasma mcp add <name> --url <url>");
+        outln!("no MCP servers; plasma mcp add <name> --url <url>");
     }
     for f in &all {
         let st = format!("{:<9}", state(f));
@@ -97,7 +98,7 @@ async fn list(args: &[String]) -> Result<u8, String> {
             "enabled" => p.green(&st),
             _ => p.dim(&st),
         };
-        println!(
+        outln!(
             "{} {st} {}",
             p.bold(&format!("{:<18}", f.name)),
             p.dim(&transport_label(f))
@@ -158,7 +159,7 @@ async fn add(args: &[String]) -> Result<u8, String> {
     let cwd = cwd()?;
     let layer = layer.unwrap_or(Layer::Global);
     let file = mcpcfg::add(&cwd, &creds()?, &d, Some(layer), false)?;
-    println!("added `{name}` to {}", file.display());
+    outln!("added `{name}` to {}", file.display());
     Ok(0)
 }
 
@@ -167,7 +168,7 @@ async fn remove(args: &[String]) -> Result<u8, String> {
     let cwd = cwd()?;
     let file = mcpcfg::remove(&cwd, &creds()?, name)?
         .ok_or_else(|| format!("no MCP server named `{name}`; see plasma mcp list"))?;
-    println!("removed `{name}` from {}", file.display());
+    outln!("removed `{name}` from {}", file.display());
     Ok(0)
 }
 
@@ -176,7 +177,7 @@ async fn toggle(args: &[String], on: bool) -> Result<u8, String> {
     if !mcpcfg::set_enabled(&cwd()?, name, on)? {
         return Err(format!("no MCP server named `{name}`; see plasma mcp list"));
     }
-    println!("{} `{name}`", if on { "enabled" } else { "disabled" });
+    outln!("{} `{name}`", if on { "enabled" } else { "disabled" });
     Ok(0)
 }
 
@@ -204,9 +205,9 @@ async fn start_one(name: &str) -> Result<plasma_mcp::Servers, String> {
 
 async fn check(name: &str) -> Result<u8, String> {
     let servers = start_one(name).await?;
-    let code = check_started(&servers);
+    let status = servers.status();
     servers.shutdown().await;
-    Ok(code)
+    Ok(report(&status))
 }
 
 fn format_ready_tools(tools: usize, tool_names: &[String]) -> String {
@@ -218,12 +219,12 @@ fn format_ready_tools(tools: usize, tool_names: &[String]) -> String {
     format!("{tools} tools ({}{more})", shown.join(", "))
 }
 
-fn check_started(servers: &plasma_mcp::Servers) -> u8 {
+fn report(status: &[plasma_mcp::Status]) -> u8 {
     let p = Paint::stdout();
     let mut code = 1;
-    for s in servers.status() {
+    for s in status {
         if s.state == "needs_auth" {
-            println!(
+            outln!(
                 "{} {}",
                 p.bold(&s.name),
                 p.yellow(&format!("needs a login: run `plasma mcp login {}`", s.name))
@@ -232,7 +233,7 @@ fn check_started(servers: &plasma_mcp::Servers) -> u8 {
         }
         if s.state == "ready" {
             code = 0;
-            println!(
+            outln!(
                 "{} {} {}",
                 p.bold(&s.name),
                 p.green("ok"),
@@ -244,7 +245,7 @@ fn check_started(servers: &plasma_mcp::Servers) -> u8 {
             "connecting" => "did not settle within 30 seconds",
             other => other,
         });
-        println!(
+        outln!(
             "{} {}",
             p.bold(&s.name),
             p.red(&format!("failed: {reason}"))
@@ -278,7 +279,7 @@ async fn run_login(servers: &plasma_mcp::Servers, name: &str) -> Result<u8, Stri
     let p = Paint::stdout();
     let url = servers.login(name).await?;
     plasma_kernel::open_url(&url);
-    println!("opening your browser to log in to {name}; if it does not open, visit:\n{url}");
+    outln!("opening your browser to log in to {name}; if it does not open, visit:\n{url}");
     for _ in 0..WAIT {
         tokio::time::sleep(Duration::from_secs(1)).await;
         let Some(s) = servers.status().into_iter().find(|s| s.name == name) else {
@@ -286,7 +287,7 @@ async fn run_login(servers: &plasma_mcp::Servers, name: &str) -> Result<u8, Stri
         };
         match (s.state, s.error) {
             ("ready", _) => {
-                println!("{}", p.green(&format!("logged in; {name} works")));
+                outln!("{}", p.green(&format!("logged in; {name} works")));
                 return Ok(0);
             }
             ("needs_auth", Some(e)) => {
@@ -304,8 +305,10 @@ async fn run_login(servers: &plasma_mcp::Servers, name: &str) -> Result<u8, Stri
 async fn logout(args: &[String]) -> Result<u8, String> {
     let name = one(args)?;
     plasma_mcp::check_name(name)?;
-    plasma_mcp::forget_login(&creds()?, name);
-    println!(
+    if !plasma_mcp::forget_login(&creds()?, name)? {
+        return Err(format!("no saved login for {name}"));
+    }
+    outln!(
         "{}",
         Paint::stdout().green(&format!("logged out of {name}"))
     );

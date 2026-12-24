@@ -2,7 +2,8 @@
 
 mod common;
 
-use std::process::{Command, Output};
+use std::io::{BufRead, BufReader};
+use std::process::{Command, Output, Stdio};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -40,6 +41,10 @@ fn doctor(env: &common::TestEnv, mcp: &str) -> R<Output> {
 }
 
 fn doctor_with(env: &common::TestEnv, model: &str, mcp: &str) -> R<Output> {
+    Ok(doctor_cmd(env, model, mcp)?.output()?)
+}
+
+fn doctor_cmd(env: &common::TestEnv, model: &str, mcp: &str) -> R<Command> {
     let home = env.home();
     let work = home.join("work");
     std::fs::create_dir_all(&work)?;
@@ -56,7 +61,17 @@ fn doctor_with(env: &common::TestEnv, model: &str, mcp: &str) -> R<Output> {
              {mcp}"
         ),
     )?;
-    Ok(env.cmd().arg("doctor").current_dir(work).output()?)
+    let mut cmd = env.cmd();
+    cmd.arg("doctor").current_dir(work);
+    Ok(cmd)
+}
+
+fn pid_alive(pid: &str) -> bool {
+    Command::new("kill")
+        .args(["-0", pid])
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 fn has_row(text: &str, prefix: &[&str]) -> bool {
@@ -155,11 +170,37 @@ fn doctor_reports_timeout_failure_reason_and_reaps_hung_mcp_server() -> R {
 
     let pid = std::fs::read_to_string(&pidfile)?.trim().to_owned();
     assert!(!pid.is_empty(), "hung MCP server never started");
-    let alive = Command::new("kill")
-        .args(["-0", &pid])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    assert!(!alive, "hung MCP server {pid} leaked after `plasma doctor`");
+    assert!(
+        !pid_alive(&pid),
+        "hung MCP server {pid} leaked after `plasma doctor`"
+    );
+    Ok(())
+}
+
+#[test]
+fn doctor_leaves_no_mcp_server_when_the_reader_closes_before_the_mcp_section() -> R {
+    let env = common::TestEnv::new()?;
+    let pidfile = env.home().join("work/mcp.pid");
+    let server = format!(
+        "[mcp.healthy]\ncommand = '/bin/sh'\n\
+         args = ['-c', 'echo $$ > \"$PIDFILE\"; . ./fake-mcp.sh; exec sleep 30']\n\
+         env = {{ PIDFILE = '{}' }}\n",
+        pidfile.display()
+    );
+    let mut child = doctor_cmd(&env, "fake/m", &server)?
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let stdout = child.stdout.take().ok_or("no stdout")?;
+    BufReader::new(stdout)
+        .lines()
+        .find(|l| l.as_ref().is_ok_and(|l| l.starts_with("prefix ")))
+        .ok_or("no prefix row")??;
+    let out = child.wait_with_output()?;
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    let pid = std::fs::read_to_string(&pidfile)?.trim().to_owned();
+    assert!(!pid.is_empty(), "the MCP server never started");
+    assert!(!pid_alive(&pid), "MCP server {pid} leaked");
     Ok(())
 }

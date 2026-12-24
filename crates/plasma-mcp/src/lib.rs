@@ -26,8 +26,8 @@ pub use config::{
 };
 pub use rpc::Fail;
 
-pub fn forget_login(dir: &std::path::Path, name: &str) {
-    oauth::forget(dir, name);
+pub fn forget_login(dir: &std::path::Path, name: &str) -> Result<bool, String> {
+    oauth::forget(dir, name)
 }
 pub use tools::{Catalog, PREFIX, RESULT_MAX, Tool, changes};
 
