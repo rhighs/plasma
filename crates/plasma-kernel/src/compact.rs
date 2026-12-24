@@ -1,6 +1,6 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use plasma_provider::{Clear, Finish, Message, ModelRequest, Part, Role, Usage, Wire};
+use plasma_provider::{Clear, Finish, Message, ModelRequest, Part, Role, Style, Usage, Wire};
 use plasma_tools::Output;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -88,7 +88,12 @@ impl std::str::FromStr for Buffer {
 const PROMPT: &str = "Summarize this session so far so the work can continue from the summary alone. Do not call tools. Use these sections: Goal; Decisions; Files touched (paths and what changed); Current state; Open tasks; Next step. Quote exact paths, names, commands and errors. Stay under 2000 tokens.";
 
 fn claude(m: &Resolved) -> bool {
-    m.provider.wire_of(&m.id) == Wire::Anthropic
+    let signed = match m.provider.wire_of(&m.id) {
+        Wire::Anthropic => true,
+        Wire::OpenaiChat => m.provider.reasoning.style == Style::Openrouter,
+        _ => false,
+    };
+    signed
         && m.id
             .rsplit('/')
             .next()
@@ -493,11 +498,13 @@ mod tests {
 
     #[test]
     fn claude_rules_follow_the_model_wire_and_bare_id() {
-        use plasma_provider::{Auth, Effort, Model, ModelRequest, Provider, Reasoning, Wire};
+        use plasma_provider::{
+            Auth, Effort, Model, ModelRequest, Provider, Reasoning, Style, Wire,
+        };
 
         use super::Thinking;
 
-        let provider = Provider {
+        let mut provider = Provider {
             name: "gateway".into(),
             wire: Wire::OpenaiChat,
             base_url: "http://127.0.0.1:9/v1".into(),
@@ -517,7 +524,7 @@ mod tests {
             ],
             reasoning: Reasoning::default(),
         };
-        let rules = |id: &str| {
+        let rules = |provider: &Provider, id: &str| {
             let m = crate::Resolved {
                 provider: provider.clone(),
                 id: id.into(),
@@ -540,9 +547,12 @@ mod tests {
             let bound = matches!(super::thinking(&m, &req), Thinking::Prefix(_));
             (req.clear.is_some(), bound)
         };
-        assert_eq!(rules("anthropic/claude-opus-5-6"), (true, true));
-        assert_eq!(rules("claude-sonnet-4-5"), (true, false));
-        assert_eq!(rules("vendor/claude-opus-5-6"), (false, false));
-        assert_eq!(rules("gpt-4o"), (false, false));
+        assert_eq!(rules(&provider, "anthropic/claude-opus-5-6"), (true, true));
+        assert_eq!(rules(&provider, "claude-sonnet-4-5"), (true, false));
+        assert_eq!(rules(&provider, "vendor/claude-opus-5-6"), (false, false));
+        assert_eq!(rules(&provider, "gpt-4o"), (false, false));
+        provider.reasoning.style = Style::Openrouter;
+        assert_eq!(rules(&provider, "vendor/claude-opus-5-6"), (true, true));
+        assert_eq!(rules(&provider, "gpt-4o"), (false, false));
     }
 }

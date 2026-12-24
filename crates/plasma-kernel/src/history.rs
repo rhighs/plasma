@@ -126,6 +126,10 @@ fn render(
                 "reasoning" if s("redacted").is_some() => {
                     parts.extend(s("redacted").map(Part::Redacted));
                 }
+                "reasoning" if p.data["details"].is_array() => {
+                    let details = p.data["details"].as_array().cloned();
+                    parts.extend(details.map(Part::ReasoningDetails));
+                }
                 "reasoning" => parts.push(Part::Reasoning {
                     text: s("text").unwrap_or_default(),
                     signature: s("signature").filter(|x| !x.is_empty()),
@@ -197,7 +201,10 @@ pub(crate) fn retained(msgs: &[Message]) -> u64 {
                     + crate::prompt::estimate(&input.to_string()) as u64
             }
             Part::Image { .. } => 1600,
-            Part::Reasoning { .. } | Part::Redacted(_) | Part::Phase(_) => 0,
+            Part::Reasoning { .. }
+            | Part::Redacted(_)
+            | Part::ReasoningDetails(_)
+            | Part::Phase(_) => 0,
         })
         .sum()
 }

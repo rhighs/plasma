@@ -452,6 +452,7 @@ mod tests {
     use super::fetch;
     use crate::effort;
     use crate::provider::{Auth, Discovery, Model, Price, Provider, Wire};
+    use crate::types::Usage;
 
     async fn serve(routes: Vec<(&'static str, Value)>) -> std::io::Result<String> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -614,6 +615,16 @@ mod tests {
         effort::learn(&http, &c, None, &got).await;
         assert!(close(c.price("a/cached"), [3.0, 15.0, 0.3, 3.75]));
         assert_eq!(c.price("openrouter/auto"), None);
+        let cost = |c: &Provider, charge: Option<f64>| {
+            let usage = Usage {
+                input: 1_000_000,
+                charge,
+                ..Usage::default()
+            };
+            c.cost("a/cached", &usage)
+        };
+        assert!(cost(&c, None).is_some_and(|n| (n - 3.0).abs() < 1e-9));
+        assert_eq!(cost(&c, Some(0.7)), Some(0.7));
         let declared = Price {
             input: 1.0,
             output: 2.0,
@@ -625,6 +636,7 @@ mod tests {
             ..Model::default()
         });
         assert_eq!(c.price("a/cached"), Some(declared));
+        assert_eq!(cost(&c, Some(0.7)), Some(1.0));
         c.models.clear();
 
         let dir = std::env::temp_dir().join(format!("plasma-or-price-{}", std::process::id()));

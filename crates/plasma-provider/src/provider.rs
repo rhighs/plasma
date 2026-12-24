@@ -8,7 +8,7 @@ use url::Url;
 
 use crate::effort::{self, Levels, Source, Think};
 use crate::error::Error;
-use crate::types::{Effort, ModelRequest, Style};
+use crate::types::{Effort, ModelRequest, Style, Usage};
 
 pub(crate) const DEFAULT_OUTPUT: u32 = 32_000;
 
@@ -347,12 +347,22 @@ impl Provider {
         };
     }
 
-    pub fn price(&self, model: &str) -> Option<Price> {
+    fn own_price(&self, model: &str) -> Option<Price> {
         self.models
             .iter()
             .find(|m| m.id == model)
             .and_then(|m| m.price)
-            .or_else(|| crate::effort::price(self, model))
+    }
+
+    pub fn price(&self, model: &str) -> Option<Price> {
+        self.own_price(model).or_else(|| effort::price(self, model))
+    }
+
+    pub fn cost(&self, model: &str, usage: &Usage) -> Option<f64> {
+        self.own_price(model)
+            .map(|p| usage.cost(&p))
+            .or(usage.charge)
+            .or_else(|| effort::price(self, model).map(|p| usage.cost(&p)))
     }
 }
 

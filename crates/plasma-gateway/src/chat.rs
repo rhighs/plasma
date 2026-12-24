@@ -318,6 +318,7 @@ impl Enc {
             }
             Delta::Signature(_)
             | Delta::Redacted(_)
+            | Delta::ReasoningDetails(_)
             | Delta::Phase(_)
             | Delta::ToolExtra { .. } => String::new(),
         }

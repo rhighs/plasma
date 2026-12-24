@@ -637,6 +637,7 @@ impl State {
                     cache_read: cached,
                     cache_write: 0,
                     reasoning: thoughts.unwrap_or(0),
+                    charge: None,
                 });
             }
         }

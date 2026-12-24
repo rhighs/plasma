@@ -40,11 +40,11 @@ pub(crate) enum State {
 }
 
 impl State {
-    pub fn new(w: Wire) -> Self {
+    pub fn new(w: Wire, style: Style) -> Self {
         match w {
             Wire::Anthropic => Self::Anthropic(Default::default()),
             Wire::Gemini => Self::Gemini(Default::default()),
-            Wire::OpenaiChat => Self::Chat(Default::default()),
+            Wire::OpenaiChat => Self::Chat(openai_chat::State::new(style)),
             Wire::OpenaiResponses => Self::Responses(Default::default()),
         }
     }

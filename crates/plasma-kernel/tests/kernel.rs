@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use plasma_kernel::skills::Scan;
 use plasma_kernel::{Admission, Config, Error, Kernel, NewSession, Reply, Signal, kind};
-use plasma_provider::{Auth, Effort, Model, Price, Provider, Reasoning, Wire};
+use plasma_provider::{Auth, Effort, Model, Price, Provider, Reasoning, Style, Wire};
 use plasma_store::Event;
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
@@ -471,6 +471,77 @@ async fn provider_usage_is_journaled_per_step_without_filling_in_missing_counts(
             &json!({"input":0,"cache_read":0,"cache_write":0,"output":0,"reasoning":0}),
         ]
     );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_openrouter_claude_loop_caches_replays_reasoning_and_costs_what_was_charged() -> Test {
+    let e = env()?;
+    let files: Vec<String> = (0..20).map(|i| format!("a{i}.txt")).collect();
+    for f in &files {
+        std::fs::write(e.work.join(f), "hello file\n".repeat(20))?;
+    }
+    let reads = |files: &[String]| {
+        let cs: Vec<_> = files
+            .iter()
+            .map(|f| (f.as_str(), "read", json!({"path": f})))
+            .collect();
+        calls(&cs)
+    };
+    let usage = |cost: f64| {
+        chunk(json!({"choices":[],"usage":{
+            "prompt_tokens":10, "completion_tokens":3, "cost":cost,
+        }}))
+    };
+    let mut first = reads(&files[..12]);
+    first.chunks.insert(2, usage(0.0125));
+    first.chunks.splice(
+        0..0,
+        [
+            json!([{"type":"reasoning.text","text":"Read ","index":0}]),
+            json!([{"type":"reasoning.text","text":"it.","index":0}]),
+            json!([{"type":"reasoning.text","signature":"sig","index":0}]),
+        ]
+        .map(|d| chunk(json!({"choices":[{"index":0,"delta":{"reasoning_details":d}}]}))),
+    );
+    let mut second = reads(&files[12..]);
+    second.chunks.insert(2, usage(0.5));
+    let (url, bodies) = serve(vec![first, second, text("done"), text("again")]).await?;
+    let mut c = cfg(&e.data, &url);
+    c.providers[0].reasoning.style = Style::Openrouter;
+    c.providers[0].models[1].id = "anthropic/claude-opus-5.6".into();
+    c.model = Some("fake/anthropic/claude-opus-5.6".into());
+    let (k, sid, mut rx) = open(&e, c).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+    turn(&k, &mut rx, &sid, "r2", "more").await?;
+
+    let evs = events(&k, &sid).await?;
+    let costs: Vec<&Value> = of(&evs, kind::STEP_FINISHED)
+        .into_iter()
+        .map(|step| &step.data["cost"])
+        .collect();
+    assert_eq!(
+        costs,
+        [&json!(0.0125), &json!(0.5), &Value::Null, &Value::Null]
+    );
+
+    let bodies = bodies.lock().map_err(|_| "poisoned")?.clone();
+    let details = json!([
+        {"type":"reasoning.text","text":"Read it.","signature":"sig","index":0},
+    ]);
+    assert_eq!(bodies.len(), 4);
+    for pair in bodies.windows(2) {
+        assert_eq!(pair[1]["cache_control"], json!({"type":"ephemeral"}));
+        let prev = pair[0]["messages"].as_array().ok_or("no messages")?;
+        let cur = pair[1]["messages"].as_array().ok_or("no messages")?;
+        assert!(cur.starts_with(prev), "an earlier message changed: {cur:?}");
+        let carried: Vec<&Value> = cur
+            .iter()
+            .filter_map(|m| m.get("reasoning_details"))
+            .collect();
+        assert_eq!(carried, [&details]);
+    }
     k.shutdown().await;
     Ok(())
 }

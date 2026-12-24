@@ -225,9 +225,15 @@ effort = "high"                         # legacy ladder up to this level
 wire = "openai-responses"               # optional per-model wire override
 ```
 
-Cost uses the model's `price`. When `price` is unset, Plasma uses the price the gateway reports during model discovery (currently OpenRouter, including its cache read and write rates), saved with the other discovered limits. A configured `price` always takes precedence. A model with neither price, or with a negative reported price such as OpenRouter's `openrouter/auto`, reports no cost.
+Cost uses the first of these that is available:
 
-For Claude models behind a gateway that also serves Anthropic's `/v1/messages` (Varco, LiteLLM), prefer `wire = "anthropic"`. It sends prompt-cache breakpoints, replays signed and redacted thinking, accepts every effort level, and reports cache reads and writes. `openai-chat` cannot carry `cache_control`, caps Claude effort at `high`, and relies on the gateway's `thinking_blocks` extension for thinking signatures:
+1. The model's configured `price`, which always takes precedence.
+2. With `style = "openrouter"`, the amount OpenRouter reports for the response (`usage.cost`), which includes its long-context prices. Plasma ignores it for requests that used your own upstream key (BYOK), because it leaves out the upstream bill.
+3. The price the gateway reports during model discovery (currently OpenRouter, including its cache read and write rates), saved with the other discovered limits. Negative prices, such as the one for `openrouter/auto`, are ignored.
+
+A step with none of these reports no cost.
+
+For Claude models behind a gateway that also serves Anthropic's `/v1/messages` (Varco, LiteLLM), prefer `wire = "anthropic"`. It sends prompt-cache breakpoints, replays signed and redacted thinking, accepts every effort level, and reports cache reads and writes. `openai-chat` sends no `cache_control` (except to OpenRouter), caps Claude effort at `high`, and relies on the gateway's `thinking_blocks` extension for thinking signatures:
 
 ```toml
 [providers.varco]
@@ -236,6 +242,8 @@ base_url = "https://varco.superaligned.cloud/v1"
 ```
 
 To keep other models on chat, leave the provider on `openai-chat` and pin only Claude models with `[[providers.varco.models]]` entries that set `id = "claude-opus-5-5"` and `wire = "anthropic"`.
+
+With `style = "openrouter"` (the default for the `openrouter` preset), `openai-chat` turns on OpenRouter's automatic prompt caching for Claude models and sends each model's `reasoning_details` back to it.
 
 Preset overrides merge field by field; brand-new provider names require `wire` and `base_url`. Project `.plasma/config.toml` files cannot define `[providers]` so cloned repositories cannot redirect API keys.
 
