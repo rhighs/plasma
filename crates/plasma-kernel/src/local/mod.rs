@@ -107,10 +107,7 @@ fn kernel_err(e: crate::Error) -> ProtocolError {
         E::UnknownSession(_) | E::UnknownCommand(_) | E::UnknownQuestion(_) => {
             ProtocolError::NotFound(e.to_string())
         }
-        E::NoModel(_) | E::Invalid(_) | E::Agent(_) => ProtocolError::Rejected {
-            status: 400,
-            message: e.to_string(),
-        },
+        E::NoModel(_) | E::Invalid(_) | E::Agent(_) => ProtocolError::Invalid(e.to_string()),
         E::QueueFull(_) | E::Busy(_) | E::QuestionClosed(_) => {
             ProtocolError::Conflict(e.to_string())
         }
@@ -124,10 +121,7 @@ fn kernel_err(e: crate::Error) -> ProtocolError {
 }
 
 fn bad_request(msg: &str) -> ProtocolError {
-    ProtocolError::Rejected {
-        status: 400,
-        message: msg.to_owned(),
-    }
+    ProtocolError::Invalid(msg.to_owned())
 }
 
 fn not_found(msg: &str) -> ProtocolError {

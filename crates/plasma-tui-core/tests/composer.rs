@@ -590,7 +590,7 @@ fn full_queue_rejection_restores_the_draft_and_clears_pending() -> Test {
         &mut state,
         Msg::PromptRejected {
             client_id: client_id.clone(),
-            reason: "conflict: prompt queue is full".into(),
+            reason: "prompt queue is full".into(),
         },
     );
     assert_eq!(state.composer.draft(), "queue me");
@@ -599,7 +599,7 @@ fn full_queue_rejection_restores_the_draft_and_clears_pending() -> Test {
     assert!(state.blocks().iter().any(|block| matches!(
         &block.kind,
         BlockKind::Rejected { text, reason, .. }
-            if text == "queue me" && reason == "conflict: prompt queue is full"
+            if text == "queue me" && reason == "prompt queue is full"
     )));
     Ok(())
 }

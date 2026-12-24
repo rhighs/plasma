@@ -203,7 +203,7 @@ async fn local_pages_match_the_full_transcript_without_providers() -> Test {
     for cursor in ["unknown", "m0"] {
         assert!(matches!(
             page(&local, "s", "desc", None, Some(cursor)).await,
-            Err(plasma_protocol::Error::Rejected { status: 400, .. })
+            Err(plasma_protocol::Error::Invalid(_))
         ));
     }
 

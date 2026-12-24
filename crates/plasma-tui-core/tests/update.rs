@@ -1081,7 +1081,7 @@ fn a_create_that_names_an_unknown_provider_keeps_the_prompt_and_opens_the_model_
         &mut state,
         Msg::SessionCreateFailed {
             text: "Start the refactor".to_string(),
-            message: "request rejected (400): unknown provider `chatgpt`: add `[providers.chatgpt]` in config.toml or pick another model".to_string(),
+            message: "unknown provider `chatgpt`: add `[providers.chatgpt]` in config.toml or pick another model".to_string(),
         },
     );
     assert_eq!(state.composer.draft(), "Start the refactor");
