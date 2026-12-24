@@ -224,9 +224,7 @@ impl Kernel {
                     ..plasma_tools::Output::default()
                 });
             }
-            "clear" => {
-                current.clear();
-            }
+            "clear" => current.retain(|i| caller.is_some() && i.owner != caller),
             "set" => {
                 let drafts = input.steps.ok_or_else(|| {
                     plasma_tools::Error::Args("`set` requires a `steps` array".into())
