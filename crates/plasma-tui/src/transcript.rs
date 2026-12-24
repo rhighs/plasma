@@ -1614,6 +1614,24 @@ impl Renderer {
         let mut lines: Vec<Line<'static>> =
             summary_line(run, false, width, theme).into_iter().collect();
         let has_summary = !lines.is_empty();
+        let mut failed = run.calls.iter().filter(|c| !running(c) && is_failed(c));
+        lines.extend(
+            failed
+                .by_ref()
+                .take(FAILED_ROWS)
+                .map(|call| failed_row(call, width, theme)),
+        );
+        let more = failed.count();
+        if more > 0 {
+            lines.push(clip_line(
+                Line::from(Span::styled(
+                    format!("{}+{more} more", " ".repeat(usize::from(HANG))),
+                    theme.style(TextRole::Faint),
+                )),
+                width,
+                theme,
+            ));
+        }
         for call in run.calls.iter().filter(|c| running(c)) {
             lines.extend(self.render_call(call, self.expand_all, now, width, has_summary));
         }
@@ -1815,6 +1833,7 @@ const INDENT: u16 = 2;
 
 const CALL_LINES: usize = 3;
 const CALL_ROWS: usize = 5;
+const FAILED_ROWS: usize = 3;
 const OUTPUT_LINES: usize = 3;
 const DIFF_LINES: usize = 8;
 const EXPANDED_LINES: usize = 200;
@@ -2625,6 +2644,76 @@ fn summary_line(run: &ToolRunBlock, open: bool, width: u16, theme: Theme) -> Opt
     }
     clipped.spans.push(chevron);
     Some(clip_line(clipped, width, theme))
+}
+
+fn shown_line<'a>(lines: impl Iterator<Item = &'a str>) -> Option<String> {
+    lines
+        .map(|line| scrub(&clean_line(line)))
+        .find(|line| !line.is_empty())
+}
+
+fn error_line(text: &str) -> Option<String> {
+    let text = exit_code(text).0;
+    let named = |line: &&str| {
+        line.as_bytes()
+            .windows(5)
+            .any(|word| word.eq_ignore_ascii_case(b"error"))
+    };
+    shown_line(text.lines().filter(named)).or_else(|| shown_line(text.lines()))
+}
+
+fn failed_row(call: &ToolCall, width: u16, theme: Theme) -> Line<'static> {
+    let label = clean_line(&tool_label(&call.name, theme));
+    let what = match call
+        .detail
+        .as_deref()
+        .and_then(|text| shown_line(text.lines()))
+    {
+        Some(text)
+            if is_shell(&call.name)
+                && !plasma_tui_core::transcript::is_shell_wait_detail(&text) =>
+        {
+            format!("$ {text}")
+        }
+        Some(text) => format!("{label} {}", theme.chrome_text(&text)),
+        None => label,
+    };
+    let facts = fact_tags(call)
+        .into_iter()
+        .filter(|(_, role)| *role == TextRole::Failed)
+        .map(|(tag, _)| tag);
+    let tags: String = call_exit(call)
+        .map(|code| format!("exit {}", clean_line(&code)))
+        .into_iter()
+        .chain(facts)
+        .map(|tag| format!("  {tag}"))
+        .collect();
+    let error = [&call.error, &call.output]
+        .into_iter()
+        .flatten()
+        .find_map(|text| error_line(text))
+        .map_or_else(String::new, |line| format!("  {line}"));
+    let room =
+        usize::from(width.saturating_sub(HANG)).saturating_sub(crate::layout::measure(&tags));
+    let keep = room
+        .saturating_sub(crate::layout::measure(&error))
+        .max(room / 3);
+    clip_line(
+        Line::from(vec![
+            Span::styled(
+                format!("  {} ", theme.elbow()),
+                theme.style(TextRole::Faint),
+            ),
+            Span::styled(
+                crate::layout::fit_end(&what, keep, theme.overflow()),
+                theme.style(TextRole::Dim),
+            ),
+            Span::styled(tags, theme.style(TextRole::Failed)),
+            Span::styled(error, theme.style(TextRole::Dim)),
+        ]),
+        width,
+        theme,
+    )
 }
 
 fn did_text(calls: &[&ToolCall]) -> String {

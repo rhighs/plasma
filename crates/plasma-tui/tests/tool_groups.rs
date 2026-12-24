@@ -1,7 +1,8 @@
 mod common;
 
 use common as fixture;
-use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
+use plasma_tui::layout::measured;
+use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme};
 use plasma_tui::transcript::{self, Renderer};
 use plasma_tui_core::{AppState, Block, BlockKind};
 use serde_json::json;
@@ -537,14 +538,21 @@ fn mixed_runs_in_fullscreen_compact_mode_keep_diffs_user_shells_and_failures_vis
         "{diff_rows:#?}"
     );
 
-    for (id, failed, meta, output) in [
+    for (id, failed, meta, output, detail) in [
         (
             "f_exit",
             false,
             json!({"exit": 2}),
             "command failed\nExit code: 2",
+            "$ false  exit 2  command failed",
         ),
-        ("f_err", true, json!({}), "permission denied"),
+        (
+            "f_err",
+            true,
+            json!({}),
+            "permission denied",
+            "$ false  permission denied",
+        ),
     ] {
         let mut s_fail = fixture::ready();
         fixture::load(
@@ -574,7 +582,8 @@ fn mixed_runs_in_fullscreen_compact_mode_keep_diffs_user_shells_and_failures_vis
             )],
         );
         let fail_rows = setup_renderer(&s_fail);
-        assert_eq!(fail_rows.len(), 1, "{fail_rows:#?}");
+        assert_eq!(fail_rows.len(), 2, "{fail_rows:#?}");
+        assert_eq!(fail_rows[1], format!("   {} {detail}", theme.elbow()));
         assert!(
             fail_rows[0].contains("read 1 file, ran 1 command  1 failed"),
             "{fail_rows:#?}"
@@ -653,7 +662,7 @@ fn mixed_runs_in_fullscreen_compact_mode_keep_diffs_user_shells_and_failures_vis
         vec![fixture::assistant("a1", 1_000.0, 2_000.0, calls)],
     );
     let long_compact = setup_renderer(&s_long);
-    assert_eq!(long_compact.len(), 1, "{long_compact:#?}");
+    assert_eq!(long_compact.len(), 2, "{long_compact:#?}");
     assert!(
         long_compact[0].contains("read 6 files, edited 1 file, ran 1 command +1"),
         "{long_compact:#?}"
@@ -678,6 +687,83 @@ fn mixed_runs_in_fullscreen_compact_mode_keep_diffs_user_shells_and_failures_vis
         long_full.iter().any(|l| l.contains("exit 2")),
         "{long_full:#?}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_failed_command_shows_its_text_exit_code_and_error_line_while_folded() -> Result<(), String> {
+    let run = |command: &str, count: usize| {
+        let mut state = fixture::ready();
+        let calls = (0..count)
+            .map(|n| {
+                fixture::tool_with_facts(
+                    &format!("c{n}"),
+                    "shell",
+                    json!({ "command": command }),
+                    false,
+                    "compiling foo\nerror[E0308]: mismatched types\nExit code: 101",
+                    json!({ "exit": 101 }),
+                )
+            })
+            .collect();
+        fixture::load(
+            &mut state,
+            vec![fixture::assistant("a1", 1_000.0, 1_300.0, calls)],
+        );
+        state
+    };
+    let folded = |state: &AppState, theme: Theme, width: u16| {
+        let blocks = state.blocks();
+        let items = transcript::sequence(&blocks, &[]);
+        let mut renderer = Renderer::new(theme);
+        renderer.set_compact(true);
+        let total = renderer.measure(&items, 5_000.0, width);
+        renderer.rows(&items, 0..total)
+    };
+    let short = run("cargo check -p foo", 1);
+    let long = run(
+        "cargo check -p foo --all-targets --all-features --message-format short",
+        1,
+    );
+    let five = run("cargo check -p foo", 5);
+
+    for color in [ColorTier::TrueColor, ColorTier::Mono] {
+        for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(color, glyphs);
+            let wide = folded(&short, theme, 200);
+            assert_eq!(wide.len(), 2, "{wide:#?}");
+            assert_eq!(
+                wide[1].to_string(),
+                format!(
+                    "   {} $ cargo check -p foo  exit 101  error[E0308]: mismatched types",
+                    theme.elbow()
+                )
+            );
+            let exit = wide[1]
+                .spans
+                .iter()
+                .find(|span| span.content.contains("exit 101"))
+                .ok_or("exit tag")?;
+            assert_eq!(exit.style, theme.style(TextRole::Failed));
+
+            for state in [&short, &long] {
+                let narrow = folded(state, theme, 50);
+                assert!(narrow.iter().all(|row| measured(row) <= 50), "{narrow:#?}");
+                let row = narrow[1].to_string();
+                assert!(row.contains("$ cargo ch"), "{row:?}");
+                assert!(row.contains("  exit 101  error[E0308]"), "{row:?}");
+            }
+
+            let capped = folded(&five, theme, 50);
+            assert_eq!(capped.len(), 5, "{capped:#?}");
+            assert!(
+                capped[1..4]
+                    .iter()
+                    .all(|row| row.to_string().contains("exit 101"))
+            );
+            assert_eq!(capped[4].to_string(), "     +2 more");
+        }
+    }
     Ok(())
 }
 

@@ -2623,11 +2623,14 @@ fn compact_calls_keep_errors_and_exit_codes_readable_at_narrow_width() -> Test {
         (None, "document not found"),
     ]) {
         let collapsed = renderer.render_item(transcript::Item::Block(block), 5_000.0, 32);
-        assert_eq!(collapsed.len(), 1, "compact failure summary: {collapsed:?}");
+        assert_eq!(collapsed.len(), 2, "compact failure summary: {collapsed:?}");
         assert!(
             line_text(&collapsed[0]).contains("1 failed"),
             "{collapsed:?}"
         );
+        let row = line_text(&collapsed[1]);
+        assert!(tag.is_none_or(|tag| row.contains(tag)), "{row:?}");
+        assert!(row.contains(&error[..5]), "{row:?}");
 
         let mut full = Renderer::new(theme());
         full.set_compact(false);
