@@ -320,9 +320,11 @@ git=['git','-c','core.hooksPath=/dev/null','-c','user.name=Sandbox','-c','user.e
 for args in [['init','-q','--template='],['add','-f','--','.'],['commit','-qm','Initial workspace','--allow-empty','--no-gpg-sign']]: subprocess.run(git+args,check=True,stdout=subprocess.DEVNULL)
 "#;
 const EXPORT: &str = r#"
-import os, stat, struct, subprocess, sys, tempfile
+import errno, os, stat, struct, subprocess, sys, tempfile
 w=sys.stdout.buffer
 os.chdir('/workspace')
+def refuse(why,p): sys.exit('%s: %s'%(why,ascii(os.fsdecode(p))))
+def path(directory,name): return os.fsencode(os.path.relpath(os.path.join(directory,name)))
 selected=set(sys.stdin.buffer.read().split(b'\0'))
 # A fresh empty index honors worktree ignore files but never consults agent-controlled .git.
 with tempfile.TemporaryDirectory() as repo:
@@ -330,23 +332,34 @@ with tempfile.TemporaryDirectory() as repo:
     subprocess.run(['git','init','-q','--bare','--template=',repo],cwd=repo,env=env,check=True)
     files=subprocess.check_output(['git','--git-dir='+repo,'--work-tree=.','ls-files','--others','--exclude-standard','-z'],env=env)
     selected.update(files.split(b'\0'))
+needed=set()
+for p in selected:
+    p=p.rstrip(b'/')
+    while p and p not in needed: needed.add(p); p=os.path.dirname(p)
 for directory,dirs,files,fd in os.fwalk('.',follow_symlinks=False,onerror=lambda e: (_ for _ in ()).throw(e)):
-    if directory=='.' and '.git' in dirs: dirs.remove('.git')
-    for name in dirs:
-        if name.lower()=='.git' or not stat.S_ISDIR(os.stat(name,dir_fd=fd,follow_symlinks=False).st_mode): raise ValueError('unsafe directory')
+    for name in dirs[:]:
+        p=path(directory,name)
+        if name.lower()=='.git': owner,why=os.path.dirname(p) or p,'nested Git repository'
+        elif not stat.S_ISDIR(os.stat(name,dir_fd=fd,follow_symlinks=False).st_mode): owner,why=p,'linked folder'
+        elif not os.access(name,os.R_OK|os.X_OK,dir_fd=fd): refuse('unreadable folder',p)
+        else: continue
+        if owner in needed: refuse(why,p)
+        dirs.remove(name)
     for name in sorted(files):
         if directory=='.' and name=='.git': continue
-        p=os.fsencode(os.path.relpath(os.path.join(directory,name)))
+        p=path(directory,name)
         if p not in selected: continue
-        with os.fdopen(os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd),'rb') as f:
+        try: h=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)
+        except OSError as e: refuse('linked file' if e.errno==errno.ELOOP else e.strerror,p)
+        with os.fdopen(h,'rb') as f:
             s=os.fstat(f.fileno()); n=s.st_size
-            if not stat.S_ISREG(s.st_mode) or s.st_nlink!=1 or s.st_mode&0o7000: raise ValueError('unsupported file')
+            if not stat.S_ISREG(s.st_mode) or s.st_nlink!=1 or s.st_mode&0o7000: refuse('unsupported file type, hard link or mode',p)
             w.write(struct.pack('>I',len(p))+p+struct.pack('>BQ',bool(s.st_mode&0o100),n))
             while n:
                 b=f.read(min(n,65536))
-                if not b: raise EOFError()
+                if not b: refuse('file shrank during export',p)
                 w.write(b); n-=len(b)
-            if f.read(1): raise ValueError('file grew')
+            if f.read(1): refuse('file grew during export',p)
 w.write(bytes(4))
 "#;
 
@@ -420,22 +433,41 @@ pub fn import(manifest: &Manifest, runner: &Runner, state_dir: &Path) -> Result<
 
 fn export(r: &Runner, names: File) -> Result<Tree> {
     r.validate()?;
-    let mut child = helper(r, EXPORT)
-        .stdin(names)
+    receive(helper(r, EXPORT).stdin(names))
+}
+
+fn receive(cmd: &mut Command) -> Result<Tree> {
+    let mut log = tempfile::tempfile().map_err(err)?;
+    let mut child = cmd
         .stdout(Stdio::piped())
+        .stderr(log.try_clone().map_err(err)?)
         .spawn()
         .map_err(err)?;
-    let result = decode(&mut child.stdout.take().ok_or("missing snapshot pipe")?);
+    let mut out = child.stdout.take().ok_or("missing snapshot pipe")?;
+    let result = decode(&mut out);
     if result.is_err() {
         let _ = child.kill();
     }
     let s = child.wait().map_err(err)?;
-    if !s.success() {
-        return Err(format!(
-            "sandbox export failed ({s}): unsupported file, unsafe link, size limit or interrupted transfer"
-        ));
+    if s.success() {
+        return result;
     }
-    result
+    let mut text = Vec::new();
+    std::io::Seek::rewind(&mut log)
+        .and_then(|_| log.read_to_end(&mut text))
+        .map_err(err)?;
+    let detail = s
+        .code()
+        .and_then(|_| last_line(&text))
+        .or(result.err())
+        .unwrap_or_else(|| "interrupted transfer".into());
+    Err(format!("sandbox export failed ({s}): {detail}"))
+}
+
+fn last_line(text: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(text);
+    let line = text.lines().map(str::trim).rfind(|l| !l.is_empty())?;
+    Some(line.replace(char::is_control, "?"))
 }
 
 fn materialize(dir: &Path, path: &str, b: &Blob) -> Result<()> {
@@ -835,6 +867,104 @@ mod tests {
         assert!(result.unwrap_err().contains("conflict"));
         assert_eq!(fs::read(root.join("a")).unwrap(), b"old");
         assert_eq!(fs::read(root.join("b")).unwrap(), b"outside edit");
+    }
+
+    fn export_from(root: &Path, selected: &[&str]) -> Result<Tree> {
+        let mut names = tempfile::tempfile().unwrap();
+        for p in selected {
+            names.write_all(p.as_bytes()).unwrap();
+            names.write_all(&[0]).unwrap();
+        }
+        std::io::Seek::rewind(&mut names).unwrap();
+        let script = EXPORT.replace("/workspace", root.to_str().unwrap());
+        receive(
+            Command::new("python3")
+                .args(["-I", "-S", "-c", &script])
+                .stdin(names),
+        )
+    }
+
+    #[test]
+    fn export_skips_ignored_links_and_nested_repositories() {
+        let d = repo();
+        let root = d.path();
+        fs::write(root.join(".gitignore"), ".venv/\nnode_modules/\nvendor/\n").unwrap();
+        fs::write(root.join("note"), "after").unwrap();
+        for dir in [".venv/lib", "node_modules/.pnpm/a", "node_modules/.bin"] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        fs::write(root.join("node_modules/.pnpm/a/cli"), "x").unwrap();
+        symlink("lib", root.join(".venv/lib64")).unwrap();
+        symlink(".pnpm/a", root.join("node_modules/a")).unwrap();
+        symlink("../a/cli", root.join("node_modules/.bin/a")).unwrap();
+        fs::create_dir_all(root.join("vendor/dep")).unwrap();
+        output(git(&root.join("vendor/dep")).args(["init", "-q", "--template="])).unwrap();
+        let tree = export_from(root, &[".gitignore", "note"]).unwrap();
+        assert_eq!(tree.keys().collect::<Vec<_>>(), [".gitignore", "note"]);
+        assert_eq!(tree["note"], blob(b"after", false));
+    }
+
+    #[test]
+    fn export_refuses_selected_links_and_nested_repositories_by_path() {
+        let other = tempfile::tempdir().unwrap();
+        fs::write(other.path().join("file"), "private").unwrap();
+        for (link, target, selected, named) in [
+            ("src/link", "", "note", r"linked folder: 'src/link'"),
+            ("src/dir", "", "src/dir/file", r"linked folder: 'src/dir'"),
+            (
+                "node_modules/pkg",
+                "",
+                "node_modules/pkg/file",
+                r"linked folder: 'node_modules/pkg'",
+            ),
+            (
+                "src/a\u{1b}é",
+                "file",
+                "note",
+                r"linked file: 'src/a\x1b\xe9'",
+            ),
+            (
+                "src/dep/.git",
+                "",
+                "note",
+                r"nested Git repository: 'src/dep/.git'",
+            ),
+        ] {
+            let d = repo();
+            let root = d.path();
+            fs::write(root.join(".gitignore"), "node_modules/\n").unwrap();
+            fs::write(root.join("note"), "x").unwrap();
+            let link = root.join(link);
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            if link.ends_with(".git") {
+                output(git(link.parent().unwrap()).args(["init", "-q", "--template="])).unwrap();
+            } else {
+                symlink(other.path().join(target), &link).unwrap();
+            }
+            let failure = export_from(root, &[selected]).unwrap_err();
+            assert_eq!(
+                failure,
+                format!("sandbox export failed (exit status: 1): {named}")
+            );
+        }
+    }
+
+    #[test]
+    fn export_failure_reports_last_clean_stderr_line_or_decode_error() {
+        for (script, detail) in [
+            (
+                r"printf 'first\nlast \033[31mline\n\n' >&2; exit 3",
+                "(exit status: 3): last ?[31mline",
+            ),
+            (
+                r"echo warning >&2; printf '\377\377\377\377'; exec sleep 60",
+                "): oversized workspace manifest",
+            ),
+        ] {
+            let failure = receive(Command::new("sh").args(["-c", script])).unwrap_err();
+            assert!(failure.starts_with("sandbox export failed ("), "{failure}");
+            assert!(failure.ends_with(detail), "{failure}");
+        }
     }
 
     #[test]
