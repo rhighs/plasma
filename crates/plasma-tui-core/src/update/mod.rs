@@ -272,6 +272,11 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::SessionPatched { session_id } => vec![Effect::FetchSession { session_id }],
+        Msg::ShellFinished {
+            session_id,
+            queued,
+            result,
+        } => composer::shell_finished(state, session_id, queued, result),
         Msg::RetryFinished { session_id, result } => {
             session::retry_finished(state, session_id, result)
         }

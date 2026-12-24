@@ -209,10 +209,15 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             session_id,
             command,
             background,
-        } => client
-            .user_shell(&session_id, &command, background)
-            .await
-            .map_or_else(|error| failed(error.to_string()), |()| Msg::ActionCompleted),
+            queued,
+        } => Msg::ShellFinished {
+            result: client
+                .user_shell(&session_id, &command, background)
+                .await
+                .map_err(|error| error.to_string()),
+            session_id,
+            queued,
+        },
         Effect::Interrupt { session_id } => client
             .interrupt(&session_id)
             .await

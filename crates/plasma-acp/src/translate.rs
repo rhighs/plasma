@@ -818,6 +818,7 @@ mod tests {
                 id: "part_1".into(),
                 kind: "text".into(),
                 data: json!({ "text": "old prompt" }),
+                updated: 0,
             }],
         };
         let updates = replay_message(&msg, Path::new("/workspace"), &HashMap::new());
@@ -1041,6 +1042,7 @@ mod tests {
                         "output": "interrupted",
                         "metadata": { "cancelled": true }
                     }),
+                    updated: 0,
                 },
                 plasma_store::Part {
                     id: "p2".into(),
@@ -1053,6 +1055,7 @@ mod tests {
                         "output": "aborted",
                         "metadata": { "aborted": true }
                     }),
+                    updated: 0,
                 },
                 plasma_store::Part {
                     id: "p3".into(),
@@ -1065,6 +1068,7 @@ mod tests {
                         "output": "not found",
                         "metadata": {}
                     }),
+                    updated: 0,
                 },
             ],
         };
@@ -1108,6 +1112,7 @@ mod tests {
                     "input": bg_input,
                     "status": "running"
                 }),
+                updated: 0,
             }],
         };
 
@@ -1135,6 +1140,7 @@ mod tests {
                     "input": fg_input,
                     "status": "running"
                 }),
+                updated: 0,
             }],
         };
 

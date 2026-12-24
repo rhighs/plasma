@@ -1,4 +1,4 @@
-use super::composer::apply_receipt;
+use super::composer::{apply_receipt, shell_started};
 use super::connected;
 use super::session::{fetch_newest, learn_parent, live_status};
 use crate::app::{AppState, Notice, RetryClock, RetryStatus};
@@ -254,6 +254,11 @@ fn reduce_part_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         "session.tool.called" => {
             if let Some(data) = decode::<ToolCalled>(state, event) {
                 state.record_progress(&data.session_id, event.created);
+                if data.id.starts_with("shell_")
+                    && let Some(command) = data.input.get("command").and_then(Value::as_str)
+                {
+                    shell_started(state, &data.session_id, command);
+                }
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -304,6 +309,7 @@ fn reduce_part_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         }
         "session.tool.success" => {
             if let Some(data) = decode::<ToolResult>(state, event) {
+                let started = data.elapsed.map(|elapsed| event.created - elapsed);
                 state.record_progress(&data.session_id, event.created);
                 state.transcript.edit_assistant(
                     &data.session_id,
@@ -316,6 +322,7 @@ fn reduce_part_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
                             tool.status = ToolStatus::Completed;
                             tool.queued = false;
                             tool.queue_reason = None;
+                            tool.started = started.or(tool.started);
                             tool.content = data.content;
                             tool.metadata = data.metadata;
                             tool.executed = data.executed || tool.executed;
@@ -328,6 +335,7 @@ fn reduce_part_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         }
         "session.tool.failed" => {
             if let Some(data) = decode::<ToolResult>(state, event) {
+                let started = data.elapsed.map(|elapsed| event.created - elapsed);
                 state.record_progress(&data.session_id, event.created);
                 state.transcript.edit_assistant(
                     &data.session_id,
@@ -345,6 +353,7 @@ fn reduce_part_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
                             tool.status = ToolStatus::Error;
                             tool.queued = false;
                             tool.queue_reason = None;
+                            tool.started = started.or(tool.started);
                             tool.error = data.error.clone();
                             tool.content = data.content;
                             tool.metadata = data.metadata;
@@ -1150,6 +1159,7 @@ struct ToolResult {
     executed: bool,
     #[serde(default)]
     error: Option<StructuredError>,
+    elapsed: Option<f64>,
 }
 
 #[derive(Deserialize)]

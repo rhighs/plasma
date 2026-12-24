@@ -404,11 +404,13 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
             if let Some(part) = target.iter_mut().find(|p| p.id == d.id) {
                 part.kind = d.kind;
                 part.data = d.data.clone();
+                part.updated = ev.created;
             } else {
                 target.push(Part {
                     id: d.id,
                     kind: d.kind,
                     data: d.data.clone(),
+                    updated: ev.created,
                 });
             }
             if let (Some(path), Some(mtime)) = (
@@ -445,6 +447,7 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
                         id: "summary".to_owned(),
                         kind: "summary".to_owned(),
                         data: json!({ "text": d.summary }),
+                        updated: ev.created,
                     }],
                 };
                 let list = state.messages.entry(sid.clone()).or_default();

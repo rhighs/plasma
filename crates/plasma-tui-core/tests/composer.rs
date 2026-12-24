@@ -139,6 +139,7 @@ fn shell_mode_submits_a_shell_command_instead_of_a_prompt() -> Test {
             session_id: "ses_1".to_string(),
             command: "cargo test".to_string(),
             background: false,
+            queued: None,
         }]
     );
     assert_eq!(state.composer.draft(), "");
@@ -146,31 +147,112 @@ fn shell_mode_submits_a_shell_command_instead_of_a_prompt() -> Test {
     Ok(())
 }
 
-#[test]
-fn a_shell_command_echo_precedes_the_step_that_runs_it() -> Test {
-    use plasma_tui_core::transcript::MessageKind;
-
-    let mut state = ready();
+fn submit_shell(state: &mut AppState, command: &str) -> Vec<Effect> {
     state.composer.editor_mut().set_mode(Mode::Shell);
-    state.composer.set_draft("cargo test");
-    update(&mut state, Msg::SubmitPrompt);
+    state.composer.set_draft(command);
+    update(state, Msg::SubmitPrompt)
+}
+
+fn pending_rows(state: &AppState) -> Vec<(String, String)> {
+    state
+        .pending_prompts()
+        .into_iter()
+        .map(|row| (row.text, row.label))
+        .collect()
+}
+
+#[test]
+fn a_shell_command_waits_as_one_pending_row_only_while_a_turn_runs() -> Test {
+    let row = || ("$ cargo test".to_string(), "queued next turn".to_string());
+    let mut state = ready();
+    submit_shell(&mut state, "cargo test");
+    assert!(pending_rows(&state).is_empty());
+    assert!(state.blocks().is_empty());
+
+    common::send_json(
+        &mut state,
+        "evt_busy",
+        "session.status",
+        1050.0,
+        json!({ "sessionID": "ses_1", "status": { "type": "busy" } }),
+    )?;
+    let effects = submit_shell(&mut state, "cargo test");
+    let [
+        Effect::RunShell {
+            queued: Some(first),
+            ..
+        },
+    ] = effects.as_slice()
+    else {
+        return Err(format!("expected a queued shell command, got {effects:?}").into());
+    };
+    submit_shell(&mut state, "cargo test");
+    assert_eq!(pending_rows(&state), [row(), row()]);
+    assert!(state.blocks().is_empty());
+
     common::send_json(
         &mut state,
         "evt_shell",
-        "session.step.started",
+        "session.tool.called",
         1100.0,
         json!({
-            "sessionID": "ses_1", "assistantMessageID": "shell_step",
-            "agent": "build", "model": { "id": "m", "providerID": "p" },
-            "started": 1100.0
+            "sessionID": "ses_1", "assistantMessageID": "shell_step", "id": "shell_1",
+            "input": { "command": "cargo test" }, "executed": true
         }),
     )?;
-    let messages = state.transcript.messages("ses_1");
-    let [echo, step] = messages else {
-        return Err("expected the echo and the shell step".into());
+    assert_eq!(pending_rows(&state), [row()]);
+    update(
+        &mut state,
+        Msg::ShellFinished {
+            session_id: "ses_1".into(),
+            queued: Some(first.clone()),
+            result: Ok(()),
+        },
+    );
+    assert_eq!(
+        pending_rows(&state),
+        [row()],
+        "the first command does not clear the row of the second"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_failed_shell_command_drops_its_row_and_reports_to_its_own_session() -> Test {
+    use plasma_tui_core::transcript::MessageKind;
+
+    let mut state = ready();
+    common::send_json(
+        &mut state,
+        "evt_busy",
+        "session.status",
+        1050.0,
+        json!({ "sessionID": "ses_1", "status": { "type": "busy" } }),
+    )?;
+    let effects = submit_shell(&mut state, "cargo test");
+    let [Effect::RunShell { queued, .. }] = effects.as_slice() else {
+        return Err(format!("expected a shell command, got {effects:?}").into());
     };
-    assert!(matches!(&echo.kind, MessageKind::Notice { text } if text == "$ cargo test"));
-    assert_eq!(step.id, "shell_step");
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_2".into(),
+        },
+    );
+    update(
+        &mut state,
+        Msg::ShellFinished {
+            session_id: "ses_1".into(),
+            queued: queued.clone(),
+            result: Err("prompt queue is full".into()),
+        },
+    );
+    assert!(state.queued.is_empty());
+    assert!(state.transcript.messages("ses_2").is_empty());
+    assert!(matches!(
+        state.transcript.messages("ses_1"),
+        [message] if matches!(&message.kind, MessageKind::Notice { text } if text == "failed: prompt queue is full")
+    ));
     Ok(())
 }
 
@@ -615,6 +697,7 @@ fn shell_mode_accepts_an_explicit_background_prefix() {
             session_id: "ses_1".into(),
             command: "printf '%s' 'hello & goodbye'".into(),
             background: true,
+            queued: None,
         }]
     );
 }

@@ -198,6 +198,11 @@ pub enum Msg {
         session_id: String,
         text: String,
     },
+    ShellFinished {
+        session_id: String,
+        queued: Option<String>,
+        result: Result<(), String>,
+    },
     RetryFinished {
         session_id: String,
         result: Result<bool, String>,
@@ -274,6 +279,7 @@ pub enum Effect {
         session_id: String,
         command: String,
         background: bool,
+        queued: Option<String>,
     },
     Interrupt {
         session_id: String,

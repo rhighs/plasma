@@ -52,7 +52,7 @@ Fixed keys active whenever no popup, form, or overlay has focus:
 | `ctrl+a` | Select all draft text when non-empty; open tasks overlay when empty. |
 | `ctrl+l` | Redraw the screen without duplicating native scrollback. |
 | `esc` | Close popups/overlays first. Inside a child session (running or idle), step back to the parent without interrupting it (use `↓` → `x` or `/tasks` → `x` to stop a running child). In a top-level session, interrupt a running turn (with a 400 ms cooldown) or exit shell mode on an empty draft. |
-| `!` (empty draft) | Toggle shell mode. Submit normally, or prefix with `& command` to launch a background shell task immediately. |
+| `!` (empty draft) | Toggle shell mode. Submit normally, or prefix with `& command` to launch a background shell task immediately. While a turn runs, the command waits as a `queued next turn` row until its shell row starts. |
 | `?` (empty draft), `f1` | Open help overlay. |
 | `↑` `↓` `←` `→` `home` `end` | Move cursor (`↑` on line 1 and `↓` on the last line cycle prompt history). |
 | `shift+` arrows, `shift+home`, `shift+end` | Extend text selection. |
