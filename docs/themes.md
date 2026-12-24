@@ -76,6 +76,8 @@ CLI subcommands share the same environment checks with plain 16-color output. Se
 | `blocks` | `─` `━` | `●` `●` (`×` in `mono`) | `•` `›` `█` | `·` `→` | `● ◉ ◎ ○` |
 | `ascii` | `-` `=` | `*` `x` | `-` `>` `_` | `-` `>` | `* O o .` |
 
+With [motion](settings.md#supported-tui-keys) off, the spinner is a fixed `◉` (`O` in `ascii`) and running labels do not shimmer. `mono` keeps the spinner but holds the orb still.
+
 `GlyphTier::detect` honors `PLASMA_GLYPHS=ascii` or `blocks` first. Otherwise `TERM=dumb`, `TERM=linux`, DEC `vt*` terminals, or a non-UTF-8 locale (first non-empty of `LC_ALL`, `LC_CTYPE`, `LANG`, such as `C` or `POSIX`) select `ascii`. UTF-8 locales and unset locales use `blocks`.
 
 Markdown prose and code fences wrap up to 120 columns (`PROSE_WIDTH`), while tables expand to the viewport width. `#` and `##` headings align on the left prose rail with a trailing rule, `> [!NOTE]` / `> **Note**` blocks render as callout boxes, inline code uses `InlineCode` foreground and paints a background only when `PLASMA_THEME_BACKGROUND=opaque` (omitted in mono), and task lists use `☐`/`☑` (`[ ]`/`[x]` in ASCII).

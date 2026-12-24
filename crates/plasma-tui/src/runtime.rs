@@ -43,6 +43,7 @@ const IDLE_TICK: Duration = Duration::from_millis(250);
 const WELCOME_TICK: Duration = Duration::from_millis(66);
 const REMOTE_WELCOME_TICK: Duration = Duration::from_millis(250);
 const BLINK: Duration = Duration::from_millis(530);
+const ORB_AWAKE: Duration = Duration::from_secs(10);
 const MAX_OVERLAY_FILTER_CHARS: usize = 256;
 const REQUEST_GUARD: Duration = Duration::from_millis(500);
 const STATS_POLL: Duration = Duration::from_secs(5);
@@ -578,6 +579,7 @@ pub(crate) struct Runtime {
     drawn: tokio::time::Instant,
     focused: bool,
     caret: (bool, tokio::time::Instant),
+    orb: (Duration, tokio::time::Instant),
     attention: bool,
     tail_rows: (u16, u64, usize),
     emitted: Option<String>,
@@ -692,6 +694,7 @@ impl Runtime {
             keybinds: keymap.labels(),
             configured_subagent_rows: config.subagent_rows,
             configured_thinking: config.session.thinking,
+            configured_motion: config.motion,
             screen: mode,
             ..AppState::default()
         };
@@ -705,6 +708,7 @@ impl Runtime {
             state.overlays.set_reasoning_visible(&session_id, visible);
         }
         let effects = vec![Effect::FetchLocation, Effect::FetchConfig];
+        let theme = theme.with_motion(state.motion());
         let renderer = Renderer::new(theme);
         let remote = terminal::is_remote();
         Ok(Self {
@@ -743,6 +747,7 @@ impl Runtime {
             drawn: tokio::time::Instant::now(),
             focused: true,
             caret: (true, tokio::time::Instant::now()),
+            orb: (Duration::ZERO, tokio::time::Instant::now()),
             attention: false,
             tail_rows: (0, 0, 0),
             emitted: None,
@@ -781,6 +786,8 @@ impl Runtime {
         self.spawn_effects();
         let result = loop {
             let animate_welcome = self.focused
+                && self.theme.orb_moves()
+                && self.orb.1.elapsed() < ORB_AWAKE
                 && self.banner_visible
                 && crate::home::welcome_visible(&self.state)
                 && !self.history_view
@@ -791,6 +798,7 @@ impl Runtime {
             }
             was_animating = animate_welcome;
             let blink_active = self.focused
+                && self.theme.motion()
                 && !self.history_view
                 && self.shell_view.is_none()
                 && self.state.overlays.is_empty()
@@ -946,11 +954,13 @@ impl Runtime {
     }
 
     fn on_input(&mut self, input: Input) {
-        if matches!(
-            input,
-            Input::Key(_) | Input::Paste(_) | Input::Wheel(..) | Input::Mouse(..)
-        ) && !self.focused
-        {
+        if is_user_action(&input) || matches!(input, Input::Focus(true)) {
+            self.orb = (
+                orb_played(self.orb.0, self.orb.1.elapsed()),
+                tokio::time::Instant::now(),
+            );
+        }
+        if is_user_action(&input) && !self.focused {
             self.focused = true;
             self.write_title(false);
             self.dirty = true;
@@ -2258,7 +2268,7 @@ impl Runtime {
     }
 
     fn apply_settings(&mut self, settings: &plasma_tui_core::Settings) {
-        let theme = themed(self.theme, settings);
+        let theme = themed(self.theme, settings).with_motion(self.state.motion());
         if theme != self.theme {
             self.theme = theme;
             self.renderer.set_theme(theme);
@@ -2298,16 +2308,25 @@ impl Runtime {
         crate::home::welcome_lines_in(
             &self.state,
             self.display_version(),
-            now_ms(),
+            orb_time(self.orb.0, self.orb.1.elapsed(), self.remote),
             width,
             max_height,
             self.theme,
         )
     }
 
+    fn render_now(&self) -> f64 {
+        let now = self.state.connection.now();
+        if self.theme.motion() {
+            now
+        } else {
+            (now / 1000.0).floor() * 1000.0
+        }
+    }
+
     fn draw_shell_view(&mut self, size: ratatui::layout::Size) -> io::Result<()> {
         let width = size.width;
-        let now = self.state.connection.now();
+        let now = self.render_now();
         let theme = self.theme;
         let Some(task_id) = self.shell_view.as_ref().map(|view| view.task_id.clone()) else {
             return Ok(());
@@ -2324,7 +2343,10 @@ impl Runtime {
             let Some(view) = self.shell_view.as_mut() else {
                 return Ok(());
             };
-            let _ = view.refresh_throttled(task.as_ref().and_then(|t| t.log.as_deref()), now);
+            let _ = view.refresh_throttled(
+                task.as_ref().and_then(|t| t.log.as_deref()),
+                self.state.connection.now(),
+            );
             let show_latest = !view.scroll.following() && view_height >= 4;
             let body_h = view_height
                 .saturating_sub(2)
@@ -2413,7 +2435,7 @@ impl Runtime {
         if self.shell_view.is_some() {
             return self.draw_shell_view(size);
         }
-        let now = self.state.connection.now();
+        let now = self.render_now();
         let panel = agents::panel(&self.state);
         let (_, mut screen) = self.screen(size, &panel, true);
 
@@ -2494,7 +2516,7 @@ impl Runtime {
         self.last_width = width;
         self.last_height = size.height;
         let active = self.state.active_session().map(str::to_string);
-        let now = self.state.connection.now();
+        let now = self.render_now();
         if self.shell_view.is_some() || self.history_view {
             self.terminal
                 .begin_frame(size, layout::inline_height(size.height))?;
@@ -2811,7 +2833,7 @@ impl Runtime {
             }
             ScreenMode::Fullscreen => size.height,
         };
-        let now = self.state.connection.now();
+        let now = self.render_now();
         let live = if self.view.in_child(&self.state) {
             let hint = if self.keymap.interrupt == Chord::Plain(KeyCode::Esc)
                 || self.keymap.interrupt == Chord::None
@@ -2986,7 +3008,7 @@ impl Runtime {
     fn overlay(&self, width: u16, rows: usize) -> Option<OverlayView> {
         overlays::view_in(
             &self.state,
-            self.state.connection.now(),
+            self.render_now(),
             width.saturating_sub(layout::COMPOSER_INSET),
             rows,
             self.theme,
@@ -3105,6 +3127,15 @@ pub fn welcome_tick_for(remote: bool) -> Duration {
     } else {
         WELCOME_TICK
     }
+}
+
+fn orb_played(played: Duration, awake: Duration) -> Duration {
+    played + awake.min(ORB_AWAKE)
+}
+
+pub fn orb_time(played: Duration, awake: Duration, remote: bool) -> f64 {
+    let ms = orb_played(played, awake).as_millis();
+    (ms - ms % welcome_tick_for(remote).as_millis()) as f64
 }
 
 fn editor_at_last_line(editor: &plasma_tui_core::Editor) -> bool {

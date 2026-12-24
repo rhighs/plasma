@@ -3,8 +3,8 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::f64::consts::TAU;
 
-fn seconds(now_ms: f64) -> f64 {
-    if now_ms.is_finite() {
+fn seconds(now_ms: f64, theme: Theme) -> f64 {
+    if theme.orb_moves() && now_ms.is_finite() {
         now_ms.max(0.0) / 1000.0
     } else {
         0.0
@@ -38,7 +38,7 @@ pub fn wordmark(now_ms: f64, theme: Theme) -> Vec<Span<'static>> {
             theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
         )];
     }
-    let sec = seconds(now_ms);
+    let sec = seconds(now_ms, theme);
     let sweep = phase_unit(sec, 0.22);
     let pulse = phase_rad(sec, 2.2);
     let total = letters.len() as f32;
@@ -73,8 +73,7 @@ struct OrbPhase {
 }
 
 impl OrbPhase {
-    fn at(now_ms: f64) -> Self {
-        let sec = seconds(now_ms);
+    fn at(sec: f64) -> Self {
         Self {
             hot_x: (-0.14 + 0.28 * (sec * 1.35).rem_euclid(TAU).cos()) as f32,
             hot_y: (-0.16 + 0.24 * (sec * 1.75).rem_euclid(TAU).sin()) as f32,
@@ -143,7 +142,7 @@ fn sample_pixel(nx: f32, ny: f32, p: OrbPhase) -> Sample {
 }
 
 fn render_orb(cols: usize, rows: usize, now_ms: f64, theme: Theme) -> Vec<Line<'static>> {
-    let p = OrbPhase::at(now_ms);
+    let p = OrbPhase::at(seconds(now_ms, theme));
     let use_halfblocks = theme.glyph_tier() == GlyphTier::Blocks
         && matches!(
             theme.color_tier(),
@@ -280,7 +279,7 @@ fn push_merged(spans: &mut Vec<Span<'static>>, ch: &'static str, style: Style) {
 pub fn inline_mark(now_ms: f64, theme: Theme) -> Span<'static> {
     const FRAMES_BLOCKS: [&str; 4] = ["◈", "◉", "◎", "◉"];
     const FRAMES_ASCII: [&str; 4] = ["*", "o", "O", "o"];
-    let ms = if now_ms.is_finite() {
+    let ms = if theme.orb_moves() && now_ms.is_finite() {
         now_ms.max(0.0)
     } else {
         0.0

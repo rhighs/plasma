@@ -124,6 +124,32 @@ fn two_terminals_keep_each_others_preferences() -> R {
 }
 
 #[test]
+fn motion_uses_saved_preference_then_config_then_on() -> R {
+    let mut app = plasma_tui_core::AppState::default();
+    for (value, motion) in [
+        (r#""off""#, false),
+        (r#""on""#, true),
+        (r#""slow""#, true),
+        ("false", true),
+    ] {
+        app.configured_motion = CliConfig::parse(&format!("[tui]\nmotion = {value}\n"))?.motion;
+        assert_eq!(app.motion(), motion, "{value}");
+    }
+
+    let dir = dir("motion")?;
+    let file = dir.join("state.toml");
+    for saved in [true, false] {
+        app.configured_motion = Some(!saved);
+        app.settings.motion = Some(saved);
+        state::save_settings_to(&file, Setting::Motion, &app.settings)?;
+        app.settings = state::load_preferences_from(&file)?.settings;
+        assert_eq!(app.motion(), saved);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+    Ok(())
+}
+
+#[test]
 fn a_missing_or_unreadable_config_yields_defaults() -> R {
     let dir = dir("missing")?;
     let loaded = config::load_from(&dir.join("config.toml"));

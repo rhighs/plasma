@@ -189,9 +189,9 @@ fn mini_orb_maintains_three_to_four_active_rows_and_morphs_across_full_cycle() {
 
     for (tier, glyphs) in [
         (ColorTier::TrueColor, GlyphTier::Blocks),
-        (ColorTier::Mono, GlyphTier::Blocks),
+        (ColorTier::Ansi16, GlyphTier::Blocks),
         (ColorTier::TrueColor, GlyphTier::Ascii),
-        (ColorTier::Mono, GlyphTier::Ascii),
+        (ColorTier::Ansi16, GlyphTier::Ascii),
     ] {
         let theme = Theme::new(tier, glyphs);
         let mut distinct: HashSet<u64> = HashSet::with_capacity(frames);
@@ -245,14 +245,9 @@ fn mini_orb_maintains_three_to_four_active_rows_and_morphs_across_full_cycle() {
 }
 
 #[test]
-fn orb_animates_across_all_four_color_tiers_and_both_glyph_tiers() {
+fn orb_animates_across_color_tiers_and_both_glyph_tiers() {
     let base = 1_790_000_000_000.0;
-    for tier in [
-        ColorTier::TrueColor,
-        ColorTier::Ansi256,
-        ColorTier::Ansi16,
-        ColorTier::Mono,
-    ] {
+    for tier in [ColorTier::TrueColor, ColorTier::Ansi256, ColorTier::Ansi16] {
         for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
             let theme = Theme::new(tier, glyphs);
             let full_frames: HashSet<FrameSignature> = (0..12)
@@ -271,6 +266,39 @@ fn orb_animates_across_all_four_color_tiers_and_both_glyph_tiers() {
                 "{tier:?}/{glyphs:?} 8x4 orb produced only {} distinct frames",
                 mini_frames.len()
             );
+        }
+    }
+}
+
+#[test]
+fn the_banner_art_holds_still_in_mono_and_with_motion_off() {
+    let art = |now: f64, theme: Theme| {
+        (
+            orb_lines(now, theme),
+            mini_orb_lines(now, theme),
+            inline_mark(now, theme),
+            wordmark(now, theme),
+        )
+    };
+    for tier in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            for motion in [true, false] {
+                let theme = Theme::new(tier, glyphs).with_motion(motion);
+                let (a, b) = (art(660.0, theme), art(3_300.0, theme));
+                if motion && tier != ColorTier::Mono {
+                    assert_ne!(a.0, b.0, "{tier:?}/{glyphs:?}");
+                    assert_ne!(a.1, b.1, "{tier:?}/{glyphs:?}");
+                    assert_ne!(a.2, b.2, "{tier:?}/{glyphs:?}");
+                    assert_ne!(a.3, b.3, "{tier:?}/{glyphs:?}");
+                } else {
+                    assert_eq!(a, b, "{tier:?}/{glyphs:?} motion={motion}");
+                }
+            }
         }
     }
 }

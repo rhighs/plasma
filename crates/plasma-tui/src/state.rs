@@ -59,6 +59,7 @@ pub fn save_settings_to(path: &Path, changed: Setting, settings: &Settings) -> R
         Setting::Screen => saved.screen.clone_from(&settings.screen),
         Setting::Thinking => saved.thinking = settings.thinking,
         Setting::Theme => saved.theme.clone_from(&settings.theme),
+        Setting::Motion => saved.motion = settings.motion,
         Setting::Tools => saved.tools.clone_from(&settings.tools),
         Setting::SubagentRows => saved.subagent_rows = settings.subagent_rows,
     }

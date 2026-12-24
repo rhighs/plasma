@@ -347,6 +347,7 @@ Missing files or tables fall back silently to defaults; unreadable or malformed 
 | Key under `[tui]` | Behavior |
 | --- | --- |
 | `subagent_rows` | Maximum height of the subagent list below the prompt, in rows. Defaults to `10`. Use `"fit"` to show the whole list when the terminal has room, or set a positive integer. Also editable in `/settings`. |
+| `motion` | `"on"` (default) or `"off"`. Off holds the orb, running marks and caret still and drops the shimmer; clocks still count once a second. Also editable in `/settings`. |
 | `keybinds.<id>` | Rebinds any ID in the [cheatsheet](cheatsheet.md#rebindable-keys); `"none"` or `false` unbinds. |
 | `keybinds.leader` | Prefix for `<leader>` sequences. Must be a `ctrl+` chord; defaults to `ctrl+x`. |
 | `theme.name` | Accepted for compatibility and mapped to the single Console palette (see [themes](themes.md)). |
@@ -366,6 +367,7 @@ Its versioned envelope (`version = 1`) stores `preferences.settings`, updated by
 - `screen`: `fullscreen` or `inline` (overrides `[tui.terminal] screen`; CLI flags still win).
 - `thinking`: default reasoning visibility for new sessions (overrides `[tui.session] thinking`).
 - `theme`: color tier (`auto`, `truecolor`, `256`, `16`, or `mono`; `auto` uses [color-tier detection](themes.md#color-tier)).
+- `motion`: `true` or `false`, set by the **motion** row in `/settings` (overrides `[tui] motion`).
 - `subagent_rows`: `"fit"` or a positive integer. An edit in `/settings` takes effect immediately and overrides `[tui] subagent_rows` on later starts.
 - `tools`: `compact` (default) or `full`. See [terminal interface](tui-interfaces.md).
 
