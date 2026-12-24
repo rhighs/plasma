@@ -4,7 +4,7 @@
 
 ## Screen modes
 
-Run in fullscreen or inline mode via `[tui.terminal] screen`, `--inline`, or the **Screen** toggle in `/settings` at runtime (see [settings](settings.md)). Both modes show an animated plasma orb header that scales down on narrow or short terminals and stays still under `NO_COLOR`. In inline mode, the orb stops animating once the banner becomes part of native scrollback.
+Run in fullscreen or inline mode via `[tui.terminal] screen`, `--inline`, or the **Screen** toggle in `/settings` at runtime (see [settings](settings.md)). Both modes show an animated plasma orb header that scales down on narrow or short terminals. The orb moves for 10 seconds after launch, the last key, paste, scroll or click, or regained focus, then holds its frame until the next one. It stays still in the `mono` color tier (including `NO_COLOR`) and with motion off. In inline mode, the orb stops animating once the banner becomes part of native scrollback.
 
 Tool output defaults to `compact` in `/settings` across both modes: finished tool calls render as a single clean header, while active calls display their live state and elapsed clock. Each failed call adds one row under the header with its command, `exit N` (or `timed out`, `signal N`) and its first error line, such as `⎿ $ cargo check  exit 101  error[E0308]: mismatched types`. At most three such rows show, followed by `+N more`. Commands you type yourself in shell mode (`!` and `&`) keep their output preview. Switch to `full` in `/settings` to show previews by default.
 
@@ -95,8 +95,9 @@ Overlays stack so only the topmost overlay receives keys; typing filters rows im
 | questions | `/questions` | Unanswered agent questions across sessions. |
 | commands | `ctrl+p` | Searchable palette of slash commands and skills. |
 | help | `?` (empty draft), `ctrl+g`, `f1`, `/help` | Grouped commands with live keybindings plus fixed keys. |
-| settings | `/settings` | Interactive controls (`screen`, `reasoning`, `theme`, `tool calls`, `subagent rows`, `[skills]`, `compact at`, and `[resources]` governor/memory/CPU budgets) saved to `state.toml` or `config.toml` (sandbox resource changes stay session-only), followed by active session details. |
+| settings | `/settings` | Interactive controls (`screen`, `reasoning`, `theme`, `motion`, `tool calls`, `subagent rows`, `[skills]`, `compact at`, and `[resources]` governor/memory/CPU budgets) saved to `state.toml` or `config.toml` (sandbox resource changes stay session-only), followed by active session details. |
 | theme | **Theme** row in `/settings` | Select active color tier. |
+| motion | **motion** row in `/settings` | Turn animation `on` or `off`. Off keeps the orb and caret still, shows a fixed running mark without shimmer, and updates clocks once a second. |
 | skills | `/skills` | User-invocable skills with scope, argument hints, and descriptions (also refreshes completion list). |
 | mcp servers | `/mcp` | Configured MCP servers for connecting/disconnecting, adding, editing, deleting, and OAuth login. |
 | integrations | `/connect` | Provider login and custom OpenAI-, Anthropic-, and Gemini-compatible gateway setup. |

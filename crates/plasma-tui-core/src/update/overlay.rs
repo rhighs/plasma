@@ -588,6 +588,10 @@ fn change_setting(state: &mut AppState, setting: Setting, delta: isize) -> Vec<E
             let next = step_theme(state.settings.theme_name(), delta);
             set_theme(state, next)
         }
+        Setting::Motion => {
+            state.settings.motion = Some(!state.motion());
+            vec![persist(state, Setting::Motion)]
+        }
         Setting::Tools => {
             let next = if state.settings.compact_tools() {
                 "full"

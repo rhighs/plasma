@@ -319,6 +319,7 @@ pub struct Theme {
     light: bool,
     opaque: bool,
     sandbox: bool,
+    motion: bool,
 }
 
 impl Default for Theme {
@@ -330,6 +331,7 @@ impl Default for Theme {
             light: false,
             opaque: false,
             sandbox: false,
+            motion: true,
         }
     }
 }
@@ -381,11 +383,28 @@ impl Theme {
             light: false,
             opaque: false,
             sandbox: false,
+            motion: true,
         }
     }
 
     pub(crate) fn with_sandbox(self, sandbox: bool) -> Self {
         Self { sandbox, ..self }
+    }
+
+    pub fn with_motion(self, motion: bool) -> Self {
+        Self { motion, ..self }
+    }
+
+    pub fn motion(self) -> bool {
+        self.motion
+    }
+
+    pub(crate) fn orb_moves(self) -> bool {
+        self.motion && self.color != ColorTier::Mono
+    }
+
+    pub(crate) fn motion_time(self, now: f64) -> f64 {
+        if self.motion { now } else { 0.0 }
     }
 
     pub(crate) fn composer_border(self) -> Style {
@@ -411,6 +430,7 @@ impl Theme {
             links: hyperlinks(&get),
             light: light_background(&get),
             sandbox: false,
+            motion: true,
             opaque: get("PLASMA_THEME_BACKGROUND").as_deref() == Some("opaque"),
         }
     }
@@ -636,7 +656,11 @@ impl Theme {
     pub fn spinner(self, now: f64) -> &'static str {
         const PULSE: [&str; 6] = ["●", "◉", "◎", "○", "◎", "◉"];
         const ASCII: [&str; 6] = ["*", "O", "o", ".", "o", "O"];
-        let frame = (now.max(0.0) / 160.0) as usize;
+        let frame = if self.motion {
+            (now.max(0.0) / 160.0) as usize
+        } else {
+            1
+        };
         match self.glyph {
             GlyphTier::Blocks => PULSE[frame % PULSE.len()],
             GlyphTier::Ascii => ASCII[frame % ASCII.len()],

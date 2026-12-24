@@ -839,9 +839,10 @@ pub fn working_hint(
         )
     };
     let waiting = status.role == TextRole::Waiting;
+    let color_time = theme.motion_time(now).max(0.0);
     let spinner_style = if waiting {
         theme.style(TextRole::Waiting)
-    } else if let Some(color) = theme.plasma_color(((now.max(0.0) / 2800.0) % 1.0) as f32, 0.80) {
+    } else if let Some(color) = theme.plasma_color(((color_time / 2800.0) % 1.0) as f32, 0.80) {
         ratatui::style::Style::default()
             .fg(color)
             .add_modifier(Modifier::BOLD)
@@ -988,8 +989,9 @@ pub(crate) fn shimmer(text: &str, now: f64, theme: Theme) -> Vec<Span<'static>> 
     const LEAD: usize = 4;
     let graphemes: Vec<&str> = text.graphemes(true).collect();
     let cycle = graphemes.len() + 2 * LEAD;
-    let head = ((now.max(0.0) / SPEED) % (cycle as f64)) as usize;
-    let base_phase = ((now.max(0.0) / 3600.0) % 1.0) as f32;
+    let now = theme.motion_time(now).max(0.0);
+    let head = ((now / SPEED) % (cycle as f64)) as usize;
+    let base_phase = ((now / 3600.0) % 1.0) as f32;
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut run = String::new();
     let mut run_style = None;

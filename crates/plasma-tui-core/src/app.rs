@@ -1071,6 +1071,7 @@ pub struct AppState {
     pub settings_pending: crate::settings::PendingSettings,
     pub configured_subagent_rows: Option<crate::settings::SubagentRows>,
     pub configured_thinking: Option<bool>,
+    pub configured_motion: Option<bool>,
     pub screen: crate::config::ScreenMode,
     pub keybinds: BTreeMap<String, String>,
     pub model_selection: Option<plasma_protocol::ModelSelection>,
@@ -1160,6 +1161,13 @@ impl AppState {
             Some(SubagentRows::Limit(rows)) => Some(rows.get() as usize),
             None => Some(10),
         }
+    }
+
+    pub fn motion(&self) -> bool {
+        self.settings
+            .motion
+            .or(self.configured_motion)
+            .unwrap_or(true)
     }
 
     pub fn displayed_notice(&self) -> Option<&Notice> {

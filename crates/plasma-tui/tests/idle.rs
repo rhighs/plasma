@@ -1,6 +1,6 @@
 mod common;
 
-use plasma_tui::runtime::{draw_wait, tick_period, tick_redraws};
+use plasma_tui::runtime::{draw_wait, orb_time, tick_period, tick_redraws, welcome_tick_for};
 use plasma_tui_core::{Msg, update};
 use std::time::Duration;
 
@@ -47,6 +47,104 @@ fn an_idle_connected_client_schedules_no_render() -> Result<(), serde_json::Erro
     update(&mut state, status("idle")?);
     update(&mut state, Msg::Tick { now: 2_300.0 });
     assert!(!tick_redraws(&state), "idle again after session.idle");
+    Ok(())
+}
+
+#[test]
+fn the_orb_steps_while_awake_then_holds_its_frame_until_the_next_wake() {
+    let ms = Duration::from_millis;
+    for remote in [false, true] {
+        let step = welcome_tick_for(remote);
+        let at = |played, awake| orb_time(played, awake, remote);
+        assert_eq!(at(Duration::ZERO, step - ms(1)), 0.0);
+        assert_eq!(at(Duration::ZERO, step), step.as_millis() as f64);
+        assert_eq!(
+            at(Duration::ZERO, step * 2 - ms(1)),
+            at(Duration::ZERO, step)
+        );
+
+        let held = at(Duration::ZERO, Duration::from_secs(10));
+        assert!(held > at(Duration::ZERO, Duration::from_secs(9)));
+        for secs in [15, 60] {
+            assert_eq!(at(Duration::ZERO, Duration::from_secs(secs)), held);
+        }
+        let played = Duration::from_secs(10);
+        assert_eq!(at(played, Duration::ZERO), held);
+        assert!(at(played, step * 2) > held);
+    }
+}
+
+#[test]
+fn with_motion_off_a_running_turn_changes_only_its_clock() -> Result<(), &'static str> {
+    use plasma_tui::agents;
+    use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
+    use plasma_tui::transcript::{Item, Renderer};
+    use plasma_tui_core::SessionStatus;
+
+    let mut state = common::ready();
+    common::load(
+        &mut state,
+        vec![common::assistant(
+            "a1",
+            1_000.0,
+            0.0,
+            vec![common::tool_running(
+                "c1",
+                "shell",
+                serde_json::json!({ "command": "cargo test" }),
+                1_000.0,
+            )],
+        )],
+    );
+    state.sessions.set_status("ses_1", SessionStatus::Running);
+    let task = common::task(
+        "task_1",
+        "ses_1",
+        "ses_child",
+        "inspect tests",
+        plasma_protocol::TaskStatus::Running,
+        1_000.0,
+        1_500.0,
+    );
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks: vec![task],
+        },
+    );
+    let panel = agents::panel(&state);
+    let blocks = state.blocks();
+    let block = blocks.last().ok_or("tool block")?;
+
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for (glyphs, mark) in [(GlyphTier::Blocks, "◉"), (GlyphTier::Ascii, "O")] {
+            let rows = |motion: bool, now: f64| {
+                let theme = Theme::new(color, glyphs).with_motion(motion);
+                [
+                    agents::working(&state, now, "esc", 96, theme)
+                        .into_iter()
+                        .collect(),
+                    Renderer::new(theme).render_item(Item::Block(block), now, 96),
+                    agents::panel_lines(&panel, None, None, 10, now, 96, theme),
+                ]
+            };
+            let still = rows(false, 21_000.0);
+            assert_eq!(still, rows(false, 21_400.0), "{color:?}/{glyphs:?}");
+            for part in &still {
+                let text: String = part.iter().map(ToString::to_string).collect();
+                assert!(text.contains(mark), "{color:?}/{glyphs:?}: {text:?}");
+            }
+            for (a, b) in rows(true, 21_000.0).iter().zip(rows(true, 21_400.0)) {
+                assert_ne!(a, &b, "{color:?}/{glyphs:?}");
+            }
+        }
+    }
     Ok(())
 }
 

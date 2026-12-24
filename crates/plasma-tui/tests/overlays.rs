@@ -744,7 +744,7 @@ fn the_settings_cursor_skips_titles() -> Test {
     let ascii = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
     let plain = view(&state, 5_000.0, 100, ascii).ok_or("settings is open")?;
     assert!(text(&plain.lines).is_ascii());
-    for _ in 0..6 {
+    for _ in 0..7 {
         update(&mut state, Msg::OverlayMove { delta: 1 });
     }
     let at_resources = text(&view(&state, 5_000.0, 100, theme()).ok_or("settings")?.lines);
@@ -757,7 +757,7 @@ fn the_settings_cursor_skips_titles() -> Test {
     }
     let moved = text(&view(&state, 5_000.0, 100, theme()).ok_or("settings")?.lines);
     assert!(moved.contains("› goal"), "{moved}");
-    for _ in 0..7 {
+    for _ in 0..8 {
         update(&mut state, Msg::OverlayMove { delta: -1 });
     }
     assert!(!update(&mut state, Msg::OverlaySideways { delta: -1 }).is_empty());

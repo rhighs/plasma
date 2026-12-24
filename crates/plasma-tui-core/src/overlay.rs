@@ -1157,6 +1157,8 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
                 Setting::Thinking if state.reasoning_default() => "shown",
                 Setting::Thinking => "hidden",
                 Setting::Theme => state.settings.theme_name(),
+                Setting::Motion if state.motion() => "on",
+                Setting::Motion => "off",
                 Setting::Tools if state.settings.compact_tools() => "compact",
                 Setting::Tools => "full",
             };

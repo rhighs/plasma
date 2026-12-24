@@ -90,6 +90,7 @@ impl ScreenMode {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CliConfig {
     pub subagent_rows: Option<crate::settings::SubagentRows>,
+    pub motion: Option<bool>,
     pub keybinds: BTreeMap<String, KeybindValue>,
     pub session: SessionPreferences,
     pub terminal: TerminalPreferences,
@@ -107,6 +108,11 @@ impl CliConfig {
             subagent_rows: table
                 .get("subagent_rows")
                 .and_then(|value| value.clone().try_into().ok()),
+            motion: match table.get("motion").and_then(toml::Value::as_str) {
+                Some("on") => Some(true),
+                Some("off") => Some(false),
+                _ => None,
+            },
             keybinds: table
                 .get("keybinds")
                 .and_then(toml::Value::as_table)

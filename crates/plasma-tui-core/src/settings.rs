@@ -44,6 +44,8 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent_rows: Option<SubagentRows>,
@@ -71,15 +73,17 @@ pub enum Setting {
     Screen,
     Thinking,
     Theme,
+    Motion,
     Tools,
     SubagentRows,
 }
 
 impl Setting {
-    pub const ALL: [Setting; 5] = [
+    pub const ALL: [Setting; 6] = [
         Setting::Screen,
         Setting::Thinking,
         Setting::Theme,
+        Setting::Motion,
         Setting::Tools,
         Setting::SubagentRows,
     ];
@@ -89,6 +93,7 @@ impl Setting {
             Self::Screen => "setting.screen",
             Self::Thinking => "setting.thinking",
             Self::Theme => "setting.theme",
+            Self::Motion => "setting.motion",
             Self::Tools => "setting.tools",
             Self::SubagentRows => "setting.subagent_rows",
         }
@@ -103,6 +108,7 @@ impl Setting {
             Self::Screen => "screen",
             Self::Thinking => "reasoning",
             Self::Theme => "theme",
+            Self::Motion => "motion",
             Self::Tools => "tool calls",
             Self::SubagentRows => "subagent rows",
         }
@@ -113,6 +119,7 @@ impl Setting {
             Self::Screen => vec!["fullscreen", "inline"],
             Self::Thinking => vec!["shown", "hidden"],
             Self::Theme => THEMES.iter().map(|(name, _)| *name).collect(),
+            Self::Motion => vec!["on", "off"],
             Self::Tools => vec!["compact", "full"],
             Self::SubagentRows => vec![],
         }

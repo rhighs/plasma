@@ -437,6 +437,42 @@ fn subagent_rows_editor_validates_saves_and_cancels() -> Test {
 }
 
 #[test]
+fn the_motion_row_turns_off_first_and_persists() -> Test {
+    let mut state = ready();
+    submitted(&mut state, "/settings");
+    let detail = |state: &AppState| {
+        plasma_tui_core::overlay::settings_rows(state)
+            .into_iter()
+            .find(|row| row.id == "setting.motion")
+            .and_then(|row| row.detail)
+    };
+    let at = plasma_tui_core::overlay::settings_rows(&state)
+        .iter()
+        .position(|row| row.id == "setting.motion")
+        .ok_or("missing motion row")?;
+    update(&mut state, Msg::OverlayMove { delta: at as isize });
+    assert_eq!(detail(&state).as_deref(), Some("on"));
+    for (msg, motion, label) in [
+        (Msg::OverlayAccept, false, "off"),
+        (Msg::OverlaySideways { delta: 1 }, true, "on"),
+    ] {
+        let saved = plasma_tui_core::Settings {
+            motion: Some(motion),
+            ..Default::default()
+        };
+        assert_eq!(
+            update(&mut state, msg),
+            vec![Effect::PersistSettings {
+                changed: plasma_tui_core::Setting::Motion,
+                settings: saved,
+            }]
+        );
+        assert_eq!(detail(&state).as_deref(), Some(label));
+    }
+    Ok(())
+}
+
+#[test]
 fn goal_sets_shows_pauses_resumes_and_clears() -> Test {
     let mut state = full();
     update(

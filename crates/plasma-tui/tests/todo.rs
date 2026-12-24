@@ -38,9 +38,10 @@ fn welcome_shows_morphing_orb_and_persists_once_messages_arrive() {
                 rows.iter().all(|r| !r.contains('…') && !r.contains('·')),
                 "{rows:?}"
             );
-            assert_ne!(
-                frame_a, frame_b,
-                "plasma orb should morph over time in {color:?}/{glyph:?}"
+            assert_eq!(
+                frame_a == frame_b,
+                color == ColorTier::Mono,
+                "the plasma orb morphs over time except in mono: {color:?}/{glyph:?}"
             );
             if color == ColorTier::Mono {
                 for line in &frame_a {
