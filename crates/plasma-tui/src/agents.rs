@@ -204,7 +204,7 @@ pub fn panel(state: &AppState) -> AgentPanel {
                 name: "main".to_string(),
                 title: summary
                     .and_then(|session| session.title.clone())
-                    .unwrap_or_else(|| root.to_string()),
+                    .unwrap_or_default(),
                 model: session_model(state, root)
                     .or_else(|| (root == active).then(|| state.footer().model).flatten()),
                 status: if state.sessions.is_running(root) {

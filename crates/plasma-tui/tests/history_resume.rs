@@ -335,6 +335,76 @@ async fn history_survives_fresh_local_clients_and_kernel_restart() -> R {
     Ok(())
 }
 
+#[tokio::test]
+async fn a_background_session_is_named_once_its_first_prompt_starts() -> R {
+    let temporary = tempfile::tempdir()?;
+    let root = temporary.path();
+    std::fs::create_dir(root.join("home"))?;
+    let replay = Replay::start()?;
+    let (kernel, local) = start(root, replay.address)?;
+    let client = local.client();
+    let mut state = AppState::default();
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let session = client
+            .create_session(&SessionCreateRequest::default())
+            .await?;
+        ids.push(session.id.clone());
+        update(&mut state, Msg::SessionLoaded(Box::new(session)));
+    }
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: ids[0].clone(),
+        },
+    );
+    let mut events = local.events();
+    events.subscribe().await?;
+    client
+        .prompt(
+            &ids[1],
+            &PromptRequest {
+                text: "history-prompt-001".into(),
+                files: Vec::new(),
+                id: None,
+                delivery: None,
+            },
+        )
+        .await?;
+    let mut updated = None;
+    let mut named = None;
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(20), events.next()).await??;
+        let kind = event.event_type.clone();
+        if kind == "session.updated" {
+            updated = Some(event.created);
+        }
+        update(&mut state, Msg::Event(Box::new(event)));
+        if kind == "session.execution.started" {
+            let session = state.sessions.get(&ids[1]).ok_or("no session")?;
+            let rows = plasma_tui_core::home::home(&state).now.rows;
+            named = Some((
+                session.title.clone(),
+                Some(session.updated),
+                rows.into_iter().map(|row| row.name).collect::<Vec<_>>(),
+            ));
+        }
+        if kind == "session.idle" {
+            break;
+        }
+    }
+    kernel.shutdown().await;
+    assert_eq!(
+        named,
+        Some((
+            Some("history-prompt-001".into()),
+            updated,
+            vec!["history-prompt-001".into()]
+        ))
+    );
+    Ok(())
+}
+
 async fn check_resumed_history(client: &Client, session: &str) -> R {
     let session = session.to_owned();
     let mut state = AppState::default();

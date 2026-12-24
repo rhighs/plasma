@@ -131,18 +131,25 @@ impl Sessions {
         entry.metadata_event_time = None;
     }
 
-    pub(crate) fn update_metadata(
+    pub(crate) fn update(
         &mut self,
         session_id: &str,
-        metadata: serde_json::Value,
+        title: Option<String>,
+        metadata: Option<serde_json::Value>,
         time: f64,
     ) {
         let entry = self
             .entries
             .entry(session_id.to_string())
             .or_insert_with(|| SessionSummary::new(session_id));
-        entry.metadata = Some(metadata);
-        entry.metadata_event_time = Some(time);
+        if title.is_some() {
+            entry.title = title;
+        }
+        if metadata.is_some() {
+            entry.metadata = metadata;
+            entry.metadata_event_time = Some(time);
+        }
+        entry.updated = entry.updated.max(time);
     }
 
     pub fn insert(&mut self, info: &SessionInfo) {

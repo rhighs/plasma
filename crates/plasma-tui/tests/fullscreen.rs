@@ -332,13 +332,14 @@ fn running_agents_draw_in_one_tree_finished_ones_leave_and_the_focused_one_is_ma
         .iter()
         .map(|agent| agent.title.as_str())
         .collect();
-    assert_eq!(titles, ["ses_1", "research", "grep code", "review"]);
+    assert_eq!(titles, ["", "research", "grep code", "review"]);
     assert_eq!(panel.agents[0].name, "main");
     assert!(panel.agents[0].current);
     assert_eq!(panel.running(), 3);
 
     let lines = panel_text(&panel, None);
     assert!(lines[0].starts_with(theme().arrow()), "{lines:#?}");
+    assert!(!lines[0].contains("ses_1"), "{lines:#?}");
     assert!(
         lines[2].contains("└─") && lines[2].contains("grep code"),
         "{lines:#?}"
@@ -488,7 +489,7 @@ fn opening_children_keeps_main_siblings_and_the_current_session_visible() -> Tes
                                 if prompt < main && main < research && research < review),
                         "{rows:#?}"
                     );
-                    let selected = rows.iter().position(|row| row.contains(&current.title));
+                    let selected = rows.iter().position(|row| row.contains(&current.name));
                     assert!(
                         rows[selected.ok_or("current agent missing")?]
                             .starts_with(&format!("{} ", theme.arrow()))
