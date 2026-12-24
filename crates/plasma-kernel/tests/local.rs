@@ -1716,10 +1716,14 @@ async fn a_key_or_a_custom_provider_logs_in_and_lists_its_models() -> Test {
     assert_eq!(std::fs::read_to_string(creds.join("keyed"))?, "sk-k");
     assert!(client.connect_key(None, "local", "k").await.is_err());
 
-    let bad = client
-        .connect_custom(None, "Bad Name", &base, None, None)
-        .await;
-    assert!(bad.is_err());
+    for name in ["Bad Name", "gpt.local"] {
+        let bad = client
+            .connect_custom(None, name, &base, Some("sk-bad"), None)
+            .await;
+        assert!(bad.is_err(), "{name}");
+        assert!(!h.tmp.path().join("config.toml").exists(), "{name}");
+        assert!(!creds.join(name).exists(), "{name}");
+    }
     client
         .connect_custom(None, "box", &base, Some("sk-box"), None)
         .await?;
