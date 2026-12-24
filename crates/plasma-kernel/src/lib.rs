@@ -246,6 +246,7 @@ pub struct Config {
     pub activity: bool,
     pub recover: bool,
     pub resources: ResourceConfig,
+    pub clock: fn() -> i64,
 }
 
 impl Config {
@@ -282,6 +283,7 @@ impl Config {
             activity: false,
             recover: true,
             resources: ResourceConfig::default(),
+            clock: now,
         }
     }
 }

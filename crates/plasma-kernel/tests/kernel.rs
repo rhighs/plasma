@@ -3332,6 +3332,96 @@ async fn a_second_too_long_rejection_fails_the_turn() -> Test {
     Ok(())
 }
 
+fn empty_reply(head: &'static str) -> Script {
+    Script {
+        head,
+        chunks: Vec::new(),
+        hang: false,
+    }
+}
+
+fn window_exceeded() -> Script {
+    Script {
+        head: SSE_HEAD,
+        chunks: vec![
+            chunk(json!({"choices":[{"index":0,"delta":{"content":"par"}}]})),
+            chunk(
+                json!({"choices":[{"index":0,"delta":{},"finish_reason":"model_context_window_exceeded"}]}),
+            ),
+            "data: [DONE]\n\n".into(),
+        ],
+        hang: false,
+    }
+}
+
+#[tokio::test]
+async fn an_overflow_summary_retries_an_overloaded_provider() -> Test {
+    let e = env()?;
+    std::fs::write(e.work.join("a.txt"), "hello file\n")?;
+    let (url, bodies) = serve(vec![
+        tool("call_1", "read", json!({"path": "a.txt"})),
+        too_long(),
+        empty_reply(
+            "HTTP/1.1 529 Overloaded\r\nretry-after: 0\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+        ),
+        text("Goal: read a.txt."),
+        text("done"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    let finished = turn(&k, &mut rx, &sid, "r1", "go").await?;
+    assert_eq!(finished.data["reason"], "stop", "{}", finished.data);
+    let b = bodies_of(&bodies)?;
+    assert_eq!(b.len(), 5);
+    assert_eq!(b[2], b[3]);
+    let evs = events(&k, &sid).await?;
+    let compacted = of(&evs, kind::SESSION_COMPACTED);
+    assert_eq!(compacted.len(), 1);
+    let retried = of(&evs, kind::STEP_RETRYING);
+    assert_eq!(retried.len(), 1);
+    assert_eq!(retried[0].data["model_call_id"], compacted[0].data["id"]);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_interrupt_during_an_overflow_summary_interrupts_the_turn() -> Test {
+    for overflow in [too_long(), window_exceeded()] {
+        let e = env()?;
+        let (url, bodies) = serve(vec![overflow, hang(&["Goal"])]).await?;
+        let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+        k.prompt(&sid, "r1", "go").await?;
+        eventually(Duration::from_secs(10), async || {
+            bodies.lock().is_ok_and(|b| b.len() == 2)
+        })
+        .await?;
+        assert!(k.interrupt(&sid));
+        let finished = until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+        assert_eq!(finished.data["reason"], "interrupted", "{}", finished.data);
+        k.shutdown().await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_overflow_summary_ends_the_turn_with_its_own_error() -> Test {
+    for overflow in [too_long(), window_exceeded()] {
+        let e = env()?;
+        let (url, bodies) = serve(vec![
+            overflow,
+            empty_reply("HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"),
+        ])
+        .await?;
+        let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+        let finished = turn(&k, &mut rx, &sid, "r1", "go").await?;
+        assert_eq!(finished.data["reason"], "failed", "{}", finished.data);
+        assert_eq!(finished.data["error"], "provider returned HTTP 403");
+        assert_eq!(bodies_of(&bodies)?.len(), 2);
+        k.shutdown().await;
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_truncated_summary_is_billed_without_replacing_history() -> Test {
     let e = env()?;

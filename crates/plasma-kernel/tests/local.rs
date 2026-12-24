@@ -1231,7 +1231,8 @@ async fn a_lagging_stream_resets_instead_of_dropping_deltas() -> Test {
     let n = 3000;
     let part = "x".repeat(1024);
     let parts: Vec<&str> = (0..n).map(|_| part.as_str()).collect();
-    let h = Harness::start_with(vec![text(&parts)], |c| c.bus = 4).await?;
+    let scripts = vec![text(&parts), text(&["summary"])];
+    let h = Harness::start_with(scripts, |c| c.bus = 4).await?;
     let sid = h.session().await?;
     let events = h.events().await?;
     h.prompt(&sid, "p1", "go").await?;

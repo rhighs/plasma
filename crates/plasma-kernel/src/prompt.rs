@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 #[cfg(any(unix, windows))]
 use std::{fs::File, io::Read};
 
@@ -59,7 +58,7 @@ impl Env {
         Ok(Self {
             cwd: cwd.to_owned(),
             platform: std::env::consts::OS.to_owned(),
-            date: today(),
+            date: day(crate::now()),
             git: checkout.is_some(),
             base: layers.iter().rev().find_map(|l| read_layer(l, "SYSTEM.md")),
             instructions: agents
@@ -71,11 +70,8 @@ impl Env {
     }
 }
 
-pub(crate) fn sandbox() -> String {
-    format!(
-        "{BASE}\n\n<env>\ncwd: /workspace\nplatform: Docker sandbox\n</env>\n\ndate: {}",
-        today()
-    )
+pub(crate) fn sandbox(date: &str) -> String {
+    format!("{BASE}\n\n<env>\ncwd: /workspace\nplatform: Docker sandbox\n</env>\n\ndate: {date}")
 }
 
 pub fn global() -> Option<PathBuf> {
@@ -427,12 +423,8 @@ fn read_confined(_: &Path, _: &Path, _: u64) -> Option<String> {
     None
 }
 
-fn today() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let days = i64::try_from(secs / 86_400).unwrap_or(0);
-    let z = days + 719_468;
+pub(crate) fn day(ms: i64) -> String {
+    let z = ms.div_euclid(86_400_000) + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
     let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;

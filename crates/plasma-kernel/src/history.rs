@@ -8,10 +8,24 @@ pub(crate) const KEEP: usize = 12;
 pub(crate) const BATCH: usize = 8;
 pub(crate) const KEPT_TOOLS: [&str; 2] = [agent::NAME, "question"];
 pub(crate) const UNCHANGED: &str = "File unchanged since your read at step";
+pub(crate) const DATE: &str = "date:0";
+pub(crate) const THINKING_DROPPED: &str = "thinking:0";
 const BRIDGE: &str = "Continue.";
 
-pub(crate) fn request(msgs: &[plasma_store::Message], clear: bool, model: &str) -> Vec<Message> {
-    let mut out = render(msgs, clear, model);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Thinking {
+    Own,
+    Prefix(String),
+    Omit,
+}
+
+pub(crate) fn request(
+    msgs: &[plasma_store::Message],
+    clear: bool,
+    model: &str,
+    thinking: &Thinking,
+) -> Vec<Message> {
+    let mut out = render(msgs, clear, model, thinking);
     if out.first().is_some_and(|m| m.role == Role::Assistant) {
         out.insert(
             0,
@@ -28,6 +42,15 @@ pub(crate) fn last_state_key(msgs: &[plasma_store::Message]) -> Option<Value> {
     msgs.iter().rev().find_map(State::of).map(|s| s.key)
 }
 
+pub(crate) fn last_date(msgs: &[plasma_store::Message]) -> Option<String> {
+    msgs.iter()
+        .rev()
+        .flat_map(|m| &m.parts)
+        .find(|p| p.id == DATE)
+        .and_then(|p| p.data["text"].as_str())
+        .map(str::to_owned)
+}
+
 fn cut(n: usize) -> usize {
     n.saturating_sub(KEEP) / BATCH * BATCH
 }
@@ -39,8 +62,16 @@ fn note(name: &str, input: &Value) -> String {
     )
 }
 
-fn render(msgs: &[plasma_store::Message], clear: bool, model: &str) -> Vec<Message> {
+fn render(
+    msgs: &[plasma_store::Message],
+    clear: bool,
+    model: &str,
+    thinking: &Thinking,
+) -> Vec<Message> {
     let (summary, msgs) = since_summary(msgs);
+    let dropped = msgs
+        .iter()
+        .rposition(|m| m.parts.iter().any(|p| p.id == THINKING_DROPPED));
     let n = msgs
         .iter()
         .flat_map(|m| &m.parts)
@@ -57,11 +88,18 @@ fn render(msgs: &[plasma_store::Message], clear: bool, model: &str) -> Vec<Messa
             ))],
         });
     }
-    for m in msgs {
+    for (i, m) in msgs.iter().enumerate() {
         if m.data.get("denied").and_then(Value::as_bool) == Some(true) {
             continue;
         }
         let own = m.data.get("model").and_then(Value::as_str) == Some(model);
+        let thinks = own
+            && dropped.is_none_or(|at| i > at)
+            && match thinking {
+                Thinking::Own => true,
+                Thinking::Prefix(id) => m.data["prefix"] == id.as_str(),
+                Thinking::Omit => false,
+            };
         let mut parts = Vec::new();
         let mut results = Vec::new();
         for p in &m.parts {
@@ -78,7 +116,7 @@ fn render(msgs: &[plasma_store::Message], clear: bool, model: &str) -> Vec<Messa
                         .zip(s("data"))
                         .map(|(media_type, data)| Part::Image { media_type, data }),
                 ),
-                "reasoning" if !own => {}
+                "reasoning" if !thinks => {}
                 "reasoning" if s("redacted").is_some() => {
                     parts.extend(s("redacted").map(Part::Redacted));
                 }
@@ -180,8 +218,9 @@ pub(crate) fn growth(
     new: &[plasma_store::Message],
     clear: bool,
     model: &str,
+    thinking: &Thinking,
 ) -> u64 {
-    let added = render(new, false, model);
+    let added = render(new, false, model, thinking);
     let bridge = if sent.last().is_some_and(|m| m.role == Role::Assistant)
         && added.first().is_some_and(|m| m.role == Role::Assistant)
     {
@@ -312,7 +351,7 @@ mod tests {
             assistant("openai/gpt", "enc"),
             assistant("openrouter/claude", "sig"),
         ];
-        let kept: Vec<_> = request(&msgs, false, "openrouter/claude")
+        let kept: Vec<_> = request(&msgs, false, "openrouter/claude", &Thinking::Own)
             .into_iter()
             .flat_map(|m| m.parts)
             .filter_map(|p| match p {
@@ -321,6 +360,41 @@ mod tests {
             })
             .collect();
         assert_eq!(kept, ["sig"]);
+    }
+
+    #[test]
+    fn a_prefix_or_a_dropped_notice_decides_which_thinking_goes_back() {
+        let from = |prefix: Option<&str>, sig: &str| {
+            let mut msg = assistant("m", sig);
+            msg.data["prefix"] = json!(prefix);
+            msg
+        };
+        let mut msgs = vec![
+            from(None, "old"),
+            from(Some("a"), "a1"),
+            from(Some("b"), "b1"),
+            from(Some("a"), "a2"),
+        ];
+        let sent = |msgs: &[plasma_store::Message], thinking: &Thinking| -> Vec<String> {
+            request(msgs, false, "m", thinking)
+                .into_iter()
+                .flat_map(|m| m.parts)
+                .filter_map(|p| match p {
+                    Part::Reasoning { signature, .. } => signature,
+                    _ => None,
+                })
+                .collect()
+        };
+        let a = Thinking::Prefix("a".into());
+        assert_eq!(sent(&msgs, &a), ["a1", "a2"]);
+        assert_eq!(sent(&msgs, &Thinking::Own), ["old", "a1", "b1", "a2"]);
+        assert!(sent(&msgs, &Thinking::Omit).is_empty());
+
+        let mut notice = turn("user", 0, 0);
+        notice.parts[0].id = THINKING_DROPPED.into();
+        msgs.insert(3, notice);
+        assert_eq!(sent(&msgs, &a), ["a2"]);
+        assert_eq!(sent(&msgs, &Thinking::Own), ["a2"]);
     }
 
     fn turn(role: &str, i: usize, tools: usize) -> plasma_store::Message {
@@ -360,7 +434,7 @@ mod tests {
         msg.parts[1].data["metadata"] = json!({
             "images": [{ "media_type": "image/png", "data": "iVBORw0K" }]
         });
-        let parts: Vec<_> = request(&[msg], false, "m")
+        let parts: Vec<_> = request(&[msg], false, "m", &Thinking::Own)
             .into_iter()
             .flat_map(|m| m.parts)
             .collect();
@@ -385,7 +459,7 @@ mod tests {
             kind: "image".into(),
             data: json!({ "media_type": "image/png", "data": "iVBORw0K" }),
         });
-        let parts: Vec<_> = request(&[msg], false, "m")
+        let parts: Vec<_> = request(&[msg], false, "m", &Thinking::Own)
             .into_iter()
             .flat_map(|m| m.parts)
             .collect();
@@ -405,16 +479,16 @@ mod tests {
                 for new in [1, 2, 3, 8, 9, 15, 25] {
                     let mut msgs = vec![turn("user", 0, 0)];
                     msgs.extend((1..=old).map(|i| turn("assistant", i, i % 4)));
-                    let sent = request(&msgs, clear, "m");
+                    let sent = request(&msgs, clear, "m", &Thinking::Own);
                     let added: Vec<_> = (old + 1..=old + new)
                         .map(|i| turn("assistant", i, i % 5))
                         .chain([turn("user", 99, 0)])
                         .collect();
                     msgs.extend(added.iter().cloned());
-                    let want =
-                        retained(&request(&msgs, clear, "m")).saturating_sub(retained(&sent));
+                    let want = retained(&request(&msgs, clear, "m", &Thinking::Own))
+                        .saturating_sub(retained(&sent));
                     assert_eq!(
-                        growth(&sent, &added, clear, "m"),
+                        growth(&sent, &added, clear, "m", &Thinking::Own),
                         want,
                         "clear={clear} old={old} new={new}"
                     );
@@ -438,12 +512,17 @@ mod tests {
             },
         ];
         msgs.extend((2..30).map(|i| turn("assistant", i, 2)));
-        let sent = request(&msgs, true, "m");
+        let sent = request(&msgs, true, "m", &Thinking::Own);
         for k in 1..=6 {
             let added: Vec<_> = (30..30 + k).map(|i| turn("assistant", i, 3)).collect();
             let all = [msgs.as_slice(), added.as_slice()].concat();
-            let want = retained(&request(&all, true, "m")).saturating_sub(retained(&sent));
-            assert_eq!(growth(&sent, &added, true, "m"), want, "k={k}");
+            let want =
+                retained(&request(&all, true, "m", &Thinking::Own)).saturating_sub(retained(&sent));
+            assert_eq!(
+                growth(&sent, &added, true, "m", &Thinking::Own),
+                want,
+                "k={k}"
+            );
         }
     }
 
@@ -457,7 +536,7 @@ mod tests {
     }
 
     fn sent_for(msgs: &[plasma_store::Message], next: &plasma_store::Message) -> Vec<Message> {
-        let mut sent = request(msgs, false, "m");
+        let mut sent = request(msgs, false, "m", &Thinking::Own);
         if let Some(state) = State::of(next) {
             runtime_stats::attach(&mut sent, &state);
         }
@@ -474,7 +553,7 @@ mod tests {
                 with_state(turn("assistant", 3, 1), own),
                 turn("assistant", 4, 1),
             ];
-            let full = request(&msgs, false, "m");
+            let full = request(&msgs, false, "m", &Thinking::Own);
             for n in 1..msgs.len() {
                 let sent = sent_for(&msgs[..n], &msgs[n]);
                 assert!(
@@ -494,7 +573,7 @@ mod tests {
             failed.parts.clear();
             let msgs = [turn("user", 0, 0), failed, turn("user", 2, 0)];
             let sent = sent_for(&msgs[..1], &msgs[1]);
-            let full = request(&msgs, false, "m");
+            let full = request(&msgs, false, "m", &Thinking::Own);
             assert!(
                 parts(&full).starts_with(&parts(&sent)),
                 "own={own}\n{full:#?}"
@@ -514,8 +593,12 @@ mod tests {
                 let step = with_state(turn("assistant", 2, 1), own);
                 let sent = sent_for(&before, &step);
                 let all = [before, vec![step.clone()]].concat();
-                let want = retained(&request(&all, false, "m")) - retained(&sent);
-                assert_eq!(growth(&sent, &[step], false, "m"), want, "own={own}");
+                let want = retained(&request(&all, false, "m", &Thinking::Own)) - retained(&sent);
+                assert_eq!(
+                    growth(&sent, &[step], false, "m", &Thinking::Own),
+                    want,
+                    "own={own}"
+                );
             }
         }
     }
@@ -570,7 +653,7 @@ mod tests {
             assistant("anthropic/claude", "sig1"),
             assistant("anthropic/claude", "sig2"),
         ];
-        let req = request(&msgs, false, "anthropic/claude");
+        let req = request(&msgs, false, "anthropic/claude", &Thinking::Own);
         assert_eq!(req.len(), 4);
         assert_eq!(req[0].role, Role::User);
         assert_eq!(req[1].role, Role::Assistant);

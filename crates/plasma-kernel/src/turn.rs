@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     AgentSpec, Error, Invocation, Job, Kernel, Pending, Resolved, Result, Signal, agent, compact,
-    ev, id, kind, prompt, skill, skills,
+    ev, history, id, kind, prompt, skill, skills,
 };
 
 use crate::step::retry_limit;
@@ -28,6 +28,8 @@ const CONTINUATIONS: u32 = 3;
 
 const CONTINUE: &str =
     "Output limit reached. Continue exactly where you stopped; do not repeat or recap.";
+
+const THINKING_DROPPED: &str = "The provider rejected the earlier thinking in this session, so it is no longer sent. Messages, tool calls and results are unchanged.";
 
 pub(crate) async fn drive(k: Kernel, sid: String) {
     let _session_lock = plasma_store::Store::claim_session_at(&k.inner.dir, &sid)
@@ -718,6 +720,23 @@ impl Kernel {
         Ok(())
     }
 
+    pub(crate) async fn date_note(&self, sid: &str, turn_id: &str) -> Result<()> {
+        let today = prompt::day((self.inner.cfg.clock)());
+        let started_today = prompt::day(self.session(sid)?.created) == today;
+        let text = format!("Today's date is now {today}.");
+        let stated = {
+            let sid = sid.to_owned();
+            self.query(move |r| Ok(history::last_date(&r.messages_since_compaction(&sid)?.val)))
+                .await?
+        };
+        if stated.map_or(started_today, |s| s == text) {
+            return Ok(());
+        }
+        self.append(synthetic_msg(sid, turn_id, history::DATE, &text))
+            .await?;
+        Ok(())
+    }
+
     fn skill_budget(&self, s: &Session) -> usize {
         let window = s
             .model
@@ -768,7 +787,7 @@ impl Kernel {
             });
         }
         if sandbox {
-            return Ok((prompt::sandbox(), tools));
+            return Ok((prompt::sandbox(&prompt::day(s0.created)), tools));
         }
         if allows(crate::board::NAME) {
             tools.push(crate::board::spec());
@@ -795,7 +814,10 @@ impl Kernel {
         let mut system = match &self.inner.cfg.system {
             Some(s) => s.clone(),
             None => {
-                let env = prompt::Env::detect(Path::new(&s0.directory)).map_err(Error::Config)?;
+                let env = prompt::Env {
+                    date: prompt::day(s0.created),
+                    ..prompt::Env::detect(Path::new(&s0.directory)).map_err(Error::Config)?
+                };
                 let mut p = prompt::build(&env);
                 if let Some(d) = def.filter(|d| !d.prompt.is_empty()) {
                     p.push_str("\n\n");
@@ -833,6 +855,7 @@ impl Kernel {
         };
         self.inner.mcp.settled(wait).await;
         self.mcp_note(sid, turn_id).await?;
+        self.date_note(sid, turn_id).await?;
         for (server, error) in self.inner.mcp.take_failures() {
             self.live(
                 sid,
@@ -855,7 +878,7 @@ impl Kernel {
         clippy::too_many_arguments,
         reason = "internal step helper threads turn identifiers and resolved model request"
     )]
-    async fn stream_step_with_retry(
+    pub(crate) async fn stream_step_with_retry(
         &self,
         sid: &str,
         turn_id: &str,
@@ -863,6 +886,7 @@ impl Kernel {
         mid: &str,
         m: &Resolved,
         req: &ModelRequest,
+        live: bool,
         cancel: &CancellationToken,
     ) -> Result<(Acc, End, StepUsage)> {
         let mut tries = 0;
@@ -875,7 +899,7 @@ impl Kernel {
             )])
             .await?;
             let attempt_started = Instant::now();
-            let (mut acc, end) = self.call(sid, mid, m, req, cancel).await;
+            let (mut acc, end) = self.call(sid, mid, m, req, live, cancel).await;
             let elapsed_ms = attempt_started.elapsed().as_millis();
             self.append(vec![ev(
                 sid,
@@ -1207,6 +1231,7 @@ impl Kernel {
         let (mut last_ctx, mut session_cost) = self.session_stats(sid).await;
         let mut continued = 0;
         let mut overflow_compacted = false;
+        let mut thinking_dropped = false;
         let mut step: u32 = 0;
         loop {
             step += 1;
@@ -1233,11 +1258,10 @@ impl Kernel {
                     return Err(e);
                 }
             };
-            let (messages, at, prev_state) = self.history(sid, &m).await?;
             let mut req = ModelRequest {
                 model: m.id.clone(),
                 system: Some(system.clone()),
-                messages,
+                messages: Vec::new(),
                 tools: tools.clone(),
                 max_tokens: None,
                 effort: None,
@@ -1246,6 +1270,8 @@ impl Kernel {
                 cache_key: Some(sid.to_owned()),
             };
             m.provider.tune(&mut req, &m.effort);
+            let (messages, at, prev_state) = self.history(sid, &m, &req).await?;
+            req.messages = messages;
             if cancel.is_cancelled() {
                 return Ok("interrupted");
             }
@@ -1264,7 +1290,7 @@ impl Kernel {
                 )
                 .await;
             let mid = id("msg");
-            let mut created = json!({ "id": mid, "role": "assistant", "turn_id": turn_id, "step": step, "model": m.full });
+            let mut created = json!({ "id": mid, "role": "assistant", "turn_id": turn_id, "step": step, "model": m.full, "prefix": compact::prefix_id(&req) });
             if let Some(state) = &state {
                 created["state"] = json!(state);
                 crate::runtime_stats::attach(&mut req.messages, state);
@@ -1287,7 +1313,7 @@ impl Kernel {
             }
             self.consume_inputs(sid, turn_id, &mid).await?;
             let (mut acc, end, usage) = self
-                .stream_step_with_retry(sid, turn_id, step, &mid, &m, &req, cancel)
+                .stream_step_with_retry(sid, turn_id, step, &mid, &m, &req, true, cancel)
                 .await?;
             crate::runtime_stats::strip_echo(&mut acc.text);
             let outcome = match &end {
@@ -1317,9 +1343,21 @@ impl Kernel {
                 }
                 End::Failed(e) => {
                     let overflow = e.context_overflow() && !overflow_compacted;
+                    let mismatch = e.thinking_mismatch() && !thinking_dropped;
                     let error = Error::Provider(e);
                     self.fail(sid, turn_id, step, Some(&mid), usage, &error)
                         .await?;
+                    if mismatch {
+                        thinking_dropped = true;
+                        self.append(synthetic_msg(
+                            sid,
+                            turn_id,
+                            history::THINKING_DROPPED,
+                            THINKING_DROPPED,
+                        ))
+                        .await?;
+                        continue;
+                    }
                     if overflow {
                         overflow_compacted = true;
                         log::info!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "step.overflow_compact", "turn_id": turn_id, "step": step}));
@@ -1330,6 +1368,9 @@ impl Kernel {
                             last_ctx = None;
                             session_cost = self.session_stats(sid).await.1;
                             continue;
+                        }
+                        if cancel.is_cancelled() {
+                            return Ok("interrupted");
                         }
                     }
                     return Err(error);
@@ -1985,6 +2026,7 @@ impl Kernel {
         mid: &str,
         m: &Resolved,
         req: &ModelRequest,
+        live: bool,
         cancel: &CancellationToken,
     ) -> (Acc, End) {
         let open = plasma_provider::stream(
@@ -2005,6 +2047,9 @@ impl Kernel {
         };
         let mut visible = 0u64;
         crate::step::collect_with_step(s, cancel, |acc, d| {
+            if !live {
+                return;
+            }
             let data = match d {
                 Delta::Text(t) => json!({ "message_id": mid, "part_id": "text", "delta": t }),
                 Delta::Reasoning(t) if !t.is_empty() => {
@@ -2158,7 +2203,7 @@ fn finish_str(f: &Finish) -> &str {
 }
 
 #[derive(Clone, Copy, Default)]
-struct StepUsage {
+pub(crate) struct StepUsage {
     current: Option<Usage>,
     retried: Option<Usage>,
     cost: Option<f64>,
@@ -2172,7 +2217,7 @@ impl StepUsage {
         }
     }
 
-    fn record(self, data: &mut Value) {
+    pub(crate) fn record(self, data: &mut Value) {
         data["usage"] = json!(self.billed().as_ref().map(usage_json));
         data["cost"] = json!(self.cost);
         if self.retried.is_some() {
@@ -2192,7 +2237,7 @@ fn add_usage(a: Option<Usage>, b: Usage) -> Usage {
     }
 }
 
-pub(crate) fn usage_json(u: &Usage) -> Value {
+fn usage_json(u: &Usage) -> Value {
     json!({
         "input": u.input,
         "output": u.output,
