@@ -155,8 +155,7 @@ fn test_provider(base_url: String) -> Provider {
             price: Some(Price {
                 input: 1.0,
                 output: 2.0,
-                cache_read: 0.0,
-                cache_write: 0.0,
+                ..Price::default()
             }),
             max_output: Some(4096),
             context: Some(128_000),

@@ -230,8 +230,9 @@ Cost uses the first of these that is available:
 1. The model's configured `price`, which always takes precedence.
 2. With `style = "openrouter"`, the amount OpenRouter reports for the response (`usage.cost`), which includes its long-context prices. Plasma ignores it for requests that used your own upstream key (BYOK), because it leaves out the upstream bill.
 3. The price the gateway reports during model discovery (currently OpenRouter, including its cache read and write rates), saved with the other discovered limits. Negative prices, such as the one for `openrouter/auto`, are ignored.
+4. Plasma's built-in list price for current Claude, OpenAI, and Gemini models, only when `base_url` is the vendor's own API host (`api.anthropic.com`, `api.openai.com`, or `generativelanguage.googleapis.com`).
 
-A step with none of these reports no cost.
+A step with none of these reports no cost, for example an older model or a gateway without prices. Costs calculated from a price are estimates. Built-in prices include the vendor's higher rates for long prompts; a configured `price` is flat, with no long-context rate.
 
 For Claude models behind a gateway that also serves Anthropic's `/v1/messages` (Varco, LiteLLM), prefer `wire = "anthropic"`. It sends prompt-cache breakpoints, replays signed and redacted thinking, accepts every effort level, and reports cache reads and writes. `openai-chat` sends no `cache_control` (except to OpenRouter), caps Claude effort at `high`, and relies on the gateway's `thinking_blocks` extension for thinking signatures:
 

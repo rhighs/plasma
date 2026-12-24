@@ -406,6 +406,7 @@ fn openrouter_price(v: &Value) -> Option<Price> {
         output: per_million("completion")?,
         cache_read: per_million("input_cache_read").unwrap_or_default(),
         cache_write: per_million("input_cache_write").unwrap_or_default(),
+        ..Price::default()
     })
 }
 
@@ -420,6 +421,7 @@ fn opencode_price(v: &Value) -> Option<Price> {
             .into_iter()
             .find_map(Value::as_f64)
             .unwrap_or_default(),
+        ..Price::default()
     })
 }
 
@@ -766,6 +768,7 @@ mod tests {
                 output,
                 cache_read,
                 cache_write,
+                ..Price::default()
             })
         };
         let prices: Vec<_> = got.iter().map(|m| m.price).collect();
