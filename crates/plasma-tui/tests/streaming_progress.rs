@@ -1,15 +1,16 @@
 mod common;
 
+use plasma_protocol::TaskStatus;
 use plasma_tui::agents;
 use plasma_tui::layout;
 use plasma_tui::runtime::{Screen, render_screen};
-use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
+use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme};
 use plasma_tui::transcript::{self, Renderer};
-use plasma_tui_core::{Msg, update};
+use plasma_tui_core::{AppState, Msg, update};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::text::Line;
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[test]
 fn streamed_text_and_progress_reach_the_inline_screen_before_completion()
@@ -578,4 +579,228 @@ fn inline_streaming_overflow_commits_to_keep_budget_and_ignores_incomplete_subag
         !plan.stream_commit.is_empty(),
         "incomplete subagent must not block later streaming text from committing"
     );
+}
+
+type Test = Result<(), Box<dyn std::error::Error>>;
+
+fn send(state: &mut AppState, kind: &str, at: f64, mut data: Value) {
+    data["sessionID"] = json!("ses_1");
+    let id = format!("{kind}_{at}");
+    update(
+        state,
+        Msg::Event(Box::new(common::event(&id, kind, at, data))),
+    );
+}
+
+fn step(state: &mut AppState, kind: &str, at: f64, mut data: Value) {
+    data["assistantMessageID"] = json!("msg_a");
+    send(state, kind, at, data);
+}
+
+fn begin(state: &mut AppState) {
+    send(state, "session.execution.started", 1_000.0, json!({}));
+    step(
+        state,
+        "session.step.started",
+        1_100.0,
+        json!({ "model": { "id": "m", "providerID": "fake" }, "started": 1_100.0 }),
+    );
+}
+
+fn compaction(state: &mut AppState, at: f64, status: &str) {
+    send(
+        state,
+        "session.compaction.updated",
+        at,
+        json!({ "message": {
+            "type": "compaction", "id": "msg_c", "time": { "created": at }, "status": status
+        } }),
+    );
+}
+
+fn live_row(
+    state: &AppState,
+    now: f64,
+    width: u16,
+    theme: Theme,
+) -> Result<Line<'static>, Box<dyn std::error::Error>> {
+    Ok(agents::working(state, now, "esc", width, theme).ok_or("working line")?)
+}
+
+fn row_text(line: &Line<'_>) -> String {
+    line.spans
+        .iter()
+        .map(|span| span.content.as_ref())
+        .collect()
+}
+
+#[test]
+fn every_phase_of_a_turn_has_a_word_and_waits_outrank_the_model_phrase() -> Test {
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
+    let mut state = common::ready();
+    common::load(&mut state, vec![common::user("msg_u", "go", 900.0)]);
+    let shows = |state: &AppState, words: &str| -> Test {
+        let text = row_text(&live_row(state, 2_000.0, 100, theme)?);
+        assert!(text.contains(&format!(" {words}  1.0s  esc")), "{text:?}");
+        Ok(())
+    };
+    let tool = |id: &str, name: &str| json!({ "id": id, "name": name });
+    let called = |id: &str| json!({ "id": id, "input": {}, "executed": true });
+
+    send(&mut state, "session.execution.started", 1_000.0, json!({}));
+    shows(&state, "starting")?;
+    begin(&mut state);
+    shows(&state, "waiting for fake")?;
+    let part = json!({ "ordinal": 0 });
+    step(
+        &mut state,
+        "session.reasoning.started",
+        1_200.0,
+        part.clone(),
+    );
+    shows(&state, "thinking")?;
+    step(&mut state, "session.text.started", 1_300.0, part);
+    shows(&state, "writing")?;
+    step(
+        &mut state,
+        "session.tool.input.started",
+        1_400.0,
+        tool("c1", "shell"),
+    );
+    shows(&state, "preparing shell")?;
+    step(&mut state, "session.tool.called", 1_500.0, called("c1"));
+    shows(&state, "running shell")?;
+    let content = json!({ "id": "c1", "content": [], "executed": true });
+    step(&mut state, "session.tool.success", 1_600.0, content);
+    shows(&state, "waiting for fake")?;
+    step(
+        &mut state,
+        "session.tool.input.started",
+        1_700.0,
+        tool("c2", "question"),
+    );
+    step(&mut state, "session.tool.called", 1_700.0, called("c2"));
+    shows(&state, "waiting for you")?;
+
+    send(
+        &mut state,
+        "session.activity",
+        1_800.0,
+        json!({ "text": "fixing the parser" }),
+    );
+    shows(&state, "fixing the parser")?;
+    compaction(&mut state, 1_800.0, "running");
+    shows(&state, "compacting")?;
+    step(
+        &mut state,
+        "session.tool.progress",
+        1_900.0,
+        json!({ "id": "c2", "metadata": { "queued": true } }),
+    );
+    shows(&state, "queued for resources")?;
+    send(
+        &mut state,
+        "session.status",
+        2_000.0,
+        json!({ "status": { "type": "retry" } }),
+    );
+    shows(&state, "retrying")
+}
+
+#[test]
+fn a_silent_provider_shows_a_counter_until_the_next_delta() -> Test {
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(color, glyph);
+            let mut state = common::ready();
+            begin(&mut state);
+            let delta = json!({ "ordinal": 0, "delta": "Hello" });
+            step(
+                &mut state,
+                "session.text.started",
+                2_000.0,
+                json!({ "ordinal": 0 }),
+            );
+            step(&mut state, "session.text.delta", 2_000.0, delta.clone());
+            send(
+                &mut state,
+                "session.activity",
+                13_000.0,
+                json!({ "text": "writing the long answer" }),
+            );
+            for width in [24u16, 32, 40, 48, 50, 60] {
+                let line = live_row(&state, 14_000.0, width, theme)?;
+                let text = row_text(&line);
+                assert!(layout::measured(&line) <= usize::from(width), "{text:?}");
+                assert!(text.contains("13s  esc interrupt"), "{width}: {text:?}");
+                assert!(glyph == GlyphTier::Blocks || text.is_ascii(), "{text:?}");
+                let silence = line
+                    .spans
+                    .iter()
+                    .find(|span| span.content == "no output for 12s");
+                assert_eq!(silence.is_some(), width >= 40, "{width}: {text:?}");
+                if let Some(silence) = silence {
+                    assert_eq!(silence.style, theme.style(TextRole::Warning));
+                }
+                if width >= 50 {
+                    let joint = format!(" {} no output for 12s", theme.separator());
+                    assert!(text.contains("wri") && text.contains(&joint), "{text:?}");
+                }
+            }
+
+            let quiet = |state: &AppState, now: f64| -> Test {
+                let text = row_text(&live_row(state, now, 100, theme)?);
+                assert!(!text.contains("no output"), "{text:?}");
+                Ok(())
+            };
+            step(&mut state, "session.text.delta", 14_000.0, delta);
+            quiet(&state, 14_100.0)?;
+            compaction(&mut state, 14_200.0, "running");
+            quiet(&state, 40_000.0)?;
+            compaction(&mut state, 40_000.0, "completed");
+            let tool = json!({ "id": "c1", "name": "write" });
+            step(&mut state, "session.tool.input.started", 40_000.0, tool);
+            quiet(&state, 60_000.0)?;
+            let called = json!({ "id": "c1", "input": {}, "executed": true });
+            step(&mut state, "session.tool.called", 60_000.0, called);
+            quiet(&state, 90_000.0)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_turn_without_a_prompt_starts_its_clock_at_zero_in_both_rows() -> Test {
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
+    let mut state = common::ready();
+    common::load(&mut state, vec![common::user("msg_u", "go", 1_000.0)]);
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks: vec![common::task(
+                "tsk_1",
+                "ses_1",
+                "ses_child",
+                "explore",
+                TaskStatus::Running,
+                1_000.0,
+                1_000.0,
+            )],
+        },
+    );
+    send(&mut state, "session.execution.started", 26_000.0, json!({}));
+    let text = row_text(&live_row(&state, 26_000.0, 80, theme)?);
+    assert!(text.contains("starting  0.0s  esc interrupt"), "{text:?}");
+    let panel = agents::panel(&state);
+    assert_eq!(
+        (panel.agents[0].name.as_str(), panel.agents[0].started),
+        ("main", Some(26_000.0))
+    );
+    Ok(())
 }

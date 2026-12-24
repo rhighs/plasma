@@ -593,7 +593,6 @@ pub struct CompactionMessage {
     pub id: String,
     pub time: MessageTime,
     pub status: CompactionState,
-    pub reason: CompactionReason,
     #[serde(default)]
     pub summary: Option<String>,
     #[serde(default)]
@@ -614,13 +613,6 @@ pub enum CompactionState {
     Running,
     Completed,
     Failed,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum CompactionReason {
-    Auto,
-    Manual,
 }
 
 #[derive(Debug, Clone, Deserialize)]

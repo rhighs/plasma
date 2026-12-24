@@ -572,7 +572,7 @@ fn durable_error_tool_without_prior_start_emits_input_started_and_tool_failed() 
 }
 
 #[test]
-fn a_billed_failed_summary_refreshes_usage_without_an_assistant_step() {
+fn a_billed_failed_summary_marks_the_compaction_failed_and_refreshes_usage() {
     let event = Event {
         stream_seq: 42,
         id: "summary".into(),
@@ -581,17 +581,21 @@ fn a_billed_failed_summary_refreshes_usage_without_an_assistant_step() {
         kind: kind::STEP_FAILED.into(),
         version: 1,
         created: 1000,
-        data: json!({ "compaction": true, "cost": 0.01, "usage": {"input": 10, "output": 3} }),
+        data: json!({ "message_id": "msg_c1", "compaction": true, "cost": 0.01, "usage": {"input": 10, "output": 3} }),
     };
     let frames = Translator::default().durable(&event);
-    assert_eq!(frames.len(), 1);
-    assert_eq!(frames[0].event.event_type, "session.usage.updated");
-    assert_eq!(frames[0].event.data["sessionID"], "ses_1");
-    assert_eq!(frames[0].seq, Some(42));
+    assert_eq!(frames.len(), 2);
+    assert_eq!(frames[0].event.event_type, "session.compaction.updated");
+    assert_eq!(frames[0].event.data["message"]["id"], "msg_c1");
+    assert_eq!(frames[0].event.data["message"]["status"], "failed");
+    assert_eq!(frames[0].seq, None);
+    assert_eq!(frames[1].event.event_type, "session.usage.updated");
+    assert_eq!(frames[1].event.data["sessionID"], "ses_1");
+    assert_eq!(frames[1].seq, Some(42));
 }
 
 #[test]
-fn session_compacted_emits_inbox_delivered_and_model_updated() {
+fn session_compacted_emits_the_finished_compaction_and_model_updated() {
     let mut translator = Translator::default();
     let event = Event {
         stream_seq: 42,
@@ -605,9 +609,11 @@ fn session_compacted_emits_inbox_delivered_and_model_updated() {
     };
     let frames = translator.durable(&event);
     assert_eq!(frames.len(), 2);
-    assert_eq!(frames[0].event.event_type, "session.inbox.delivered");
+    assert_eq!(frames[0].event.event_type, "session.compaction.updated");
     assert_eq!(frames[0].event.data["sessionID"], "ses_1");
-    assert_eq!(frames[0].event.data["inboxID"], "msg_c1");
+    assert_eq!(frames[0].event.data["message"]["id"], "msg_c1");
+    assert_eq!(frames[0].event.data["message"]["status"], "completed");
+    assert_eq!(frames[0].event.data["message"]["summary"], "summary text");
     assert_eq!(frames[0].seq, None);
     assert_eq!(frames[1].event.event_type, "session.model.updated");
     assert_eq!(frames[1].event.data["sessionID"], "ses_1");

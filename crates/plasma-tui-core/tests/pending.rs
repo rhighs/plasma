@@ -776,3 +776,49 @@ fn terminal_input_receipts_are_bounded_while_non_terminal_receipts_remain() {
     );
     assert_eq!(state.input_receipts.len(), 256 + 2);
 }
+
+#[test]
+fn a_turn_counts_from_its_own_prompt_or_its_own_start() -> Test {
+    let mut state = ready();
+    let effects = submitted(&mut state, "hello");
+    let [Effect::AdmitPrompt { prompt_id, .. }] = effects.as_slice() else {
+        return Err("missing admission effect".into());
+    };
+    let start = |state: &mut plasma_tui_core::AppState, at: f64| {
+        send_json(
+            state,
+            &format!("evt_start_{at}"),
+            "session.execution.started",
+            at,
+            serde_json::json!({ "sessionID": "ses_1" }),
+        )
+    };
+    send_receipt(&mut state, &receipt(prompt_id, InputState::Delivered, 2));
+    start(&mut state, 1_400.0)?;
+    let mut consumed = receipt(prompt_id, InputState::Consumed, 3);
+    consumed.first_step_id = Some("step_1".into());
+    send_receipt(&mut state, &consumed);
+    assert_eq!(state.turn_since("ses_1"), Some(1_000.0));
+
+    send_json(
+        &mut state,
+        "evt_idle",
+        "session.idle",
+        2_000.0,
+        serde_json::json!({ "sessionID": "ses_1" }),
+    )?;
+    start(&mut state, 26_000.0)?;
+    assert_eq!(state.turn_since("ses_1"), Some(26_000.0));
+
+    let mut joined = busy()?;
+    load_messages(
+        &mut joined,
+        "ses_1",
+        vec![
+            user_message("msg_u", "hello", 500.0)?,
+            assistant_message("msg_a", 600.0, "hi")?,
+        ],
+    );
+    assert_eq!(joined.turn_since("ses_1"), Some(500.0));
+    Ok(())
+}

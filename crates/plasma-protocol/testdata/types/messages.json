@@ -128,7 +128,6 @@
       "time": { "created": 1760000003800 },
       "type": "compaction",
       "status": "running",
-      "reason": "auto",
       "summary": "Compacting...",
       "recent": "recent turns"
     },
@@ -137,7 +136,6 @@
       "time": { "created": 1760000003900 },
       "type": "compaction",
       "status": "completed",
-      "reason": "manual",
       "model": { "id": "claude-sonnet-4-6", "providerID": "anthropic" },
       "summary": "Summary of the session.",
       "recent": "recent turns",
@@ -154,7 +152,6 @@
       "time": { "created": 1760000004000 },
       "type": "compaction",
       "status": "failed",
-      "reason": "auto",
       "error": { "type": "CompactionError", "message": "context too large" }
     },
     {

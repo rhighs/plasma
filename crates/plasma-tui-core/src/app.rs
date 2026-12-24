@@ -4,7 +4,7 @@ use crate::overlay::Overlays;
 use crate::scroll::TranscriptScroll;
 use crate::session::Sessions;
 use crate::tasks::TaskState;
-use crate::transcript::{Block, Emission, Shape, Transcript};
+use crate::transcript::{Block, Emission, MessageKind, Shape, Transcript};
 use plasma_protocol::{
     AgentInfo, CommandInfo, FileEntry, FormAnswer, FormField, FormInfo, FormOption, FormValue,
     IntegrationInfo, LocationInfo, McpServer, ModelInfo, SkillInfo,
@@ -1053,6 +1053,7 @@ pub struct AppState {
     pub retry_statuses: HashMap<String, RetryStatus>,
     pub retry_notices: HashMap<String, (Option<String>, Notice, RetryClock)>,
     pub last_progress: HashMap<String, f64>,
+    pub turn_started: HashMap<String, f64>,
     pub message_fetches: BTreeMap<String, u64>,
     pub message_positions: BTreeMap<String, u64>,
     pub older_fetches: BTreeMap<String, String>,
@@ -1201,6 +1202,37 @@ impl AppState {
         self.last_progress.get(session_id).copied()
     }
 
+    pub fn turn_since(&self, session_id: &str) -> Option<f64> {
+        self.turn_started.get(session_id).copied().or_else(|| {
+            let messages = self.transcript.messages(session_id);
+            messages
+                .iter()
+                .rev()
+                .find(|message| matches!(message.kind, MessageKind::User { .. }))
+                .or_else(|| messages.last())
+                .map(|message| message.created)
+        })
+    }
+
+    pub(crate) fn start_turn(&mut self, session_id: &str, at: f64) {
+        let prompted = self
+            .composer
+            .pending()
+            .find(|entry| {
+                entry.direct
+                    && entry.session_id == session_id
+                    && self
+                        .input_receipts
+                        .get(&entry.prompt_id)
+                        .is_some_and(|receipt| {
+                            receipt.state == plasma_protocol::InputState::Delivered
+                        })
+            })
+            .map(|entry| entry.created);
+        self.turn_started
+            .insert(session_id.to_string(), prompted.unwrap_or(at));
+    }
+
     pub(crate) fn set_retry_status(&mut self, session_id: &str, status: RetryStatus) {
         if !self.retry_statuses.contains_key(session_id)
             && self.retry_statuses.len() >= SESSION_TRACKING_LIMIT
@@ -1290,6 +1322,7 @@ impl AppState {
 
     pub(crate) fn clear_progress(&mut self, session_id: &str) {
         self.last_progress.remove(session_id);
+        self.turn_started.remove(session_id);
         self.activity.remove(session_id);
     }
 

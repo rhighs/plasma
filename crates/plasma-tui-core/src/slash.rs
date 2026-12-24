@@ -84,7 +84,9 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
             let Some(session_id) = session(state, "compact") else {
                 return Vec::new();
             };
-            tell(state, "compacting the session");
+            if state.sessions.is_running(&session_id) {
+                tell(state, "compaction queued");
+            }
             vec![Effect::Compact { session_id }]
         }
         "models" => models(state, arguments),

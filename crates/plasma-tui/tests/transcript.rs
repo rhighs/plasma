@@ -1777,7 +1777,7 @@ fn tool_part(id: &str, state: plasma_protocol::ToolState) -> plasma_protocol::As
 }
 
 #[test]
-fn the_working_line_shimmers_activity_words_without_phase_names_or_ellipses() -> Test {
+fn the_working_line_names_the_running_tool_until_activity_words_replace_it() -> Test {
     let running = |id: &str| {
         tool_part(
             id,
@@ -1823,8 +1823,11 @@ fn the_working_line_shimmers_activity_words_without_phase_names_or_ellipses() ->
             &plasma_tui::agents::working(&state, 4_700.0, "ctrl+c", 100, theme)
                 .ok_or("a working line")?,
         );
-        assert!(bare.contains("3.7s  ctrl+c interrupt"), "{bare}");
-        for banned in ["thinking", "working", "writing", "cargo", "shell", "…", "·"] {
+        assert!(
+            bare.contains("running shell  3.7s  ctrl+c interrupt"),
+            "{bare}"
+        );
+        for banned in ["cargo", "…", "·"] {
             assert!(!bare.contains(banned), "{banned} in {bare:?}");
         }
 
@@ -1836,7 +1839,8 @@ fn the_working_line_shimmers_activity_words_without_phase_names_or_ellipses() ->
                 .ok_or("a working line")?,
         );
         assert!(
-            active.contains("fixing the parser  3.7s  ctrl+c interrupt"),
+            active.contains("fixing the parser  3.7s  ctrl+c interrupt")
+                && !active.contains("shell"),
             "{active}"
         );
 
@@ -1890,13 +1894,22 @@ fn the_working_line_counts_down_a_provider_retry_in_every_tier() -> Test {
         };
         let first = row(&state, 1_000.0)?;
         assert!(
-            first.contains("retrying in 9s · attempt 2 of 8: provider returned HTTP 503"),
+            first.contains(&format!(
+                "retrying in 9s {} attempt 2 of 8: provider returned HTTP 503",
+                theme.separator()
+            )),
             "{first}"
         );
         assert!(!first.contains("thinking"), "{first}");
         update(&mut state, Msg::Tick { now: 7_000.0 });
         let later = row(&state, 7_000.0)?;
-        assert!(later.contains("retrying in 3s · attempt 2 of 8"), "{later}");
+        assert!(
+            later.contains(&format!(
+                "retrying in 3s {} attempt 2 of 8",
+                theme.separator()
+            )),
+            "{later}"
+        );
     }
     Ok(())
 }

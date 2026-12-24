@@ -7,8 +7,8 @@ use crate::session::SessionStatus;
 use crate::transcript::TranscriptMessage;
 use crate::transcript::{MESSAGE_WINDOW, MessageKind, SkillLoadStatus, ToolInput, ToolStatus};
 use plasma_protocol::{
-    Event, FinishReason, FormInfo, ModelRef, StructuredError, TaskInfo, TaskStatus, TokenUsage,
-    ToolContent,
+    Event, FinishReason, FormInfo, ModelRef, SessionMessage, StructuredError, TaskInfo, TaskStatus,
+    TokenUsage, ToolContent,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -365,7 +365,6 @@ fn reduce_session_or_inbox_event(state: &mut AppState, event: &Event) -> Vec<Eff
             if let Some(data) = decode::<ActivityNote>(state, event)
                 && event.durable.is_none()
             {
-                state.record_progress(&data.session_id, event.created);
                 let text = data.text.trim();
                 if text.is_empty() {
                     state.activity.remove(&data.session_id);
@@ -552,6 +551,19 @@ fn reduce_session_or_inbox_event(state: &mut AppState, event: &Event) -> Vec<Eff
                 clear_retry_notice(state, &data.session_id, None);
                 live_status(state, &data.session_id, SessionStatus::Running);
                 state.record_progress(&data.session_id, event.created);
+                state.start_turn(&data.session_id, event.created);
+            }
+            Vec::new()
+        }
+        "session.compaction.updated" => {
+            if let Some(data) = decode::<CompactionUpdated>(state, event) {
+                state.record_progress(&data.session_id, event.created);
+                if in_transcript_scope(state, &data.session_id) {
+                    state.transcript.upsert(
+                        &data.session_id,
+                        TranscriptMessage::from_wire(&data.message),
+                    );
+                }
             }
             Vec::new()
         }
@@ -876,6 +888,13 @@ struct InboxItem {
 struct SessionRef {
     #[serde(rename = "sessionID")]
     session_id: String,
+}
+
+#[derive(Deserialize)]
+struct CompactionUpdated {
+    #[serde(rename = "sessionID")]
+    session_id: String,
+    message: SessionMessage,
 }
 
 #[derive(Deserialize)]

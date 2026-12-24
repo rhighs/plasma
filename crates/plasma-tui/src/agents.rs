@@ -2,9 +2,11 @@ use crate::layout::{clip_line, compact, duration, grapheme_width, measure};
 use crate::sanitise::{one_line, sanitise};
 use crate::theme::{TextRole, Theme};
 use crate::transcript::{elapsed_between, finished, pending_tool_label};
-use plasma_protocol::{TaskInfo, TaskStatus, TokenUsage};
+use plasma_protocol::{CompactionState, TaskInfo, TaskStatus, TokenUsage};
 use plasma_tui_core::footer::{count, input_tokens};
-use plasma_tui_core::{AppState, AssistantPart, MessageKind, RetryStatus, ToolStatus};
+use plasma_tui_core::{
+    AppState, Assistant, AssistantPart, MessageKind, RetryStatus, ToolPart, ToolStatus,
+};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use std::collections::{HashMap, HashSet};
@@ -13,6 +15,7 @@ use std::ops::Range;
 const MARGIN: u16 = 2;
 
 pub const STALL_THRESHOLD_MS: f64 = 120_000.0;
+const SILENCE_THRESHOLD_MS: f64 = 10_000.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowKind {
@@ -209,15 +212,7 @@ pub fn panel(state: &AppState) -> AgentPanel {
                 } else {
                     TaskStatus::Completed
                 },
-                started: {
-                    let messages = state.transcript.messages(root);
-                    messages
-                        .iter()
-                        .rev()
-                        .find(|message| matches!(message.kind, MessageKind::User { .. }))
-                        .or_else(|| messages.last())
-                        .map(|message| message.created)
-                },
+                started: state.turn_since(root),
                 completed: None,
                 input,
                 output: summary
@@ -824,35 +819,18 @@ pub fn working_hint(
     width: u16,
     theme: Theme,
 ) -> Option<Line<'static>> {
-    let (label, waiting, since, hint) = if let Some(since) = state.starting_turn() {
-        (String::new(), false, since, String::new())
+    let action_hint = one_line(action_hint);
+    let (status, since, hint) = if let Some(since) = state.starting_turn() {
+        let status = TurnStatus::new("starting", TextRole::Running);
+        (status, since, String::new())
     } else {
         let session_id = state.active_session()?;
         if !state.sessions.is_running(session_id) {
             return None;
         }
-        let messages = state.transcript.messages(session_id);
-        let since = messages
-            .iter()
-            .rev()
-            .find(|message| matches!(message.kind, MessageKind::User { .. }))
-            .or_else(|| messages.last())
-            .map_or(now, |message| message.created);
-        let (label, waiting) = match &state.retry_notice {
-            Some((_, notice, _)) => (notice.text.clone(), true),
-            None => match queued_tool(state, session_id, theme) {
-                Some(queued) => (queued, true),
-                None => (
-                    state.activity.get(session_id).cloned().unwrap_or_default(),
-                    false,
-                ),
-            },
-        };
-        let action_hint = one_line(action_hint);
         (
-            label,
-            waiting,
-            since,
+            turn_status(state, session_id, now, theme),
+            state.turn_since(session_id).unwrap_or(now),
             if action_hint.is_empty() {
                 String::new()
             } else {
@@ -860,7 +838,7 @@ pub fn working_hint(
             },
         )
     };
-    let age = (now - since).max(0.0);
+    let waiting = status.role == TextRole::Waiting;
     let spinner_style = if waiting {
         theme.style(TextRole::Waiting)
     } else if let Some(color) = theme.plasma_color(((now.max(0.0) / 2800.0) % 1.0) as f32, 0.80) {
@@ -871,36 +849,136 @@ pub fn working_hint(
         theme.style(TextRole::Running).add_modifier(Modifier::BOLD)
     };
     let prefix = format!(" {} ", theme.spinner(now));
-    let mut spans = vec![Span::styled(prefix.clone(), spinner_style)];
-    let label = one_line(&label);
-    let bare_tail = format!("{}{hint}", duration(age));
-    let tail = if label.is_empty() {
-        bare_tail
-    } else {
-        let spaced_tail = format!("  {bare_tail}");
-        let label_room = usize::from(width)
-            .saturating_sub(measure(&prefix))
-            .saturating_sub(measure(&spaced_tail));
-        let overflow_width = grapheme_width(theme.overflow());
-        if measure(&label) <= label_room || label_room > overflow_width {
-            let room = u16::try_from(label_room).unwrap_or(u16::MAX);
-            let clipped = if waiting {
-                clip_line(
-                    Line::from(Span::styled(label, theme.style(TextRole::Waiting))),
-                    room,
-                    theme,
-                )
-            } else {
-                clip_line(Line::from(shimmer(&label, now, theme)), room, theme)
-            };
-            spans.extend(clipped.spans);
-            spaced_tail
+    let tail = format!("  {}{hint}", duration((now - since).max(0.0)));
+    let room = usize::from(width)
+        .saturating_sub(measure(&prefix))
+        .saturating_sub(measure(&tail));
+    let joint = format!(" {} ", theme.separator());
+    let silence = status
+        .silence
+        .map(|quiet| format!("no output for {}", duration(quiet)))
+        .filter(|text| measure(text) <= room);
+    let label_room = room.saturating_sub(
+        silence
+            .as_ref()
+            .map_or(0, |text| measure(&joint) + measure(text)),
+    );
+    let label = one_line(&status.label);
+    let mut spans = vec![Span::styled(prefix, spinner_style)];
+    if measure(&label) <= label_room || label_room > grapheme_width(theme.overflow()) {
+        let label = if waiting {
+            Line::from(Span::styled(label, theme.style(TextRole::Waiting)))
         } else {
-            bare_tail
+            Line::from(shimmer(&label, now, theme))
+        };
+        let room = u16::try_from(label_room).unwrap_or(u16::MAX);
+        spans.extend(clip_line(label, room, theme).spans);
+        if silence.is_some() {
+            spans.push(Span::styled(joint, theme.style(TextRole::Faint)));
         }
+    }
+    if let Some(silence) = silence {
+        spans.push(Span::styled(silence, theme.style(TextRole::Warning)));
+    }
+    let tail = if spans.len() > 1 {
+        tail.as_str()
+    } else {
+        tail.trim_start()
     };
-    spans.push(Span::styled(tail, theme.style(TextRole::Faint)));
+    spans.push(Span::styled(tail.to_owned(), theme.style(TextRole::Faint)));
     Some(clip_line(Line::from(spans), width, theme))
+}
+
+struct TurnStatus {
+    label: String,
+    role: TextRole,
+    silence: Option<f64>,
+}
+
+impl TurnStatus {
+    fn new(label: impl Into<String>, role: TextRole) -> Self {
+        Self {
+            label: label.into(),
+            role,
+            silence: None,
+        }
+    }
+}
+
+fn turn_status(state: &AppState, session_id: &str, now: f64, theme: Theme) -> TurnStatus {
+    if let Some((_, notice, _)) = &state.retry_notice {
+        return TurnStatus::new(theme.chrome_text(&notice.text), TextRole::Waiting);
+    }
+    let assistant = newest_assistant(state, session_id);
+    if let Some(queued) = assistant.and_then(|assistant| queued_tool(assistant, theme)) {
+        return TurnStatus::new(queued, TextRole::Waiting);
+    }
+    if compacting(state, session_id) {
+        return TurnStatus::new("compacting", TextRole::Running);
+    }
+    let since = state.turn_since(session_id);
+    let current = assistant.filter(|assistant| since.is_none_or(|at| assistant.created >= at));
+    let tool = current.and_then(live_tool);
+    let role = match tool {
+        Some(tool) if asking(tool) => TextRole::Waiting,
+        _ => TextRole::Running,
+    };
+    let phrase = state.activity.get(session_id).cloned();
+    TurnStatus {
+        label: phrase.unwrap_or_else(|| phase_word(current, tool)),
+        role,
+        silence: state
+            .last_progress(session_id)
+            .filter(|_| tool.is_none())
+            .map(|at| now - at)
+            .filter(|quiet| *quiet >= SILENCE_THRESHOLD_MS),
+    }
+}
+
+fn phase_word(assistant: Option<&Assistant>, tool: Option<&ToolPart>) -> String {
+    let Some(assistant) = assistant else {
+        return "starting".to_owned();
+    };
+    match (tool, assistant.content.last()) {
+        (Some(tool), _) if asking(tool) => "waiting for you".to_owned(),
+        (Some(tool), _) if tool.status == ToolStatus::Streaming => {
+            format!("preparing {}", tool.name)
+        }
+        (Some(tool), _) => format!("running {}", tool.name),
+        (None, Some(AssistantPart::Reasoning(_))) if assistant.completed.is_none() => {
+            "thinking".to_owned()
+        }
+        (None, Some(AssistantPart::Text(_))) if assistant.completed.is_none() => {
+            "writing".to_owned()
+        }
+        _ => {
+            let provider = assistant
+                .model
+                .as_ref()
+                .map(|model| model.provider_id.as_str())
+                .filter(|provider| !provider.is_empty())
+                .unwrap_or("the model");
+            format!("waiting for {provider}")
+        }
+    }
+}
+
+fn asking(tool: &ToolPart) -> bool {
+    tool.name == "question" && tool.status == ToolStatus::Running
+}
+
+fn compacting(state: &AppState, session_id: &str) -> bool {
+    state
+        .transcript
+        .messages(session_id)
+        .iter()
+        .rev()
+        .find_map(|message| match &message.kind {
+            MessageKind::Compaction { status, .. } => Some(*status == CompactionState::Running),
+            MessageKind::Assistant(_) => Some(false),
+            _ => None,
+        })
+        .unwrap_or(false)
 }
 
 pub(crate) fn shimmer(text: &str, now: f64, theme: Theme) -> Vec<Span<'static>> {
@@ -944,16 +1022,30 @@ pub(crate) fn shimmer(text: &str, now: f64, theme: Theme) -> Vec<Span<'static>> 
     spans
 }
 
-fn queued_tool(state: &AppState, session_id: &str, theme: Theme) -> Option<String> {
-    let assistant = state
+fn newest_assistant<'a>(state: &'a AppState, session_id: &str) -> Option<&'a Assistant> {
+    state
         .transcript
         .messages(session_id)
         .iter()
         .rev()
         .find_map(|message| match &message.kind {
-            MessageKind::Assistant(assistant) => Some(assistant),
+            MessageKind::Assistant(assistant) => Some(assistant.as_ref()),
             _ => None,
-        })?;
+        })
+}
+
+fn live_tool(assistant: &Assistant) -> Option<&ToolPart> {
+    assistant.content.iter().rev().find_map(|part| match part {
+        AssistantPart::Tool(tool)
+            if matches!(tool.status, ToolStatus::Running | ToolStatus::Streaming) =>
+        {
+            Some(tool.as_ref())
+        }
+        _ => None,
+    })
+}
+
+fn queued_tool(assistant: &Assistant, theme: Theme) -> Option<String> {
     assistant.content.iter().rev().find_map(|part| match part {
         AssistantPart::Tool(tool) if tool.status == ToolStatus::Running && tool.queued => {
             let label = match tool
@@ -979,21 +1071,5 @@ fn activity(state: &AppState, session_id: &str) -> Option<String> {
     if let Some(words) = state.activity.get(session_id) {
         return Some(words.clone());
     }
-    let assistant = state
-        .transcript
-        .messages(session_id)
-        .iter()
-        .rev()
-        .find_map(|message| match &message.kind {
-            MessageKind::Assistant(assistant) => Some(assistant),
-            _ => None,
-        })?;
-    assistant.content.iter().rev().find_map(|part| match part {
-        AssistantPart::Tool(tool)
-            if matches!(tool.status, ToolStatus::Running | ToolStatus::Streaming) =>
-        {
-            Some(tool.name.clone())
-        }
-        _ => None,
-    })
+    live_tool(newest_assistant(state, session_id)?).map(|tool| tool.name.clone())
 }

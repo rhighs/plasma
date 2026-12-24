@@ -1,7 +1,7 @@
 use plasma_protocol::{
-    AssistantMessage, CompactionMessage, CompactionReason, CompactionState, FinishReason, ModelRef,
-    RetryInfo, SessionMessage, SessionOutcome, StructuredError, TaskStatus, TokenUsage,
-    ToolContent, ToolState,
+    AssistantMessage, CompactionMessage, CompactionState, FinishReason, ModelRef, RetryInfo,
+    SessionMessage, SessionOutcome, StructuredError, TaskStatus, TokenUsage, ToolContent,
+    ToolState,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -283,7 +283,6 @@ pub enum MessageKind {
     },
     Compaction {
         status: CompactionState,
-        reason: CompactionReason,
         summary: Option<String>,
     },
     McpFailed {
@@ -496,7 +495,6 @@ impl TranscriptMessage {
             created: message.time.created,
             kind: MessageKind::Compaction {
                 status: message.status,
-                reason: message.reason,
                 summary: message.summary.clone(),
             },
             local: false,
@@ -1130,10 +1128,14 @@ impl Transcript {
                 .filter(|message| {
                     message.local
                         || (message.revision > position
-                            && matches!(message.kind, MessageKind::Assistant(_)))
+                            && matches!(
+                                message.kind,
+                                MessageKind::Assistant(_) | MessageKind::Compaction { .. }
+                            ))
                         || admitted.contains(&message.id)
                         || session.hidden.contains(&message.id)
                         || matches!(&message.kind, MessageKind::Assistant(assistant) if assistant.completed.is_none() && assistant.finish.is_none())
+                        || matches!(message.kind, MessageKind::Compaction { status, .. } if status != CompactionState::Completed)
                 })
                 .cloned()
                 .collect();
@@ -1812,9 +1814,7 @@ fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<B
             complete: true,
             version: message.revision,
         }),
-        MessageKind::Compaction {
-            status, summary, ..
-        } => blocks.push(Block {
+        MessageKind::Compaction { status, summary } => blocks.push(Block {
             id: BlockId::new(message.id.clone(), 0),
             kind: BlockKind::Compaction {
                 status: *status,
