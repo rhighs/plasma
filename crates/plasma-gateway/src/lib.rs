@@ -4,6 +4,7 @@ mod common;
 mod responses;
 
 use std::convert::Infallible;
+use std::future::ready;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::pin::pin;
@@ -21,14 +22,16 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response};
 use hyper_util::rt::{TokioIo, TokioTimer};
-use plasma_provider::{Effort, Error, ModelRequest, Provider};
+use plasma_provider::{Delta, Effort, Error, ModelRequest, Provider, Wire};
 use serde_json::Value;
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
-use crate::common::{Encoder, Inbound, ModelEntry, Reply, openai_error, openai_models};
+use crate::common::{
+    Encoder, Inbound, ModelEntry, Reply, drop_reasoning, openai_error, openai_models,
+};
 
 const MAX_BODY: usize = 32 * 1024 * 1024;
 const MAX_CONNS: usize = 256;
@@ -108,6 +111,17 @@ impl Api {
             Self::Anthropic => anthropic::reply(model, r),
             Self::OpenaiResponses => responses::reply(model, r),
         }
+    }
+
+    fn replays_reasoning(self, wire: Wire) -> bool {
+        matches!(
+            (self, wire),
+            (Self::Anthropic, Wire::Anthropic) | (Self::OpenaiResponses, Wire::OpenaiResponses)
+        )
+    }
+
+    fn returns_signatures(self, wire: Wire) -> bool {
+        self.replays_reasoning(wire) || (self, wire) == (Self::Anthropic, Wire::OpenaiChat)
     }
 
     fn encoder(self, model: &str, include_usage: bool) -> Encoder {
@@ -592,10 +606,16 @@ impl Gateway {
             None => (levels.default.unwrap_or(Effort::NONE), false),
         };
         let shown = format!("{}/{}", resolved.provider.name, resolved.model);
+        let wire = resolved.provider.wire_of(&resolved.model);
+        let messages = if self.api.replays_reasoning(wire) {
+            inbound.messages
+        } else {
+            drop_reasoning(inbound.messages)
+        };
         let mut req = ModelRequest {
             model: resolved.model,
             system: inbound.system,
-            messages: inbound.messages,
+            messages,
             tools: inbound.tools,
             max_tokens: None,
             effort: None,
@@ -613,12 +633,7 @@ impl Gateway {
             if let Some(budget) = req.budget
                 && budget > 0
             {
-                let min = if resolved.provider.wire_of(&req.model) == plasma_provider::Wire::Gemini
-                {
-                    512
-                } else {
-                    1024
-                };
+                let min = if wire == Wire::Gemini { 512 } else { 1024 };
                 let clamped = budget.min(cap.saturating_sub(1024));
                 req.budget = (clamped >= min).then_some(clamped);
             }
@@ -627,13 +642,18 @@ impl Gateway {
             Ok(k) => k,
             Err(e) => return self.failure(status_of(&e, self.api), &error_message(&e)),
         };
-        let mut upstream = tokio::select! {
+        let upstream = tokio::select! {
             () = cancel.cancelled() => return self.failure(503, "server shutting down"),
             res = plasma_provider::stream(&self.http, resolved.provider, key.as_ref(), &req, IDLE) => match res {
                 Ok(s) => s,
                 Err(e) => return self.failure(status_of(&e, self.api), &error_message(&e)),
             },
         };
+        let signed = self.api.returns_signatures(wire);
+        let mut upstream = upstream.filter(move |d| {
+            let signature = matches!(d, Ok(Delta::Signature(_) | Delta::Redacted(_)));
+            ready(signed || !signature)
+        });
         if !inbound.stream {
             let mut reply = Reply::new();
             loop {

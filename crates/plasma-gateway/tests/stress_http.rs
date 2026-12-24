@@ -651,7 +651,7 @@ async fn responses_stream_stays_alive_through_long_reasoning() -> Res {
     assert_eq!(name, "response.completed", "{body}");
     assert_eq!(last["response"]["status"], "completed");
     assert_eq!(
-        last["response"]["output"][0]["content"][0]["text"], "done",
+        last["response"]["output"][1]["content"][0]["text"], "done",
         "{body}"
     );
     Ok(())

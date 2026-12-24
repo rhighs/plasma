@@ -193,6 +193,13 @@ pub async fn gateway(api: Api, base: &str, key: Option<&str>) -> Res<String> {
     Ok(url)
 }
 
+pub async fn gateway_on(api: Api, wire: Wire, base: &str) -> Res<String> {
+    let mut cfg = config(api, base, None);
+    cfg.providers[0].wire = wire;
+    let (url, _, _) = gateway_with(cfg).await?;
+    Ok(url)
+}
+
 pub async fn call(
     method: &str,
     url: &str,

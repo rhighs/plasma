@@ -2,9 +2,9 @@ use plasma_provider::{Delta, Finish, Part, Role, Tool, Usage};
 use serde_json::{Value, json};
 
 use crate::common::{
-    Inbound, Reply, has_tool_history, join_system, model_of, new_id, normalized_args, now,
-    nullable_text_of, openai_error, opt_str, parse_args, push, req_str, schema_or_empty, settle,
-    sse, str_of, stream_of, system_parts, text_of, tokens, total_input,
+    Block, Inbound, Reply, content_of, has_tool_history, join_system, model_of, new_id,
+    normalized_args, now, nullable_text_of, openai_error, opt_str, parse_args, push, push_result,
+    req_str, schema_or_empty, settle, sse, str_of, stream_of, system_parts, tokens, total_input,
 };
 
 pub(crate) const ROUTE: &str = "/v1/chat/completions";
@@ -41,7 +41,11 @@ pub(crate) fn decode(b: &Value) -> Result<Inbound, String> {
         let content = m.get("content").unwrap_or(&Value::Null);
         match str_of(m, "role") {
             "system" | "developer" => system_parts(content, &mut system)?,
-            "user" => push(&mut messages, Role::User, Part::Text(text_of(content)?)),
+            "user" => {
+                for part in content_of(content)? {
+                    push(&mut messages, Role::User, part);
+                }
+            }
             "assistant" => {
                 let mut text = nullable_text_of(content)?;
                 if text.is_empty()
@@ -76,15 +80,10 @@ pub(crate) fn decode(b: &Value) -> Result<Inbound, String> {
                     }
                 }
             }
-            "tool" => push(
-                &mut messages,
-                Role::User,
-                Part::ToolResult {
-                    id: req_str(m, "tool_call_id", "tool message")?.to_owned(),
-                    output: nullable_text_of(content)?,
-                    is_error: false,
-                },
-            ),
+            "tool" => {
+                let id = req_str(m, "tool_call_id", "tool message")?.to_owned();
+                push_result(&mut messages, id, Some(content), false)?;
+            }
             other => return Err(format!("unsupported message role `{other}`")),
         }
     }
@@ -141,25 +140,30 @@ pub(crate) fn decode(b: &Value) -> Result<Inbound, String> {
 }
 
 pub(crate) fn reply(model: &str, r: &Reply) -> Value {
+    let mut text = String::new();
+    let mut reasoning = String::new();
+    let mut calls = Vec::new();
+    for b in &r.blocks {
+        match b {
+            Block::Text(t) => text.push_str(t),
+            Block::Thinking { text: t, .. } => reasoning.push_str(t),
+            Block::Redacted(_) => {}
+            Block::Call(c) => calls.push(json!({
+                "id": c.id,
+                "type": "function",
+                "function": { "name": c.name, "arguments": normalized_args(&c.args) },
+            })),
+        }
+    }
     let mut message = json!({
         "role": "assistant",
-        "content": if r.text.is_empty() && !r.calls.is_empty() { Value::Null } else { json!(r.text) },
+        "content": if text.is_empty() && !calls.is_empty() { Value::Null } else { json!(text) },
     });
-    if !r.reasoning.is_empty() {
-        message["reasoning_content"] = json!(r.reasoning);
+    if !reasoning.is_empty() {
+        message["reasoning_content"] = json!(reasoning);
     }
-    if !r.calls.is_empty() {
-        message["tool_calls"] = r
-            .calls
-            .iter()
-            .map(|c| {
-                json!({
-                    "id": c.id,
-                    "type": "function",
-                    "function": { "name": c.name, "arguments": normalized_args(&c.args) },
-                })
-            })
-            .collect();
+    if !calls.is_empty() {
+        message["tool_calls"] = Value::Array(calls);
     }
     json!({
         "id": new_id("chatcmpl"),

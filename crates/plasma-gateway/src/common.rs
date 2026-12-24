@@ -27,12 +27,18 @@ pub(crate) struct Call {
     pub args: String,
 }
 
+pub(crate) enum Block {
+    Text(String),
+    Thinking {
+        text: String,
+        signature: Option<String>,
+    },
+    Redacted(String),
+    Call(Call),
+}
+
 pub(crate) struct Reply {
-    pub text: String,
-    pub reasoning: String,
-    pub signature: Option<String>,
-    pub redacted: Vec<String>,
-    pub calls: Vec<Call>,
+    pub blocks: Vec<Block>,
     pub usage: Usage,
     pub finish: Finish,
 }
@@ -40,11 +46,7 @@ pub(crate) struct Reply {
 impl Reply {
     pub fn new() -> Self {
         Self {
-            text: String::new(),
-            reasoning: String::new(),
-            signature: None,
-            redacted: Vec::new(),
-            calls: Vec::new(),
+            blocks: Vec::new(),
             usage: Usage::default(),
             finish: Finish::Stop,
         }
@@ -52,28 +54,49 @@ impl Reply {
 
     pub fn push(&mut self, d: Delta) {
         match d {
-            Delta::Text(t) => self.text.push_str(&t),
-            Delta::Reasoning(t) => self.reasoning.push_str(&t),
-            Delta::Signature(s) if !s.is_empty() => {
-                self.signature.get_or_insert_with(String::new).push_str(&s);
-            }
-            Delta::Redacted(data) if !data.is_empty() => self.redacted.push(data),
-            Delta::ToolStart { idx, id, name } => self.calls.push(Call {
+            Delta::Text(t) => match self.blocks.last_mut() {
+                Some(Block::Text(text)) => text.push_str(&t),
+                _ => self.blocks.push(Block::Text(t)),
+            },
+            Delta::Reasoning(t) => match self.blocks.last_mut() {
+                Some(Block::Thinking {
+                    text,
+                    signature: None,
+                }) => text.push_str(&t),
+                _ => self.blocks.push(Block::Thinking {
+                    text: t,
+                    signature: None,
+                }),
+            },
+            Delta::Signature(s) => match self.blocks.last_mut() {
+                Some(Block::Thinking {
+                    signature: signature @ None,
+                    ..
+                }) => *signature = Some(s),
+                _ => self.blocks.push(Block::Thinking {
+                    text: String::new(),
+                    signature: Some(s),
+                }),
+            },
+            Delta::Redacted(data) => self.blocks.push(Block::Redacted(data)),
+            Delta::ToolStart { idx, id, name } => self.blocks.push(Block::Call(Call {
                 idx,
                 id,
                 name,
                 args: String::new(),
-            }),
+            })),
             Delta::ToolArgs { idx, fragment } => {
-                if let Some(c) = self.calls.iter_mut().rev().find(|c| c.idx == idx) {
+                let call = self.blocks.iter_mut().rev().find_map(|b| match b {
+                    Block::Call(c) if c.idx == idx => Some(c),
+                    _ => None,
+                });
+                if let Some(c) = call {
                     c.args.push_str(&fragment);
                 }
             }
             Delta::Usage(u) => self.usage = u,
             Delta::Finish(f) => self.finish = f,
-            Delta::Signature(_)
-            | Delta::Redacted(_)
-            | Delta::ReasoningDetails(_)
+            Delta::ReasoningDetails(_)
             | Delta::Phase(_)
             | Delta::ToolExtra { .. }
             | Delta::ToolEnd { .. } => {}
@@ -81,7 +104,8 @@ impl Reply {
     }
 
     pub fn finish(&self) -> Finish {
-        settle(&self.finish, !self.calls.is_empty())
+        let has_calls = self.blocks.iter().any(|b| matches!(b, Block::Call(_)));
+        settle(&self.finish, has_calls)
     }
 }
 
@@ -152,31 +176,109 @@ pub(crate) fn has_tool_history(msgs: &[Message]) -> bool {
     })
 }
 
+fn part_text(p: &Value) -> Result<&str, String> {
+    match p.get("type").and_then(Value::as_str) {
+        Some("text" | "input_text" | "output_text") => Ok(str_of(p, "text")),
+        Some("refusal") => Ok(str_of(p, "refusal")),
+        other => Err(format!(
+            "unsupported content type `{}`",
+            other.unwrap_or("unknown")
+        )),
+    }
+}
+
 pub(crate) fn text_of(v: &Value) -> Result<String, String> {
     match v {
         Value::String(s) => Ok(s.clone()),
-        Value::Array(parts) => {
-            let mut out = Vec::new();
-            for p in parts {
-                match p.get("type").and_then(Value::as_str) {
-                    Some("text" | "input_text" | "output_text") => {
-                        out.push(p.get("text").and_then(Value::as_str).unwrap_or(""));
-                    }
-                    Some("refusal") => {
-                        out.push(p.get("refusal").and_then(Value::as_str).unwrap_or(""));
-                    }
-                    other => {
-                        return Err(format!(
-                            "unsupported content type `{}`",
-                            other.unwrap_or("unknown")
-                        ));
-                    }
-                }
-            }
-            Ok(out.join(""))
-        }
+        Value::Array(parts) => parts.iter().map(part_text).collect(),
         _ => Err("content must be a string or an array of parts".into()),
     }
+}
+
+pub(crate) fn image_of(p: &Value) -> Result<Part, String> {
+    let inline = match p.get("source") {
+        Some(src) => (str_of(src, "type") == "base64")
+            .then(|| (str_of(src, "media_type"), str_of(src, "data"))),
+        None => p
+            .pointer("/image_url/url")
+            .or_else(|| p.get("image_url"))
+            .and_then(Value::as_str)
+            .and_then(|url| url.strip_prefix("data:")?.split_once(";base64,")),
+    };
+    let (media_type, data) = inline.ok_or(
+        "remote image URLs and file ids are not supported: send the image inline as base64 data",
+    )?;
+    if data.is_empty() || !media_type.starts_with("image/") {
+        return Err("images need base64 data and an image/* media type".into());
+    }
+    Ok(Part::Image {
+        media_type: media_type.to_owned(),
+        data: data.to_owned(),
+    })
+}
+
+pub(crate) fn content_of(v: &Value) -> Result<Vec<Part>, String> {
+    let Value::Array(items) = v else {
+        return Ok(vec![Part::Text(text_of(v)?)]);
+    };
+    let mut parts = Vec::new();
+    for p in items {
+        if matches!(str_of(p, "type"), "image_url" | "input_image" | "image") {
+            parts.push(image_of(p)?);
+            continue;
+        }
+        let text = part_text(p)?;
+        match parts.last_mut() {
+            Some(Part::Text(t)) => t.push_str(text),
+            _ => parts.push(Part::Text(text.to_owned())),
+        }
+    }
+    Ok(parts)
+}
+
+pub(crate) fn push_result(
+    msgs: &mut Vec<Message>,
+    id: String,
+    content: Option<&Value>,
+    is_error: bool,
+) -> Result<(), String> {
+    let parts = match content {
+        None | Some(Value::Null) => Vec::new(),
+        Some(v) => content_of(v)?,
+    };
+    let mut output = String::new();
+    let mut images = Vec::new();
+    for p in parts {
+        match p {
+            Part::Text(t) => output.push_str(&t),
+            p => images.push(p),
+        }
+    }
+    push(
+        msgs,
+        Role::User,
+        Part::ToolResult {
+            id,
+            output,
+            is_error,
+        },
+    );
+    for image in images {
+        push(msgs, Role::User, image);
+    }
+    Ok(())
+}
+
+pub(crate) fn drop_reasoning(msgs: Vec<Message>) -> Vec<Message> {
+    let mut out = Vec::new();
+    for m in msgs {
+        for p in m.parts {
+            if !matches!(p, Part::Reasoning { .. } | Part::Redacted(_)) {
+                push(&mut out, m.role, p);
+            }
+        }
+    }
+    out
 }
 
 pub(crate) fn nullable_text_of(v: &Value) -> Result<String, String> {
