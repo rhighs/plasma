@@ -565,7 +565,6 @@ pub(crate) struct Runtime {
     stats_task: Option<tokio::task::JoinHandle<()>>,
     stats_directory: Option<String>,
     stats_polled: Option<Instant>,
-    stats_sampler: Arc<tokio::sync::Mutex<crate::system_stats::Sampler>>,
     keymap: KeyMap,
     keys: KeyState,
     guard: RequestGuard,
@@ -736,7 +735,6 @@ impl Runtime {
             stats_task: None,
             stats_directory: None,
             stats_polled: None,
-            stats_sampler: Arc::new(tokio::sync::Mutex::new(crate::system_stats::Sampler::new())),
             keymap,
             keys: KeyState::default(),
             guard: RequestGuard::default(),
@@ -2090,12 +2088,10 @@ impl Runtime {
         }
         self.stats_polled = Some(Instant::now());
         let tx = self.effect_tx.clone();
-        let sampler = Arc::clone(&self.stats_sampler);
+        let client = Arc::clone(&self.client);
         self.stats_task = Some(tokio::spawn(async move {
-            let stats = {
-                let mut guard = sampler.lock().await;
-                guard.sample(std::path::Path::new(&directory)).await
-            };
+            let stats =
+                crate::system_stats::sample(&client, std::path::Path::new(&directory)).await;
             let _ = tx.send(Msg::SystemStatsLoaded {
                 directory,
                 stats,

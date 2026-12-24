@@ -797,7 +797,7 @@ impl Governor {
         }
     }
 
-    async fn refresh_pressure_if_stale(&self) {
+    pub(crate) async fn refresh_pressure_if_stale(&self) {
         let stale = {
             let st = self
                 .inner
@@ -1461,33 +1461,6 @@ mod tests {
                 .to_string()
                 .parse::<MemBudget>()?,
             MemBudget::Bytes(1500 * MIB)
-        );
-        assert_eq!(
-            host_metrics::parse_proc_meminfo_pct("MemTotal: 16000 kB\nMemAvailable: 4000 kB\n"),
-            Some(75)
-        );
-        let before = host_metrics::parse_proc_stat_cpu_ticks("cpu 100 10 30 400 10 5 5 0 0 0\n")
-            .ok_or("missing before ticks")?;
-        let after = host_metrics::parse_proc_stat_cpu_ticks("cpu 120 10 40 460 20 5 5 0 0 0\n")
-            .ok_or("missing after ticks")?;
-        assert_eq!(host_metrics::linux_cpu_delta(before, after), Some(30));
-        assert_eq!(
-            host_metrics::parse_macos_cpu_pct("50.0\n150.0\n", 4),
-            Some(50)
-        );
-        assert_eq!(
-            host_metrics::parse_macos_vm_stat_pct(
-                "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nAnonymous pages: 250.\nPages purgeable: 50.\nPages wired down: 200.\nPages occupied by compressor: 100.\n",
-                1000 * 16384
-            ),
-            Some(50)
-        );
-        assert_eq!(
-            host_metrics::parse_macos_vm_stat_pct(
-                "Pages wired down: 200.\nAnonymous pages: 200.\nPages occupied by compressor: 100.\n",
-                1000 * 16384
-            ),
-            None
         );
         Ok(())
     }

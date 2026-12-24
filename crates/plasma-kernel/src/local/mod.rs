@@ -951,7 +951,7 @@ impl Backend for Local {
     }
 
     fn resource_status(&self) -> BoxFuture<'_, plasma_protocol::Result<ResourceStatus>> {
-        Box::pin(async move { Ok(self.0.k.resource_status()) })
+        Box::pin(async move { Ok(self.0.k.resource_status().await) })
     }
 
     fn set_resource_settings<'a>(

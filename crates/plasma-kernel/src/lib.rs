@@ -1073,7 +1073,8 @@ impl Kernel {
         self.inner.governor.update_config(cfg)
     }
 
-    pub fn resource_status(&self) -> plasma_protocol::ResourceStatus {
+    pub async fn resource_status(&self) -> plasma_protocol::ResourceStatus {
+        self.inner.governor.refresh_pressure_if_stale().await;
         self.inner.governor.status()
     }
 

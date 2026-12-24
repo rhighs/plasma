@@ -95,17 +95,7 @@ pub(crate) async fn sample_pressure(
         let mem_pct = std::fs::read_to_string("/proc/meminfo")
             .ok()
             .and_then(|s| parse_proc_meminfo_pct(&s));
-        let cpu_pct = std::fs::read_to_string("/proc/stat")
-            .ok()
-            .and_then(|s| parse_proc_stat_cpu_ticks(&s))
-            .and_then(|now| {
-                let mut prev = prev_cpu
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let out = prev.and_then(|before| linux_cpu_delta(before, now));
-                *prev = Some(now);
-                out
-            });
+        let cpu_pct = sample_cpu(&prev_cpu).await;
         (mem_pct, cpu_pct)
     }
     #[cfg(target_os = "macos")]
@@ -131,13 +121,37 @@ pub(crate) async fn sample_pressure(
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn read_cpu_ticks() -> Option<[u64; 8]> {
+    parse_proc_stat_cpu_ticks(&std::fs::read_to_string("/proc/stat").ok()?)
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+async fn sample_cpu(prev: &Mutex<Option<[u64; 8]>>) -> Option<u8> {
+    const FIRST_INTERVAL: Duration = Duration::from_millis(120);
+    let store = |ticks| {
+        prev.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace(ticks)
+    };
+    let now = read_cpu_ticks()?;
+    let pct = store(now).and_then(|before| linux_cpu_delta(before, now));
+    if pct.is_some() {
+        return pct;
+    }
+    tokio::time::sleep(FIRST_INTERVAL).await;
+    let after = read_cpu_ticks()?;
+    store(after);
+    linux_cpu_delta(now, after)
+}
+
 #[cfg(any(target_os = "linux", target_os = "android", test))]
-pub(crate) fn parse_proc_loadavg(s: &str) -> Option<f64> {
+fn parse_proc_loadavg(s: &str) -> Option<f64> {
     s.split_whitespace().next()?.parse::<f64>().ok()
 }
 
 #[cfg(any(target_os = "linux", target_os = "android", test))]
-pub(crate) fn parse_proc_meminfo_total_bytes(s: &str) -> Option<u64> {
+fn parse_proc_meminfo_total_bytes(s: &str) -> Option<u64> {
     for line in s.lines() {
         if let Some(rest) = line.strip_prefix("MemTotal:") {
             let kib = rest.split_whitespace().next()?.parse::<u64>().ok()?;
@@ -148,7 +162,7 @@ pub(crate) fn parse_proc_meminfo_total_bytes(s: &str) -> Option<u64> {
 }
 
 #[cfg(any(target_os = "linux", target_os = "android", test))]
-pub(crate) fn parse_proc_meminfo_pct(s: &str) -> Option<u8> {
+fn parse_proc_meminfo_pct(s: &str) -> Option<u8> {
     let mut total: Option<u64> = None;
     let mut avail: Option<u64> = None;
     for line in s.lines() {
@@ -163,12 +177,15 @@ pub(crate) fn parse_proc_meminfo_pct(s: &str) -> Option<u8> {
     }
     let total = total.filter(|&t| t > 0)?;
     let avail = avail?.min(total);
-    let pct = ((total - avail).saturating_mul(100)) / total;
+    let pct = (total - avail)
+        .saturating_mul(100)
+        .saturating_add(total / 2)
+        / total;
     u8::try_from(pct.min(100)).ok()
 }
 
 #[cfg(any(target_os = "linux", target_os = "android", test))]
-pub(crate) fn parse_proc_stat_cpu_ticks(output: &str) -> Option<[u64; 8]> {
+fn parse_proc_stat_cpu_ticks(output: &str) -> Option<[u64; 8]> {
     let mut fields = output.lines().next()?.split_whitespace();
     if fields.next()? != "cpu" {
         return None;
@@ -181,7 +198,7 @@ pub(crate) fn parse_proc_stat_cpu_ticks(output: &str) -> Option<[u64; 8]> {
 }
 
 #[cfg(any(target_os = "linux", target_os = "android", test))]
-pub(crate) fn linux_cpu_delta(before: [u64; 8], after: [u64; 8]) -> Option<u8> {
+fn linux_cpu_delta(before: [u64; 8], after: [u64; 8]) -> Option<u8> {
     let mut total = 0_u64;
     let mut idle = 0_u64;
     for (index, (b, a)) in before.into_iter().zip(after).enumerate() {
@@ -200,7 +217,7 @@ pub(crate) fn linux_cpu_delta(before: [u64; 8], after: [u64; 8]) -> Option<u8> {
 }
 
 #[cfg(any(target_os = "macos", test))]
-pub(crate) fn parse_macos_loadavg(s: &str) -> Option<f64> {
+fn parse_macos_loadavg(s: &str) -> Option<f64> {
     s.lines()
         .map(str::trim)
         .find(|l| !l.is_empty())?
@@ -212,7 +229,7 @@ pub(crate) fn parse_macos_loadavg(s: &str) -> Option<f64> {
 }
 
 #[cfg(any(target_os = "macos", test))]
-pub(crate) fn parse_macos_vm_stat_pct(s: &str, total_bytes: u64) -> Option<u8> {
+fn parse_macos_vm_stat_pct(s: &str, total_bytes: u64) -> Option<u8> {
     if total_bytes == 0 {
         return None;
     }
@@ -262,7 +279,7 @@ pub(crate) fn parse_macos_vm_stat_pct(s: &str, total_bytes: u64) -> Option<u8> {
 }
 
 #[cfg(any(target_os = "macos", test))]
-pub(crate) fn parse_macos_cpu_pct(s: &str, cpus: u32) -> Option<u8> {
+fn parse_macos_cpu_pct(s: &str, cpus: u32) -> Option<u8> {
     if cpus == 0 {
         return None;
     }
@@ -288,7 +305,7 @@ mod tests {
     };
 
     #[test]
-    fn linux_parsers_extract_load_mem_and_cpu() -> Result<(), Box<dyn std::error::Error>> {
+    fn linux_parsers_extract_load_mem_and_cpu() {
         assert_eq!(parse_proc_loadavg("1.42 0.98 0.77 2/512 12345"), Some(1.42));
         let meminfo = "MemTotal:       16000000 kB\nMemFree:         2000000 kB\nMemAvailable:    4000000 kB\n";
         assert_eq!(
@@ -296,18 +313,29 @@ mod tests {
             Some(16_000_000 * KIB)
         );
         assert_eq!(parse_proc_meminfo_pct(meminfo), Some(75));
-        let before = parse_proc_stat_cpu_ticks("cpu 100 10 30 400 10 5 5 0 0 0\n")
-            .ok_or("missing before ticks")?;
-        let after = parse_proc_stat_cpu_ticks("cpu 120 10 40 460 20 5 5 0 0 0\n")
-            .ok_or("missing after ticks")?;
+        assert_eq!(
+            parse_proc_meminfo_pct("MemTotal: 1000 kB\nMemAvailable: 394 kB\n"),
+            Some(61)
+        );
+        assert_eq!(parse_proc_meminfo_pct("MemTotal: 1000 kB\n"), None);
+        let before = [100, 10, 30, 400, 10, 5, 5, 0];
+        let after = [120, 10, 40, 460, 20, 5, 5, 0];
+        assert_eq!(
+            parse_proc_stat_cpu_ticks("cpu 100 10 30 400 10 5 5 0 90 0\ncpu0 1 2 3"),
+            Some(before)
+        );
         assert_eq!(linux_cpu_delta(before, after), Some(30));
-        Ok(())
+        assert_eq!(linux_cpu_delta(before, before), None);
+        assert_eq!(linux_cpu_delta(after, before), None);
     }
 
     #[test]
     fn macos_parsers_extract_load_vm_and_cpu() {
         assert_eq!(parse_macos_loadavg("{ 2.35 1.90 1.50 }\n"), Some(2.35));
         assert_eq!(parse_macos_cpu_pct("50.0\n150.0\n", 4), Some(50));
+        assert_eq!(parse_macos_cpu_pct("900.0\n", 4), Some(100));
+        assert_eq!(parse_macos_cpu_pct("", 4), None);
+        assert_eq!(parse_macos_cpu_pct("NaN\n", 4), None);
         let activity_monitor = "\
 Mach Virtual Memory Statistics: (page size of 16384 bytes)
 Anonymous pages:                         250.
@@ -326,6 +354,7 @@ Pages inactive:                          200.
 Pages speculative:                       100.
 ";
         assert_eq!(parse_macos_vm_stat_pct(fallback, 1000 * 16384), Some(50));
+        assert_eq!(parse_macos_vm_stat_pct(fallback, 0), None);
         assert_eq!(
             parse_macos_vm_stat_pct(
                 "Pages wired down: 200.\nAnonymous pages: 200.\nPages occupied by compressor: 100.\n",
