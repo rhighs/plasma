@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use plasma_kernel::skills::Scan;
 use plasma_kernel::{Admission, Config, Error, Kernel, NewSession, Reply, Signal, kind};
-use plasma_provider::{Auth, Effort, Model, Price, Provider, Reasoning, Style, Wire};
+use plasma_provider::{Auth, Effort, LongContext, Model, Price, Provider, Reasoning, Style, Wire};
 use plasma_store::Event;
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
@@ -6151,7 +6151,14 @@ async fn retry_after_usage_keeps_prior_attempt_usage_when_later_attempt_has_none
         hang: false,
     };
     let (url, _) = serve(vec![attempt1, attempt2, attempt3]).await?;
-    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    let mut c = cfg(&e.data, &url);
+    let price = c.providers[0].models[0].price.as_mut().ok_or("no price")?;
+    price.long = Some(LongContext {
+        above: 25,
+        input: 2.0,
+        output: 2.0,
+    });
+    let (k, sid, mut rx) = open(&e, c).await?;
     k.prompt(&sid, "r1", "hi").await?;
     until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
     let evs = events(&k, &sid).await?;

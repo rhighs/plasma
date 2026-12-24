@@ -8,6 +8,7 @@ use url::Url;
 
 use crate::effort::{self, Levels, Source, Think};
 use crate::error::Error;
+use crate::price;
 use crate::types::{Effort, ModelRequest, Style, Usage};
 
 pub(crate) const DEFAULT_OUTPUT: u32 = 32_000;
@@ -57,6 +58,15 @@ pub struct Price {
     pub cache_read: f64,
     #[serde(default)]
     pub cache_write: f64,
+    #[serde(skip)]
+    pub long: Option<LongContext>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LongContext {
+    pub above: u64,
+    pub input: f64,
+    pub output: f64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
@@ -353,14 +363,16 @@ impl Provider {
     }
 
     pub fn price(&self, model: &str) -> Option<Price> {
-        self.own_price(model).or_else(|| effort::price(self, model))
+        self.own_price(model)
+            .or_else(|| effort::price(self, model))
+            .or_else(|| price::builtin(self, model))
     }
 
     pub fn cost(&self, model: &str, usage: &Usage) -> Option<f64> {
         self.own_price(model)
             .map(|p| usage.cost(&p))
             .or(usage.charge)
-            .or_else(|| effort::price(self, model).map(|p| usage.cost(&p)))
+            .or_else(|| self.price(model).map(|p| usage.cost(&p)))
     }
 }
 

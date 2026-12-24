@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::{StreamExt, stream};
-use plasma_provider::{Delta, Error as ProviderError, Finish, ModelRequest, Part, Tool, Usage};
+use plasma_provider::{
+    Delta, Error as ProviderError, Finish, ModelRequest, Part, Provider, Tool, Usage,
+};
 use plasma_store::{NewEvent, Session};
 use plasma_tools::{Change, Chunk, Ctx, Output, Reply, Request, Stream};
 use serde_json::{Value, json};
@@ -890,7 +892,7 @@ impl Kernel {
         cancel: &CancellationToken,
     ) -> Result<(Acc, End, StepUsage)> {
         let mut tries = 0;
-        let mut spent: Option<Usage> = None;
+        let mut attempts: Vec<Usage> = Vec::new();
         let (acc, end) = loop {
             self.append(vec![ev(
                 sid,
@@ -920,9 +922,7 @@ impl Kernel {
                 break (acc, end);
             };
             tries += 1;
-            if let Some(u) = acc.usage.take() {
-                spent = Some(spent.map_or(u, |s| add_usage(s, u)));
-            }
+            attempts.extend(acc.usage.take());
             log::info!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "step.retry", "turn_id": turn_id, "step": step, "attempt": tries, "wait_ms": wait.as_millis()}));
             self.clear_activity(sid);
             let wait_ms = i64::try_from(wait.as_millis()).unwrap_or(i64::MAX);
@@ -955,12 +955,13 @@ impl Kernel {
                 break (Acc::default(), End::Cancelled);
             }
         };
-        let mut usage = StepUsage {
+        let retried = attempts.iter().copied().reduce(add_usage);
+        attempts.extend(acc.usage);
+        let usage = StepUsage {
             current: acc.usage,
-            retried: spent,
-            cost: None,
+            retried,
+            cost: attempts_cost(&m.provider, &m.id, &attempts),
         };
-        usage.cost = usage.billed().and_then(|u| m.provider.cost(&m.id, &u));
         Ok((acc, end, usage))
     }
 
@@ -2229,6 +2230,14 @@ impl StepUsage {
     }
 }
 
+fn attempts_cost(provider: &Provider, model: &str, attempts: &[Usage]) -> Option<f64> {
+    attempts
+        .iter()
+        .map(|u| provider.cost(model, u))
+        .reduce(|a, b| a.zip(b).map(|(x, y)| x + y))
+        .flatten()
+}
+
 fn add_usage(a: Usage, b: Usage) -> Usage {
     Usage {
         input: a.input + b.input,
@@ -2236,7 +2245,7 @@ fn add_usage(a: Usage, b: Usage) -> Usage {
         cache_read: a.cache_read + b.cache_read,
         cache_write: a.cache_write + b.cache_write,
         reasoning: a.reasoning + b.reasoning,
-        charge: a.charge.zip(b.charge).map(|(x, y)| x + y),
+        charge: None,
     }
 }
 
@@ -2493,23 +2502,22 @@ mod tests {
 
     #[test]
     fn a_retried_step_sums_its_charges_only_when_every_attempt_has_one() {
-        let attempt = |charge| Usage {
-            input: 1,
-            charge,
-            ..Usage::default()
+        let provider = &plasma_provider::builtins()[0];
+        let cost = |charges: &[Option<f64>]| {
+            let attempts: Vec<Usage> = charges
+                .iter()
+                .map(|&charge| Usage {
+                    input: 1,
+                    charge,
+                    ..Usage::default()
+                })
+                .collect();
+            attempts_cost(provider, "unpriced", &attempts)
         };
-        let charge = |retried, current| {
-            StepUsage {
-                current,
-                retried: Some(attempt(retried)),
-                cost: None,
-            }
-            .billed()
-            .and_then(|u| u.charge)
-        };
-        assert_eq!(charge(Some(0.5), Some(attempt(Some(0.25)))), Some(0.75));
-        assert_eq!(charge(Some(0.5), None), Some(0.5));
-        assert_eq!(charge(None, Some(attempt(Some(0.25)))), None);
+        assert_eq!(cost(&[Some(0.5), Some(0.25)]), Some(0.75));
+        assert_eq!(cost(&[Some(0.5)]), Some(0.5));
+        assert_eq!(cost(&[None, Some(0.25)]), None);
+        assert_eq!(cost(&[]), None);
     }
 
     #[test]

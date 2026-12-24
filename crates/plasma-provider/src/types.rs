@@ -190,10 +190,16 @@ pub struct Usage {
 impl Usage {
     pub fn cost(&self, p: &Price) -> f64 {
         let m = |n: u64, per: f64| n as f64 * per / 1_000_000.0;
-        m(self.input, p.input)
-            + m(self.output, p.output)
-            + m(self.cache_read, p.cache_read)
-            + m(self.cache_write, p.cache_write)
+        let prompt = self.input + self.cache_read + self.cache_write;
+        let (input, output) = p
+            .long
+            .filter(|l| prompt > l.above)
+            .map_or((1.0, 1.0), |l| (l.input, l.output));
+        input
+            * (m(self.input, p.input)
+                + m(self.cache_read, p.cache_read)
+                + m(self.cache_write, p.cache_write))
+            + output * m(self.output, p.output)
     }
 }
 

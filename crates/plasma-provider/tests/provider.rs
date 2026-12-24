@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use plasma_provider::{
-    Auth, AuthSpec, Error, Key, Patch, Patches, Provider, Wire, builtins, catalog, http_client,
-    key, models, read_patches, save_key,
+    Auth, AuthSpec, Error, Key, Model, Patch, Patches, Price, Provider, Usage, Wire, builtins,
+    catalog, http_client, key, models, read_patches, save_key,
 };
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -47,6 +47,105 @@ price = { input = 0.2, output = 0.6 }
         .ok_or("acme missing")?;
     assert!(matches!(&acme.auth, Auth::Key { env, .. } if env == "ACME_API_KEY"));
     assert_eq!(acme.price("llama").map(|p| p.output), Some(0.6));
+    Ok(())
+}
+
+#[test]
+fn current_direct_models_have_a_built_in_price() -> Test {
+    let builtin = |name: &str| {
+        builtins()
+            .into_iter()
+            .find(|c| c.name == name)
+            .ok_or("missing provider")
+    };
+    let anthropic = builtin("anthropic")?;
+    let openai = builtin("openai")?;
+    let google = builtin("google")?;
+    for (provider, id, want) in [
+        (&anthropic, "claude-fable-5-2", [8.0, 0.2, 10.0, 40.0]),
+        (&anthropic, "claude-opus-5-6", [4.0, 0.2, 5.0, 20.0]),
+        (&anthropic, "claude-sonnet-5-6", [2.0, 0.1, 2.5, 10.0]),
+        (&anthropic, "claude-haiku-5-5", [0.1, 0.01, 0.125, 0.5]),
+        (&openai, "gpt-6.3-astra", [8.0, 0.4, 10.0, 40.0]),
+        (&openai, "gpt-6.2-sol", [2.0, 0.1, 2.5, 10.0]),
+        (&openai, "gpt-6.1-terra", [1.0, 0.05, 1.25, 5.0]),
+        (&openai, "gpt-6-luna", [0.1, 0.01, 0.125, 0.5]),
+        (&google, "gemini-4-carbon", [4.0, 0.2, 0.0, 20.0]),
+        (&google, "gemini-4-neon", [3.0, 0.15, 0.0, 15.0]),
+        (&google, "gemini-4-hydrogen", [1.5, 0.075, 0.0, 7.5]),
+        (&google, "gemini-helium", [1.5, 0.075, 0.0, 7.5]),
+        (&google, "gemini-3.8-flash", [1.5, 0.15, 0.0, 7.5]),
+        (&google, "gemini-3.6-flash", [1.5, 0.15, 0.0, 7.5]),
+        (&google, "gemini-3.5-flash-lite", [0.3, 0.03, 0.0, 2.5]),
+        (
+            &google,
+            "models/gemini-3.1-pro-preview",
+            [2.0, 0.2, 0.0, 12.0],
+        ),
+    ] {
+        let got = provider
+            .price(id)
+            .map(|p| [p.input, p.cache_read, p.cache_write, p.output]);
+        assert_eq!(got, Some(want), "{id}");
+    }
+
+    let close = |provider: &Provider, id: &str, usage: Usage, want: f64| {
+        let got = provider.cost(id, &usage);
+        assert!(
+            got.is_some_and(|n| (n - want).abs() < 1e-9),
+            "{id}: {got:?}, want {want}"
+        );
+    };
+    let usage = |input, cache_read, output| Usage {
+        input,
+        cache_read,
+        output,
+        ..Usage::default()
+    };
+    close(
+        &anthropic,
+        "claude-haiku-5-5",
+        usage(10_000, 100_000, 1_000),
+        0.005 + 0.005 + 0.0025,
+    );
+    close(
+        &openai,
+        "gpt-6.2-sol",
+        usage(272_000, 0, 1_000),
+        0.544 + 0.01,
+    );
+    close(
+        &openai,
+        "gpt-6.2-sol",
+        usage(272_001, 0, 1_000),
+        1.088_004 + 0.015,
+    );
+    close(
+        &google,
+        "gemini-3.1-pro-preview",
+        usage(200_001, 0, 1_000),
+        0.800_004 + 0.018,
+    );
+
+    let own = Price {
+        input: 1.0,
+        output: 2.0,
+        ..Price::default()
+    };
+    let mut configured = openai;
+    configured.models.push(Model {
+        id: "gpt-6.2-sol".into(),
+        price: Some(own),
+        ..Model::default()
+    });
+    assert_eq!(configured.price("gpt-6.2-sol"), Some(own));
+
+    assert_eq!(anthropic.price("claude-opus-4-1"), None);
+    assert_eq!(anthropic.price("claude-opus-5"), None);
+    assert_eq!(anthropic.price("gpt-6.2-sol"), None);
+    let mut gateway = anthropic;
+    gateway.base_url = "https://gateway.example/v1".into();
+    assert_eq!(gateway.price("claude-opus-5-6"), None);
     Ok(())
 }
 
