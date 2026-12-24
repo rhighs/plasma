@@ -1,8 +1,8 @@
 use crate::sandbox::Sandbox;
 use plasma_protocol::LocationQuery;
 use plasma_protocol::client::{
-    Client, CommandRequest, MessageListQuery, Order, PromptFile, PromptRequest,
-    SessionCreateRequest, SessionListQuery, SessionUpdate,
+    Client, CommandRequest, MessageListQuery, Order, PromptRequest, SessionCreateRequest,
+    SessionListQuery, SessionUpdate,
 };
 use plasma_tui_core::{CatalogPart, Effect, Msg};
 
@@ -141,19 +141,8 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             text,
             files,
         } => {
-            let local: Result<Vec<PromptFile>, String> = files
-                .iter()
-                .map(|file| {
-                    PromptFile::local(&file.absolute, &file.path, file.start, file.end)
-                        .ok_or_else(|| format!("cannot attach {}", file.path))
-                })
-                .collect();
-            let files = match local {
-                Ok(files) => files,
-                Err(reason) => return Msg::PromptRejected { client_id, reason },
-            };
             let request = PromptRequest {
-                files,
+                files: files.into_iter().map(|f| f.absolute.into()).collect(),
                 text,
                 id: Some(prompt_id),
                 delivery: Some(plasma_protocol::InputIntent::Steer),

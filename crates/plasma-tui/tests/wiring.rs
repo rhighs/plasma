@@ -91,28 +91,16 @@ async fn create_session_posts_the_directory_agent_and_model_and_omits_an_unknown
 }
 
 #[tokio::test]
-async fn admission_sends_a_branded_stable_id_and_picked_files_as_uris() -> Test {
+async fn admission_sends_a_branded_stable_id_and_picked_files_as_paths() -> Test {
     let id = prompt_id("local-1");
     assert!(id.starts_with("msg_"), "the server requires ^msg_: {id}");
     assert_ne!(id, "msg_local-1", "ids must not repeat across processes");
     assert_ne!(prompt_id("local-2"), id);
     let (client, recording) = backend(vec![admitted(&id), admitted(&id)]);
-    let (path, uri) = if cfg!(windows) {
-        (
-            "C:/work/my proj/src/main.rs",
-            "file:///C:/work/my%20proj/src/main.rs",
-        )
-    } else {
-        (
-            "/work/my proj/src/main.rs",
-            "file:///work/my%20proj/src/main.rs",
-        )
-    };
+    let path = "/work/my proj/src/main.rs";
     let files = vec![plasma_tui_core::AttachedFile {
         path: "src/main.rs".to_string(),
         absolute: path.to_owned(),
-        start: 5,
-        end: 17,
     }];
     for files in [Vec::new(), files] {
         let msg = execute(
@@ -144,14 +132,7 @@ async fn admission_sends_a_branded_stable_id_and_picked_files_as_uris() -> Test 
         requests[0].body.get("files").is_none(),
         "no empty file list is sent"
     );
-    assert_eq!(
-        requests[1].body["files"],
-        json!([{
-            "uri": uri,
-            "name": "src/main.rs",
-            "mention": { "start": 5, "end": 17, "text": "@src/main.rs" }
-        }])
-    );
+    assert_eq!(requests[1].body["files"], json!([path]));
     Ok(())
 }
 

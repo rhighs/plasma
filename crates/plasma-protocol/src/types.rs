@@ -22,9 +22,6 @@ pub enum ConfigEntry {
         path: Option<String>,
         info: ConfigInfo,
     },
-    Directory {
-        path: String,
-    },
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -234,8 +231,6 @@ pub struct SessionPage {
 #[serde(rename_all = "camelCase")]
 pub struct Cursor {
     #[serde(default)]
-    pub previous: Option<String>,
-    #[serde(default)]
     pub next: Option<String>,
 }
 
@@ -324,22 +319,10 @@ pub enum SessionMessage {
     User(UserMessage),
     #[serde(rename = "assistant")]
     Assistant(AssistantMessage),
-    #[serde(rename = "system")]
-    System(SystemMessage),
     #[serde(rename = "synthetic")]
     Synthetic(SyntheticMessage),
-    #[serde(rename = "skill")]
-    Skill(SkillMessage),
-    #[serde(rename = "shell")]
-    Shell(ShellMessage),
-    #[serde(rename = "model-switched")]
-    ModelSwitched(ModelSwitchedMessage),
-    #[serde(rename = "location-switched")]
-    LocationSwitched(LocationSwitchedMessage),
     #[serde(rename = "compaction")]
     Compaction(CompactionMessage),
-    #[serde(rename = "idle")]
-    Idle(IdleMessage),
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -348,12 +331,6 @@ pub struct UserMessage {
     pub id: String,
     pub time: MessageTime,
     pub text: String,
-    #[serde(default)]
-    pub files: Vec<FileAttachment>,
-    #[serde(default)]
-    pub agents: Vec<AgentAttachment>,
-    #[serde(default)]
-    pub skills: Vec<SkillAttachment>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -498,16 +475,6 @@ pub struct RetryInfo {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SystemMessage {
-    pub id: String,
-    pub time: MessageTime,
-    pub text: String,
-    #[serde(default)]
-    pub description: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct SyntheticMessage {
     pub id: String,
     pub time: MessageTime,
@@ -516,75 +483,6 @@ pub struct SyntheticMessage {
     pub description: Option<String>,
     #[serde(default)]
     pub metadata: Option<Value>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SkillMessage {
-    pub id: String,
-    pub time: MessageTime,
-    pub skill: String,
-    pub name: String,
-    pub text: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ShellMessage {
-    pub id: String,
-    pub time: ShellTime,
-    pub command: String,
-    pub status: ShellStatus,
-    #[serde(default)]
-    pub exit: Option<ShellExit>,
-    #[serde(default)]
-    pub output: Option<ShellOutput>,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(untagged)]
-pub enum ShellExit {
-    Finite(f64),
-    Unbounded(String),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ShellStatus {
-    Running,
-    Exited,
-    Timeout,
-    Killed,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ShellOutput {
-    pub output: String,
-    #[serde(default)]
-    pub cursor: u64,
-    #[serde(default)]
-    pub size: u64,
-    #[serde(default)]
-    pub truncated: bool,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelSwitchedMessage {
-    pub id: String,
-    pub time: MessageTime,
-    pub model: ModelRef,
-    #[serde(default)]
-    pub previous: Option<ModelRef>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LocationSwitchedMessage {
-    pub id: String,
-    pub time: MessageTime,
-    pub location: LocationRef,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -617,14 +515,6 @@ pub enum CompactionState {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct IdleMessage {
-    pub id: String,
-    pub time: MessageTime,
-    pub outcome: SessionOutcome,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct MessageTime {
     #[serde(default)]
     pub created: f64,
@@ -650,39 +540,6 @@ pub struct ReasoningTime {
     pub created: f64,
     #[serde(default)]
     pub completed: Option<f64>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ShellTime {
-    #[serde(default)]
-    pub created: f64,
-    #[serde(default)]
-    pub completed: Option<f64>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FileAttachment {
-    pub data: String,
-    pub mime: String,
-    #[serde(default)]
-    pub name: Option<String>,
-    #[serde(default)]
-    pub description: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentAttachment {
-    pub name: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SkillAttachment {
-    pub id: String,
-    pub name: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1097,12 +954,6 @@ pub struct InboxUser {
 pub struct InboxUserPayload {
     pub text: String,
     #[serde(default)]
-    pub files: Vec<FileAttachment>,
-    #[serde(default)]
-    pub agents: Vec<AgentAttachment>,
-    #[serde(default)]
-    pub skills: Vec<SkillAttachment>,
-    #[serde(default)]
     pub metadata: Option<Value>,
     #[serde(default)]
     pub notices: Vec<String>,
@@ -1170,8 +1021,6 @@ pub struct SkillInfo {
     pub args: Option<String>,
     #[serde(default)]
     pub plugin: Option<String>,
-    #[serde(default)]
-    pub autoinvoke: bool,
     #[serde(default = "yes")]
     pub user_invocable: bool,
 }

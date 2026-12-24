@@ -381,8 +381,6 @@ fn an_at_mention_completes_a_file_and_attaches_it_on_submit() -> Test {
                 .join("src/model.rs")
                 .display()
                 .to_string(),
-            start: 5,
-            end: 18,
         }]
     );
     Ok(())

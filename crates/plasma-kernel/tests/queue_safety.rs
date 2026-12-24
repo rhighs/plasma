@@ -557,7 +557,7 @@ async fn cancelled_and_unknown_receipts_do_not_claim_delivery() {
     k.prompt(&sid, "start", "first").await.unwrap();
     replay.received(1).await;
     k.prompt(&sid, "cancel", "later").await.unwrap();
-    assert!(k.cancel_queued(&sid, "cancel").await.unwrap());
+    assert!(k.cancel_all(&sid).await.unwrap());
     let receipt = k.input(&sid, "cancel").await.unwrap().unwrap();
     assert_eq!(receipt["state"], "cancelled");
     assert!(receipt.get("turnID").is_none());

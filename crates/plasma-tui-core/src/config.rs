@@ -13,9 +13,7 @@ impl Config {
     pub fn apply(&mut self, entries: &[ConfigEntry]) {
         self.loaded = true;
         for entry in entries {
-            let ConfigEntry::Document { info, .. } = entry else {
-                continue;
-            };
+            let ConfigEntry::Document { info, .. } = entry;
             if let Some(model) = &info.model {
                 self.model = Some(selector_slug(model));
             }

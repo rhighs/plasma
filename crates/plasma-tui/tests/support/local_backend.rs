@@ -4,11 +4,11 @@ use plasma_protocol::client::{
 };
 use plasma_protocol::{
     AgentInfo, CommandInfo, CompactionSettings, ConfigEntry, Error, FileDiff, FileEntry,
-    FormAnswer, FormInfo, InboxUser, InputReceipt, IntegrationInfo, InterruptResponse,
-    LocationInfo, LocationList, LocationQuery, McpConfig, McpDraft, McpLogin, McpSaved, McpServer,
-    MessagePage, ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate, ResourceSettings,
-    ResourceSettingsPatch, ResourceStatus, Result, RetryResponse, SessionInfo, SessionPage,
-    SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsInfo,
+    FormAnswer, FormInfo, InboxUser, IntegrationInfo, InterruptResponse, LocationInfo,
+    LocationList, LocationQuery, McpConfig, McpDraft, McpLogin, McpSaved, McpServer, MessagePage,
+    ModelInfo, ModelSelection, ModelSelectionUpdate, ResourceSettings, ResourceSettingsPatch,
+    ResourceStatus, Result, RetryResponse, SessionInfo, SessionPage, SkillInfo, SkillSettings,
+    SkillSettingsPatch, TaskInfo, VcsInfo,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -40,7 +40,7 @@ impl RecordingBackend {
             calls: Vec::new(),
             responses: responses.into_iter().collect(),
         })));
-        (plasma_protocol::Client::new(backend.clone()), backend)
+        (Arc::new(backend.clone()), backend)
     }
 
     pub fn finish(self) -> Vec<Call> {
@@ -226,9 +226,6 @@ impl Backend for RecordingBackend {
             serde_json::to_value(r).unwrap_or(Value::Null),
         )
     }
-    fn shell<'a>(&'a self, id: &'a str, cmd: &'a str) -> BoxFuture<'a, Result<()>> {
-        self.record_unit("session.shell", &[id], vec![], json!({ "command": cmd }))
-    }
     fn user_shell<'a>(&'a self, id: &'a str, cmd: &'a str, bg: bool) -> BoxFuture<'a, Result<()>> {
         let body = if bg {
             json!({ "backgroundCommand": cmd })
@@ -237,37 +234,11 @@ impl Backend for RecordingBackend {
         };
         self.record_unit("session.shell", &[id], vec![], body)
     }
-    fn switch_model<'a>(&'a self, id: &'a str, m: &'a ModelRef) -> BoxFuture<'a, Result<()>> {
-        self.record_unit("session.switchModel", &[id], vec![], json!({ "model": m }))
-    }
-    fn input<'a>(
-        &'a self,
-        id: &'a str,
-        rid: &'a str,
-    ) -> BoxFuture<'a, Result<Option<InputReceipt>>> {
-        self.record("session.input.get", &[id, rid], vec![], Value::Null)
-    }
     fn interrupt<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<InterruptResponse>> {
         self.record_page("session.interrupt", &[id], vec![], Value::Null)
     }
     fn forms<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Vec<FormInfo>>> {
         self.record("session.form.list", &[id], vec![], Value::Null)
-    }
-    fn reply_form<'a>(
-        &'a self,
-        id: &'a str,
-        fid: &'a str,
-        answer: FormAnswer,
-    ) -> BoxFuture<'a, Result<()>> {
-        self.record_unit(
-            "session.form.reply",
-            &[id, fid],
-            vec![],
-            json!({ "answer": answer }),
-        )
-    }
-    fn cancel_form<'a>(&'a self, id: &'a str, fid: &'a str) -> BoxFuture<'a, Result<()>> {
-        self.record_unit("session.form.cancel", &[id, fid], vec![], Value::Null)
     }
     fn questions(&self) -> BoxFuture<'_, Result<Vec<FormInfo>>> {
         self.record("question.list", &[], vec![], Value::Null)
@@ -339,9 +310,6 @@ impl Backend for RecordingBackend {
     fn tasks<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Vec<TaskInfo>>> {
         self.record("task.list", &[id], vec![], Value::Null)
     }
-    fn task<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<TaskInfo>> {
-        self.record("task.get", &[id], vec![], Value::Null)
-    }
     fn cancel_task<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<TaskInfo>> {
         self.record("task.cancel", &[id], vec![], Value::Null)
     }
@@ -379,12 +347,6 @@ impl Backend for RecordingBackend {
     }
     fn retry<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<RetryResponse>> {
         self.record_page("session.retry", &[id], vec![], Value::Null)
-    }
-    fn cancel_inbox<'a>(&'a self, id: &'a str, iid: &'a str) -> BoxFuture<'a, Result<()>> {
-        self.record_unit("session.inbox.cancel", &[id, iid], vec![], Value::Null)
-    }
-    fn wait_idle<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<()>> {
-        self.record_unit("experimental.session.wait", &[id], vec![], Value::Null)
     }
     fn skills<'a>(&'a self, l: Option<&'a LocationQuery>) -> BoxFuture<'a, Result<Vec<SkillInfo>>> {
         self.record("skill.list", &[], loc_q(l), Value::Null)

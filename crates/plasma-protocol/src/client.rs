@@ -1,4 +1,4 @@
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::location::LocationQuery;
 use crate::types::{
     AgentInfo, CommandInfo, CompactionSettings, ConfigEntry, FileDiff, FileEntry, FormAnswer,
@@ -10,548 +10,170 @@ use crate::types::{
 use serde::Serialize;
 use serde_json::Value;
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
-use url::Url;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-fn unimplemented<T: Send + 'static>(op: &'static str) -> BoxFuture<'static, Result<T>> {
-    Box::pin(async move { Err(Error::Invalid(format!("{op} is not implemented"))) })
-}
-
 pub trait Backend: Send + Sync {
-    fn model_selection(&self) -> BoxFuture<'_, Result<ModelSelection>> {
-        unimplemented("model_selection")
-    }
+    fn model_selection(&self) -> BoxFuture<'_, Result<ModelSelection>>;
     fn select_model<'a>(
         &'a self,
-        _update: &'a ModelSelectionUpdate,
-    ) -> BoxFuture<'a, Result<ModelSelection>> {
-        unimplemented("select_model")
-    }
+        update: &'a ModelSelectionUpdate,
+    ) -> BoxFuture<'a, Result<ModelSelection>>;
     fn config<'a>(
         &'a self,
-        _location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<Vec<ConfigEntry>>> {
-        unimplemented("config")
-    }
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, Result<Vec<ConfigEntry>>>;
     fn location<'a>(
         &'a self,
-        _location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<LocationInfo>> {
-        unimplemented("location")
-    }
-    fn vcs<'a>(&'a self, _location: Option<&'a LocationQuery>) -> BoxFuture<'a, Result<VcsInfo>> {
-        unimplemented("vcs")
-    }
-    fn sessions<'a>(&'a self, _query: &'a SessionListQuery) -> BoxFuture<'a, Result<SessionPage>> {
-        unimplemented("sessions")
-    }
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, Result<LocationInfo>>;
+    fn vcs<'a>(&'a self, location: Option<&'a LocationQuery>) -> BoxFuture<'a, Result<VcsInfo>>;
+    fn sessions<'a>(&'a self, query: &'a SessionListQuery) -> BoxFuture<'a, Result<SessionPage>>;
     fn create_session<'a>(
         &'a self,
-        _request: &'a SessionCreateRequest,
-    ) -> BoxFuture<'a, Result<SessionInfo>> {
-        unimplemented("create_session")
-    }
-    fn active_sessions(&self) -> BoxFuture<'_, Result<Vec<String>>> {
-        unimplemented("active_sessions")
-    }
-    fn session<'a>(&'a self, _session_id: &'a str) -> BoxFuture<'a, Result<SessionInfo>> {
-        unimplemented("session")
-    }
+        request: &'a SessionCreateRequest,
+    ) -> BoxFuture<'a, Result<SessionInfo>>;
+    fn active_sessions(&self) -> BoxFuture<'_, Result<Vec<String>>>;
+    fn session<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, Result<SessionInfo>>;
     fn messages<'a>(
         &'a self,
-        _session_id: &'a str,
-        _query: &'a MessageListQuery,
-    ) -> BoxFuture<'a, Result<MessagePage>> {
-        unimplemented("messages")
-    }
+        session_id: &'a str,
+        query: &'a MessageListQuery,
+    ) -> BoxFuture<'a, Result<MessagePage>>;
     fn prompt<'a>(
         &'a self,
-        _session_id: &'a str,
-        _request: &'a PromptRequest,
-    ) -> BoxFuture<'a, Result<InboxUser>> {
-        unimplemented("prompt")
-    }
+        session_id: &'a str,
+        request: &'a PromptRequest,
+    ) -> BoxFuture<'a, Result<InboxUser>>;
     fn command<'a>(
         &'a self,
-        _session_id: &'a str,
-        _request: &'a CommandRequest,
-    ) -> BoxFuture<'a, Result<()>> {
-        unimplemented("command")
-    }
-    fn shell<'a>(&'a self, _session_id: &'a str, _command: &'a str) -> BoxFuture<'a, Result<()>> {
-        unimplemented("shell")
-    }
+        session_id: &'a str,
+        request: &'a CommandRequest,
+    ) -> BoxFuture<'a, Result<()>>;
     fn user_shell<'a>(
         &'a self,
-        _session_id: &'a str,
-        _command: &'a str,
-        _background: bool,
-    ) -> BoxFuture<'a, Result<()>> {
-        unimplemented("user_shell")
-    }
-    fn switch_model<'a>(
-        &'a self,
-        _session_id: &'a str,
-        _model: &'a ModelRef,
-    ) -> BoxFuture<'a, Result<()>> {
-        unimplemented("switch_model")
-    }
-    fn input<'a>(
-        &'a self,
-        _session_id: &'a str,
-        _request_id: &'a str,
-    ) -> BoxFuture<'a, Result<Option<crate::InputReceipt>>> {
-        unimplemented("input")
-    }
-    fn interrupt<'a>(&'a self, _session_id: &'a str) -> BoxFuture<'a, Result<InterruptResponse>> {
-        unimplemented("interrupt")
-    }
-    fn forms<'a>(&'a self, _session_id: &'a str) -> BoxFuture<'a, Result<Vec<FormInfo>>> {
-        unimplemented("forms")
-    }
-    fn reply_form<'a>(
-        &'a self,
-        _session_id: &'a str,
-        _form_id: &'a str,
-        _answer: FormAnswer,
-    ) -> BoxFuture<'a, Result<()>> {
-        unimplemented("reply_form")
-    }
-    fn cancel_form<'a>(
-        &'a self,
-        _session_id: &'a str,
-        _form_id: &'a str,
-    ) -> BoxFuture<'a, Result<()>> {
-        unimplemented("cancel_form")
-    }
-    fn questions(&self) -> BoxFuture<'_, Result<Vec<FormInfo>>> {
-        unimplemented("questions")
-    }
+        session_id: &'a str,
+        command: &'a str,
+        background: bool,
+    ) -> BoxFuture<'a, Result<()>>;
+    fn interrupt<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, Result<InterruptResponse>>;
+    fn forms<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, Result<Vec<FormInfo>>>;
+    fn questions(&self) -> BoxFuture<'_, Result<Vec<FormInfo>>>;
     fn reply_question<'a>(
         &'a self,
-        _question_id: &'a str,
-        _answer: FormAnswer,
-    ) -> BoxFuture<'a, Result<()>> {
-        unimplemented("reply_question")
-    }
-    fn cancel_question<'a>(&'a self, _question_id: &'a str) -> BoxFuture<'a, Result<()>> {
-        unimplemented("cancel_question")
-    }
+        question_id: &'a str,
+        answer: FormAnswer,
+    ) -> BoxFuture<'a, Result<()>>;
+    fn cancel_question<'a>(&'a self, question_id: &'a str) -> BoxFuture<'a, Result<()>>;
     fn commands<'a>(
         &'a self,
-        _location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<Vec<CommandInfo>>> {
-        unimplemented("commands")
-    }
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, Result<Vec<CommandInfo>>>;
     fn models<'a>(
         &'a self,
-        _location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<Vec<ModelInfo>>> {
-        unimplemented("models")
-    }
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, Result<Vec<ModelInfo>>>;
     fn mcp_config<'a>(
         &'a self,
-        _name: &'a str,
-        _location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<McpConfig>> {
-        unimplemented("mcp_config")
-    }
+        name: &'a str,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, Result<McpConfig>>;
     fn mcp_set<'a>(
         &'a self,
-        _name: &'a str,
-        _draft: &'a McpDraft,
-        _location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<McpSaved>> {
-        unimplemented("mcp_set")
-    }
+        name: &'a str,
+        draft: &'a McpDraft,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, Result<McpSaved>>;
     fn mcp_remove<'a>(
         &'a self,
-        _name: &'a str,
-        _location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<()>> {
-        unimplemented("mcp_remove")
-    }
+        name: &'a str,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, Result<()>>;
     fn mcp_login<'a>(
         &'a self,
-        _name: &'a str,
-        _location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<McpLogin>> {
-        unimplemented("mcp_login")
-    }
+        name: &'a str,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, Result<McpLogin>>;
     fn mcp_logout<'a>(
         &'a self,
-        _name: &'a str,
-        _location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<()>> {
-        unimplemented("mcp_logout")
-    }
+        name: &'a str,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, Result<()>>;
     fn agents<'a>(
         &'a self,
-        _location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<Vec<AgentInfo>>> {
-        unimplemented("agents")
-    }
-    fn tasks<'a>(&'a self, _session_id: &'a str) -> BoxFuture<'a, Result<Vec<TaskInfo>>> {
-        unimplemented("tasks")
-    }
-    fn task<'a>(&'a self, _task_id: &'a str) -> BoxFuture<'a, Result<TaskInfo>> {
-        unimplemented("task")
-    }
-    fn cancel_task<'a>(&'a self, _task_id: &'a str) -> BoxFuture<'a, Result<TaskInfo>> {
-        unimplemented("cancel_task")
-    }
-    fn restart_task<'a>(&'a self, _task_id: &'a str) -> BoxFuture<'a, Result<TaskInfo>> {
-        unimplemented("restart_task")
-    }
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, Result<Vec<AgentInfo>>>;
+    fn tasks<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, Result<Vec<TaskInfo>>>;
+    fn cancel_task<'a>(&'a self, task_id: &'a str) -> BoxFuture<'a, Result<TaskInfo>>;
+    fn restart_task<'a>(&'a self, task_id: &'a str) -> BoxFuture<'a, Result<TaskInfo>>;
     fn find_files<'a>(
         &'a self,
-        _query: &'a str,
-        _limit: u32,
-        _location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<LocationList<FileEntry>>> {
-        unimplemented("find_files")
-    }
+        query: &'a str,
+        limit: u32,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, Result<LocationList<FileEntry>>>;
     fn update_session<'a>(
         &'a self,
-        _session_id: &'a str,
-        _update: &'a SessionUpdate,
-    ) -> BoxFuture<'a, Result<()>> {
-        unimplemented("update_session")
-    }
+        session_id: &'a str,
+        update: &'a SessionUpdate,
+    ) -> BoxFuture<'a, Result<()>>;
     fn move_session<'a>(
         &'a self,
-        _session_id: &'a str,
-        _directory: &'a str,
-    ) -> BoxFuture<'a, Result<()>> {
-        unimplemented("move_session")
-    }
-    fn compact<'a>(&'a self, _session_id: &'a str) -> BoxFuture<'a, Result<()>> {
-        unimplemented("compact")
-    }
-    fn retry<'a>(&'a self, _session_id: &'a str) -> BoxFuture<'a, Result<RetryResponse>> {
-        unimplemented("retry")
-    }
-    fn cancel_inbox<'a>(
-        &'a self,
-        _session_id: &'a str,
-        _inbox_id: &'a str,
-    ) -> BoxFuture<'a, Result<()>> {
-        unimplemented("cancel_inbox")
-    }
-    fn wait_idle<'a>(&'a self, _session_id: &'a str) -> BoxFuture<'a, Result<()>> {
-        unimplemented("wait_idle")
-    }
+        session_id: &'a str,
+        directory: &'a str,
+    ) -> BoxFuture<'a, Result<()>>;
+    fn compact<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, Result<()>>;
+    fn retry<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, Result<RetryResponse>>;
     fn skills<'a>(
         &'a self,
-        _location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<Vec<SkillInfo>>> {
-        unimplemented("skills")
-    }
-    fn skill_settings(&self) -> BoxFuture<'_, Result<SkillSettings>> {
-        unimplemented("skill_settings")
-    }
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, Result<Vec<SkillInfo>>>;
+    fn skill_settings(&self) -> BoxFuture<'_, Result<SkillSettings>>;
     fn set_skill_settings<'a>(
         &'a self,
-        _patch: &'a SkillSettingsPatch,
-    ) -> BoxFuture<'a, Result<SkillSettings>> {
-        unimplemented("set_skill_settings")
-    }
-    fn set_compaction_at(&self, _at: u8) -> BoxFuture<'_, Result<CompactionSettings>> {
-        unimplemented("set_compaction_at")
-    }
-    fn resource_status(&self) -> BoxFuture<'_, Result<ResourceStatus>> {
-        unimplemented("resource_status")
-    }
+        patch: &'a SkillSettingsPatch,
+    ) -> BoxFuture<'a, Result<SkillSettings>>;
+    fn set_compaction_at(&self, at: u8) -> BoxFuture<'_, Result<CompactionSettings>>;
+    fn resource_status(&self) -> BoxFuture<'_, Result<ResourceStatus>>;
     fn set_resource_settings<'a>(
         &'a self,
-        _patch: &'a ResourceSettingsPatch,
-    ) -> BoxFuture<'a, Result<ResourceSettings>> {
-        unimplemented("set_resource_settings")
-    }
+        patch: &'a ResourceSettingsPatch,
+    ) -> BoxFuture<'a, Result<ResourceSettings>>;
     fn mcp_servers<'a>(
         &'a self,
-        _location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<Vec<McpServer>>> {
-        unimplemented("mcp_servers")
-    }
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, Result<Vec<McpServer>>>;
     fn mcp_connect<'a>(
         &'a self,
-        _location: Option<&'a LocationQuery>,
-        _server: &'a str,
-        _connect: bool,
-    ) -> BoxFuture<'a, Result<()>> {
-        unimplemented("mcp_connect")
-    }
+        location: Option<&'a LocationQuery>,
+        server: &'a str,
+        connect: bool,
+    ) -> BoxFuture<'a, Result<()>>;
     fn integrations<'a>(
         &'a self,
-        _location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<Vec<IntegrationInfo>>> {
-        unimplemented("integrations")
-    }
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, Result<Vec<IntegrationInfo>>>;
     fn connect_key<'a>(
         &'a self,
-        _location: Option<&'a LocationQuery>,
-        _integration: &'a str,
-        _key: &'a str,
-    ) -> BoxFuture<'a, Result<()>> {
-        unimplemented("connect_key")
-    }
+        location: Option<&'a LocationQuery>,
+        integration: &'a str,
+        key: &'a str,
+    ) -> BoxFuture<'a, Result<()>>;
     fn connect_custom<'a>(
         &'a self,
-        _location: Option<&'a LocationQuery>,
-        _integration: &'a str,
-        _base_url: &'a str,
-        _key: Option<&'a str>,
-        _wire: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<()>> {
-        unimplemented("connect_custom")
-    }
-    fn session_diff<'a>(&'a self, _session_id: &'a str) -> BoxFuture<'a, Result<Vec<FileDiff>>> {
-        unimplemented("session_diff")
-    }
+        location: Option<&'a LocationQuery>,
+        integration: &'a str,
+        base_url: &'a str,
+        key: Option<&'a str>,
+        wire: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<()>>;
+    fn session_diff<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, Result<Vec<FileDiff>>>;
 }
 
-#[derive(Clone)]
-pub struct Client {
-    backend: Arc<dyn Backend>,
-}
-
-impl Client {
-    pub fn new(backend: impl Backend + 'static) -> Self {
-        Self {
-            backend: Arc::new(backend),
-        }
-    }
-
-    pub async fn model_selection(&self) -> Result<ModelSelection> {
-        self.backend.model_selection().await
-    }
-    pub async fn select_model(&self, update: &ModelSelectionUpdate) -> Result<ModelSelection> {
-        self.backend.select_model(update).await
-    }
-    pub async fn config(&self, location: Option<&LocationQuery>) -> Result<Vec<ConfigEntry>> {
-        self.backend.config(location).await
-    }
-    pub async fn location(&self, location: Option<&LocationQuery>) -> Result<LocationInfo> {
-        self.backend.location(location).await
-    }
-    pub async fn vcs(&self, location: Option<&LocationQuery>) -> Result<VcsInfo> {
-        self.backend.vcs(location).await
-    }
-    pub async fn sessions(&self, query: &SessionListQuery) -> Result<SessionPage> {
-        self.backend.sessions(query).await
-    }
-    pub async fn create_session(&self, request: &SessionCreateRequest) -> Result<SessionInfo> {
-        self.backend.create_session(request).await
-    }
-    pub async fn active_sessions(&self) -> Result<Vec<String>> {
-        self.backend.active_sessions().await
-    }
-    pub async fn session(&self, session_id: &str) -> Result<SessionInfo> {
-        self.backend.session(session_id).await
-    }
-    pub async fn messages(
-        &self,
-        session_id: &str,
-        query: &MessageListQuery,
-    ) -> Result<MessagePage> {
-        self.backend.messages(session_id, query).await
-    }
-    pub async fn prompt(&self, session_id: &str, request: &PromptRequest) -> Result<InboxUser> {
-        self.backend.prompt(session_id, request).await
-    }
-    pub async fn command(&self, session_id: &str, request: &CommandRequest) -> Result<()> {
-        self.backend.command(session_id, request).await
-    }
-    pub async fn shell(&self, session_id: &str, command: &str) -> Result<()> {
-        self.backend.shell(session_id, command).await
-    }
-    pub async fn user_shell(
-        &self,
-        session_id: &str,
-        command: &str,
-        background: bool,
-    ) -> Result<()> {
-        self.backend
-            .user_shell(session_id, command, background)
-            .await
-    }
-    pub async fn switch_model(&self, session_id: &str, model: &ModelRef) -> Result<()> {
-        self.backend.switch_model(session_id, model).await
-    }
-    pub async fn input(
-        &self,
-        session_id: &str,
-        request_id: &str,
-    ) -> Result<Option<crate::InputReceipt>> {
-        self.backend.input(session_id, request_id).await
-    }
-    pub async fn interrupt(&self, session_id: &str) -> Result<InterruptResponse> {
-        self.backend.interrupt(session_id).await
-    }
-    pub async fn forms(&self, session_id: &str) -> Result<Vec<FormInfo>> {
-        self.backend.forms(session_id).await
-    }
-    pub async fn reply_form(
-        &self,
-        session_id: &str,
-        form_id: &str,
-        answer: FormAnswer,
-    ) -> Result<()> {
-        self.backend.reply_form(session_id, form_id, answer).await
-    }
-    pub async fn cancel_form(&self, session_id: &str, form_id: &str) -> Result<()> {
-        self.backend.cancel_form(session_id, form_id).await
-    }
-    pub async fn questions(&self) -> Result<Vec<FormInfo>> {
-        self.backend.questions().await
-    }
-    pub async fn reply_question(&self, question_id: &str, answer: FormAnswer) -> Result<()> {
-        self.backend.reply_question(question_id, answer).await
-    }
-    pub async fn cancel_question(&self, question_id: &str) -> Result<()> {
-        self.backend.cancel_question(question_id).await
-    }
-    pub async fn commands(&self, location: Option<&LocationQuery>) -> Result<Vec<CommandInfo>> {
-        self.backend.commands(location).await
-    }
-    pub async fn models(&self, location: Option<&LocationQuery>) -> Result<Vec<ModelInfo>> {
-        self.backend.models(location).await
-    }
-    pub async fn mcp_config(
-        &self,
-        name: &str,
-        location: Option<&LocationQuery>,
-    ) -> Result<McpConfig> {
-        self.backend.mcp_config(name, location).await
-    }
-    pub async fn mcp_set(
-        &self,
-        name: &str,
-        draft: &McpDraft,
-        location: Option<&LocationQuery>,
-    ) -> Result<McpSaved> {
-        self.backend.mcp_set(name, draft, location).await
-    }
-    pub async fn mcp_remove(&self, name: &str, location: Option<&LocationQuery>) -> Result<()> {
-        self.backend.mcp_remove(name, location).await
-    }
-    pub async fn mcp_login(
-        &self,
-        name: &str,
-        location: Option<&LocationQuery>,
-    ) -> Result<McpLogin> {
-        self.backend.mcp_login(name, location).await
-    }
-    pub async fn mcp_logout(&self, name: &str, location: Option<&LocationQuery>) -> Result<()> {
-        self.backend.mcp_logout(name, location).await
-    }
-    pub async fn agents(&self, location: Option<&LocationQuery>) -> Result<Vec<AgentInfo>> {
-        self.backend.agents(location).await
-    }
-    pub async fn tasks(&self, session_id: &str) -> Result<Vec<TaskInfo>> {
-        self.backend.tasks(session_id).await
-    }
-    pub async fn task(&self, task_id: &str) -> Result<TaskInfo> {
-        self.backend.task(task_id).await
-    }
-    pub async fn cancel_task(&self, task_id: &str) -> Result<TaskInfo> {
-        self.backend.cancel_task(task_id).await
-    }
-    pub async fn restart_task(&self, task_id: &str) -> Result<TaskInfo> {
-        self.backend.restart_task(task_id).await
-    }
-    pub async fn find_files(
-        &self,
-        query: &str,
-        limit: u32,
-        location: Option<&LocationQuery>,
-    ) -> Result<LocationList<FileEntry>> {
-        self.backend.find_files(query, limit, location).await
-    }
-    pub async fn update_session(&self, session_id: &str, update: &SessionUpdate) -> Result<()> {
-        self.backend.update_session(session_id, update).await
-    }
-    pub async fn move_session(&self, session_id: &str, directory: &str) -> Result<()> {
-        self.backend.move_session(session_id, directory).await
-    }
-    pub async fn compact(&self, session_id: &str) -> Result<()> {
-        self.backend.compact(session_id).await
-    }
-    pub async fn retry(&self, session_id: &str) -> Result<RetryResponse> {
-        self.backend.retry(session_id).await
-    }
-    pub async fn cancel_inbox(&self, session_id: &str, inbox_id: &str) -> Result<()> {
-        self.backend.cancel_inbox(session_id, inbox_id).await
-    }
-    pub async fn wait_idle(&self, session_id: &str) -> Result<()> {
-        self.backend.wait_idle(session_id).await
-    }
-    pub async fn skills(&self, location: Option<&LocationQuery>) -> Result<Vec<SkillInfo>> {
-        self.backend.skills(location).await
-    }
-    pub async fn skill_settings(&self) -> Result<SkillSettings> {
-        self.backend.skill_settings().await
-    }
-    pub async fn set_skill_settings(&self, patch: &SkillSettingsPatch) -> Result<SkillSettings> {
-        self.backend.set_skill_settings(patch).await
-    }
-    pub async fn set_compaction_at(&self, at: u8) -> Result<CompactionSettings> {
-        self.backend.set_compaction_at(at).await
-    }
-    pub async fn resource_status(&self) -> Result<ResourceStatus> {
-        self.backend.resource_status().await
-    }
-    pub async fn set_resource_settings(
-        &self,
-        patch: &ResourceSettingsPatch,
-    ) -> Result<ResourceSettings> {
-        self.backend.set_resource_settings(patch).await
-    }
-    pub async fn mcp_servers(&self, location: Option<&LocationQuery>) -> Result<Vec<McpServer>> {
-        self.backend.mcp_servers(location).await
-    }
-    pub async fn mcp_connect(
-        &self,
-        location: Option<&LocationQuery>,
-        server: &str,
-        connect: bool,
-    ) -> Result<()> {
-        self.backend.mcp_connect(location, server, connect).await
-    }
-    pub async fn integrations(
-        &self,
-        location: Option<&LocationQuery>,
-    ) -> Result<Vec<IntegrationInfo>> {
-        self.backend.integrations(location).await
-    }
-    pub async fn connect_key(
-        &self,
-        location: Option<&LocationQuery>,
-        integration: &str,
-        key: &str,
-    ) -> Result<()> {
-        self.backend.connect_key(location, integration, key).await
-    }
-    pub async fn connect_custom(
-        &self,
-        location: Option<&LocationQuery>,
-        integration: &str,
-        base_url: &str,
-        key: Option<&str>,
-        wire: Option<&str>,
-    ) -> Result<()> {
-        self.backend
-            .connect_custom(location, integration, base_url, key, wire)
-            .await
-    }
-    pub async fn session_diff(&self, session_id: &str) -> Result<Vec<FileDiff>> {
-        self.backend.session_diff(session_id).await
-    }
-}
+pub type Client = Arc<dyn Backend>;
 
 #[derive(Debug, Clone, Default)]
 pub struct SessionListQuery {
@@ -601,40 +223,11 @@ pub struct SessionCreateRequest {
 pub struct PromptRequest {
     pub text: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub files: Vec<PromptFile>,
+    pub files: Vec<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delivery: Option<crate::InputIntent>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct PromptFile {
-    pub uri: String,
-    pub name: String,
-    pub mention: PromptMention,
-}
-
-impl PromptFile {
-    pub fn local(absolute: &str, name: &str, start: usize, end: usize) -> Option<Self> {
-        let uri = Url::from_file_path(absolute).ok()?;
-        Some(Self {
-            uri: uri.to_string(),
-            name: name.to_string(),
-            mention: PromptMention {
-                start,
-                end,
-                text: format!("@{name}"),
-            },
-        })
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct PromptMention {
-    pub start: usize,
-    pub end: usize,
-    pub text: String,
 }
 
 #[derive(Debug, Clone, Serialize)]

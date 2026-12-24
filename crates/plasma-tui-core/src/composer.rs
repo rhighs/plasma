@@ -40,8 +40,6 @@ pub struct Submitted {
 pub struct AttachedFile {
     pub path: String,
     pub absolute: String,
-    pub start: usize,
-    pub end: usize,
 }
 
 pub fn prepare_paste(input: &str) -> (String, bool) {
@@ -990,24 +988,21 @@ impl Composer {
 fn mentioned(picked: &[(String, String)], text: &str) -> Vec<AttachedFile> {
     picked
         .iter()
-        .filter_map(|(path, absolute)| {
+        .filter(|(path, _)| {
             let token = format!("@{path}");
-            let byte = text.match_indices(&token).find_map(|(byte, _)| {
+            text.match_indices(&token).any(|(byte, _)| {
                 let end = byte + token.len();
                 let ends = text[end..].chars().next().is_none_or(char::is_whitespace);
                 let starts = text[..byte]
                     .chars()
                     .next_back()
                     .is_none_or(char::is_whitespace);
-                (starts && ends).then_some(byte)
-            })?;
-            let start = text[..byte].chars().count();
-            Some(AttachedFile {
-                path: path.clone(),
-                absolute: absolute.clone(),
-                start,
-                end: start + token.chars().count(),
+                starts && ends
             })
+        })
+        .map(|(path, absolute)| AttachedFile {
+            path: path.clone(),
+            absolute: absolute.clone(),
         })
         .collect()
 }

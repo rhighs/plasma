@@ -26,7 +26,6 @@ pub(crate) async fn commands(app: &App, dir: &str) -> Vec<CommandInfo> {
 }
 
 pub(crate) async fn list(app: &App, dir: &str) -> Vec<SkillInfo> {
-    let model = app.k.skill_settings().model;
     let idx = index(app, dir).await;
     idx.skills
         .iter()
@@ -35,7 +34,6 @@ pub(crate) async fn list(app: &App, dir: &str) -> Vec<SkillInfo> {
             id: s.name.clone(),
             name: s.name.clone(),
             description: (!s.description.is_empty()).then(|| s.description.clone()),
-            autoinvoke: model && s.model,
             user_invocable: s.user,
             scope: Some(o.scope().to_owned()),
             path: s.dir.to_string_lossy().into_owned(),

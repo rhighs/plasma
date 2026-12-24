@@ -102,7 +102,7 @@ Overlays stack so only the topmost overlay receives keys; typing filters rows im
 | mcp servers | `/mcp` | Configured MCP servers for connecting/disconnecting, adding, editing, deleting, and OAuth login. |
 | integrations | `/connect` | Provider login and custom OpenAI-, Anthropic-, and Gemini-compatible gateway setup. |
 
-Typing `/` opens fuzzy slash-command and skill completion (e.g. `/toolkit`, `/toolkit:brainstorm`, `/brainstorm`); unknown leading `/paths` submit untouched as regular text. Typing `@` opens the mention popup for custom agent types and workspace files (selected files attach as `file://` while keeping `@path` in text). See [Popups](cheatsheet.md#popups) for popup keys.
+Typing `/` opens fuzzy slash-command and skill completion (e.g. `/toolkit`, `/toolkit:brainstorm`, `/brainstorm`); unknown leading `/paths` submit untouched as regular text. Typing `@` opens the mention popup for custom agent types and workspace files (selected files attach by absolute path while keeping `@path` in text). See [Popups](cheatsheet.md#popups) for popup keys.
 
 Input priority (`keys::KeyState::dispatch`): pending leader chord, active popup, pending form/question request, active overlay or `ShellView`, then global keys and composer editing.
 

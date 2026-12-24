@@ -6,9 +6,9 @@ use std::time::Duration;
 use plasma_kernel::local::{Local, Opts};
 use plasma_kernel::{Config, Kernel};
 use plasma_protocol::{
-    Client, CommandRequest, Event, EventClient, FormAnswer, FormValue, InputIntent,
-    MessageListQuery, ModelRef, PromptFile, PromptRequest, SessionCreateRequest, SessionMessage,
-    SessionUpdate, SkillSettingsPatch,
+    Client, CommandRequest, Event, EventClient, FormAnswer, FormValue, InputIntent, InputReceipt,
+    MessageListQuery, ModelRef, PromptRequest, SessionCreateRequest, SessionMessage, SessionUpdate,
+    SkillSettingsPatch,
 };
 use plasma_provider::{Auth, AuthSpec, Effort, Model, Patch, Provider, Reasoning, Wire};
 use serde_json::{Value, json};
@@ -246,6 +246,15 @@ impl Harness {
         let first = ev.next().await?;
         assert_eq!(first.event_type, "kernel.ready");
         Ok(ev)
+    }
+
+    async fn receipt(
+        &self,
+        sid: &str,
+        rid: &str,
+    ) -> Result<Option<InputReceipt>, Box<dyn std::error::Error>> {
+        let val = self.kernel.input(sid, rid).await?;
+        Ok(val.map(serde_json::from_value).transpose()?)
     }
 
     async fn session(&self) -> Result<String, Box<dyn std::error::Error>> {
@@ -551,8 +560,7 @@ async fn provider_http_failures_preserve_public_cause_and_finalize_once() -> Tes
         .await??;
 
         let receipt = h
-            .client
-            .input(&sid, request_id)
+            .receipt(&sid, request_id)
             .await?
             .ok_or("missing input receipt")?;
         assert_eq!(receipt.session_id, sid);
@@ -732,8 +740,7 @@ async fn interrupt_during_provider_retry_backoff_finalizes_once() -> Test {
     assert_eq!(h.bodies.lock().map_err(|e| e.to_string())?.len(), 1);
 
     let receipt = h
-        .client
-        .input(&sid, request_id)
+        .receipt(&sid, request_id)
         .await?
         .ok_or("missing input receipt")?;
     let turn = receipt.turn_id.as_deref().ok_or("missing receipt turn")?;
@@ -900,10 +907,10 @@ async fn prompt_preflight_rejects_unknown_session_and_model_provider() -> Test {
     );
 
     assert!(matches!(
-        h.client.input(MISSING, UNKNOWN_SESSION_REQUEST).await,
-        Err(Error::NotFound(message)) if message == format!("unknown session {MISSING}")
+        h.kernel.input(MISSING, UNKNOWN_SESSION_REQUEST).await,
+        Err(plasma_kernel::Error::UnknownSession(id)) if id == MISSING
     ));
-    assert_eq!(h.client.input(SID, UNKNOWN_PROVIDER_REQUEST).await?, None);
+    assert_eq!(h.receipt(SID, UNKNOWN_PROVIDER_REQUEST).await?, None);
 
     let reader = h.kernel.reader().await?;
     assert!(reader.aggregate(MISSING)?.is_empty());
@@ -931,19 +938,21 @@ async fn a_queued_prompt_is_cancelled_and_interrupt_stops_the_turn() -> Test {
     until(&mut ev, "session.text.delta").await?;
     assert_eq!(h.client.active_sessions().await?, vec![sid.clone()]);
     h.prompt(&sid, "p2", "next").await?;
-    h.client.cancel_inbox(&sid, "p2").await?;
-    let seen = until(&mut ev, "session.inbox.cancelled").await?;
+    assert!(h.kernel.cancel_all(&sid).await?);
+    let mut seen = Vec::new();
+    while !["session.inbox.cancelled", "session.execution.interrupted"]
+        .iter()
+        .all(|t| types(&seen).contains(t))
+    {
+        seen.push(tokio::time::timeout(WAIT, ev.next()).await??);
+    }
+    let cancelled = seen
+        .iter()
+        .find(|e| e.event_type == "session.inbox.cancelled");
     assert_eq!(
-        seen.last().and_then(|e| e.data["inboxID"].as_str()),
+        cancelled.and_then(|e| e.data["inboxID"].as_str()),
         Some("p2")
     );
-    let again = h.client.cancel_inbox(&sid, "p2").await.err();
-    assert!(
-        matches!(again, Some(plasma_protocol::Error::NotFound(_))),
-        "{again:?}"
-    );
-    assert!(h.client.interrupt(&sid).await?.interrupted);
-    until(&mut ev, "session.execution.interrupted").await?;
     assert!(!h.client.interrupt(&sid).await?.interrupted);
     h.shutdown().await;
     Ok(())
@@ -1193,17 +1202,15 @@ async fn a_session_moves_relative_to_its_directory_and_a_missing_one_is_flagged(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn attached_files_reach_the_model_and_a_missing_one_is_rejected() -> Test {
+async fn attached_files_reach_the_model_and_a_missing_or_relative_one_is_rejected() -> Test {
     let h = Harness::start(vec![text(&["ok"])]).await?;
     let mut ev = h.events().await?;
     let sid = h.session().await?;
     std::fs::write(h.work.join("notes.txt"), "remember the milk")?;
-    let send = |name: &str, id: &str| {
-        let path = h.work.join(name);
-        let file = PromptFile::local(&path.to_string_lossy(), name, 5, 6 + name.len());
+    let send = |path: std::path::PathBuf, id: &str| {
         let req = PromptRequest {
-            text: format!("read @{name}"),
-            files: file.into_iter().collect(),
+            text: "read the attached file".into(),
+            files: vec![path],
             id: Some(id.into()),
             delivery: None,
         };
@@ -1211,7 +1218,7 @@ async fn attached_files_reach_the_model_and_a_missing_one_is_rejected() -> Test 
         let sid = sid.clone();
         async move { client.prompt(&sid, &req).await }
     };
-    let item = send("notes.txt", "p1").await?;
+    let item = send(h.work.join("notes.txt"), "p1").await?;
     assert!(
         item.payload.notices.is_empty(),
         "{:?}",
@@ -1223,11 +1230,16 @@ async fn attached_files_reach_the_model_and_a_missing_one_is_rejected() -> Test 
         body.contains("remember the milk") && body.contains("notes.txt"),
         "{body}"
     );
-    let err = send("gone.txt", "p2")
+    let err = send(h.work.join("gone.txt"), "p2")
         .await
         .err()
         .ok_or("a missing attachment was accepted")?;
     assert!(err.message().contains("cannot read"), "{err}");
+    let err = send("notes.txt".into(), "p3")
+        .await
+        .err()
+        .ok_or("a relative attachment was accepted")?;
+    assert!(err.message().contains("not an absolute path"), "{err}");
     h.shutdown().await;
     Ok(())
 }
@@ -1241,14 +1253,7 @@ async fn binary_and_truncated_attachments_are_reported_to_the_user() -> Test {
     std::fs::write(h.work.join("big.log"), "x".repeat(300 * 1024))?;
     let files = ["blob.bin", "big.log"]
         .iter()
-        .filter_map(|name| {
-            PromptFile::local(
-                &h.work.join(name).to_string_lossy(),
-                name,
-                0,
-                1 + name.len(),
-            )
-        })
+        .map(|name| h.work.join(name))
         .collect();
     let req = PromptRequest {
         text: "read @blob.bin @big.log".into(),
@@ -1279,10 +1284,9 @@ async fn an_attached_file_with_a_plus_in_its_name_is_read() -> Test {
     let sid = h.session().await?;
     let path = h.work.join("c++ notes.txt");
     std::fs::write(&path, "plus survives")?;
-    let file = PromptFile::local(&path.to_string_lossy(), "c++ notes.txt", 5, 19);
     let req = PromptRequest {
         text: "read @c++ notes.txt".into(),
-        files: file.into_iter().collect(),
+        files: vec![path],
         id: Some("p1".into()),
         delivery: None,
     };
@@ -1407,7 +1411,13 @@ async fn effort_is_a_model_variant_and_delivery_picks_steer_or_queue() -> Test {
         provider_id: "fake".into(),
         variant: Some("low".into()),
     };
-    h.client.switch_model(&sid, &low).await?;
+    h.client
+        .select_model(&plasma_protocol::ModelSelectionUpdate {
+            session_id: Some(sid.clone()),
+            model: Some(low.clone()),
+            effort: None,
+        })
+        .await?;
     assert_eq!(h.client.session(&sid).await?.model, Some(low));
     h.prompt(&sid, "p1", "go").await?;
     eventually("the request", || async { Ok(!h.last_body().is_empty()) }).await?;
@@ -1999,10 +2009,9 @@ async fn skills_list_run_by_slash_and_turn_off_locally() -> Test {
         (agent.name.as_str(), agent.user_invocable),
         ("agent-only", false)
     );
-    assert!(agent.autoinvoke);
     assert_eq!(skills[5].plugin.as_deref(), Some("kit"));
     assert_eq!(skills[5].args.as_deref(), Some("[where]"));
-    assert!(skills[0].user_invocable && !skills[0].autoinvoke);
+    assert!(skills[0].user_invocable);
 
     let mut ev = h.events().await?;
     let sid = h.session().await?;
@@ -2064,9 +2073,9 @@ async fn compaction_at_is_saved_applied_and_validated() -> Test {
     let file = std::fs::read_to_string(h.tmp.path().join("config.toml"))?;
     assert_eq!(file, "[compaction]\nat = \"70%\"\n");
     let cfg = h.client.config(None).await?;
-    let info = cfg.iter().find_map(|e| match e {
-        plasma_protocol::ConfigEntry::Document { info, .. } => info.compaction,
-        _ => None,
+    let info = cfg.iter().find_map(|e| {
+        let plasma_protocol::ConfigEntry::Document { info, .. } = e;
+        info.compaction
     });
     assert_eq!(info.and_then(|c| c.at), Some(70));
     h.shutdown().await;
@@ -2092,7 +2101,7 @@ async fn foreground_shell_executes_in_the_session_directory_locally() -> Test {
         std::fs::write(h.work.join("shell-input"), "foreground-fixture\n")?;
         let sid = h.session().await?;
         let mut ev = h.events().await?;
-        tokio::time::timeout(WAIT, h.client.shell(&sid, "cat ./shell-input")).await??;
+        tokio::time::timeout(WAIT, h.client.user_shell(&sid, "cat ./shell-input", false)).await??;
         let e = tokio::time::timeout(WAIT, async {
             loop {
                 let e = ev.next().await?;
@@ -2208,7 +2217,11 @@ async fn background_shell_failure_and_log_tail_are_retrievable_locally() -> Test
             )
         })
         .await?;
-        let task = tokio::time::timeout(WAIT, h.client.task(&terminal.id)).await??;
+        let tasks = tokio::time::timeout(WAIT, h.client.tasks(&sid)).await??;
+        let task = tasks
+            .iter()
+            .find(|t| t.id == terminal.id)
+            .ok_or("missing shell task")?;
         assert_eq!(task.parent_id, sid);
         assert_eq!(task.kind.as_deref(), Some("shell"));
         assert!(task.background);
@@ -2301,7 +2314,7 @@ async fn a_full_session_queue_does_not_block_another_sessions_shell() -> Test {
             "unexpected prompt response: {response:?}"
         );
         assert_eq!(
-            tokio::time::timeout(WAIT, h.client.input(&first, request_id)).await??,
+            tokio::time::timeout(WAIT, h.receipt(&first, request_id)).await??,
             None
         );
 
@@ -2344,12 +2357,7 @@ async fn a_full_session_queue_does_not_block_another_sessions_shell() -> Test {
         );
         assert!(!h.work.join("shell-blocked").exists());
 
-        tokio::time::timeout(WAIT, h.client.cancel_inbox(&first, "waiting")).await??;
-        assert!(
-            tokio::time::timeout(WAIT, h.client.interrupt(&first))
-                .await??
-                .interrupted
-        );
+        assert!(tokio::time::timeout(WAIT, h.kernel.cancel_all(&first)).await??);
         Ok(())
     }
     .await;
@@ -2410,7 +2418,7 @@ async fn prompt_delivery_preserves_steer_and_queue_at_local_boundary() -> Test {
                 },
             )
             .await?;
-        let receipt = h.client.input(&sid, id).await?.ok_or("missing receipt")?;
+        let receipt = h.receipt(&sid, id).await?.ok_or("missing receipt")?;
         assert_eq!(receipt.intent, intent);
         assert_eq!(receipt.admission, Some(admission));
         assert_eq!(receipt.state, InputState::Admitted);
@@ -2419,11 +2427,7 @@ async fn prompt_delivery_preserves_steer_and_queue_at_local_boundary() -> Test {
     let second = tokio::time::timeout(WAIT, received.recv())
         .await?
         .ok_or("missing second call")?;
-    let pending = h
-        .client
-        .input(&sid, "queued")
-        .await?
-        .ok_or("missing queue")?;
+    let pending = h.receipt(&sid, "queued").await?.ok_or("missing queue")?;
     assert_eq!(pending.state, InputState::Admitted);
     assert_eq!(pending.turn_id, None);
     assert!(second.contains("steered-boundary-input"));
@@ -2433,21 +2437,9 @@ async fn prompt_delivery_preserves_steer_and_queue_at_local_boundary() -> Test {
         .await?
         .ok_or("missing queued call")?;
     until(&mut events, "session.execution.succeeded").await?;
-    let first = h
-        .client
-        .input(&sid, "first")
-        .await?
-        .ok_or("missing first")?;
-    let steered = h
-        .client
-        .input(&sid, "steered")
-        .await?
-        .ok_or("missing steer")?;
-    let queued = h
-        .client
-        .input(&sid, "queued")
-        .await?
-        .ok_or("missing queue")?;
+    let first = h.receipt(&sid, "first").await?.ok_or("missing first")?;
+    let steered = h.receipt(&sid, "steered").await?.ok_or("missing steer")?;
+    let queued = h.receipt(&sid, "queued").await?.ok_or("missing queue")?;
     assert_eq!(steered.intent, InputIntent::Steer);
     assert_eq!(steered.actual_delivery, Some(InputDelivery::Steer));
     assert_eq!(steered.turn_id, first.turn_id);
@@ -2467,15 +2459,11 @@ async fn prompt_delivery_preserves_steer_and_queue_at_local_boundary() -> Test {
 async fn input_receipts_match_durable_events_and_survive_a_lost_ack() -> Test {
     let h = Harness::start(vec![text(&["done"])]).await?;
     let sid = h.session().await?;
-    assert_eq!(h.client.input(&sid, "missing").await?, None);
+    assert_eq!(h.receipt(&sid, "missing").await?, None);
     let mut events = h.events().await?;
     h.prompt(&sid, "receipt", "input").await?;
     let seen = until(&mut events, "session.execution.succeeded").await?;
-    let receipt = h
-        .client
-        .input(&sid, "receipt")
-        .await?
-        .ok_or("missing receipt")?;
+    let receipt = h.receipt(&sid, "receipt").await?.ok_or("missing receipt")?;
     assert_eq!(receipt.state, plasma_protocol::InputState::Consumed);
     assert!(receipt.message_id.is_some());
     assert!(receipt.turn_id.is_some());
@@ -2485,7 +2473,7 @@ async fn input_receipts_match_durable_events_and_survive_a_lost_ack() -> Test {
         .rfind(|e| e.event_type == "session.input.updated")
         .ok_or("missing receipt event")?;
     assert_eq!(
-        serde_json::from_value::<plasma_protocol::InputReceipt>(frame.data.clone())?,
+        serde_json::from_value::<InputReceipt>(frame.data.clone())?,
         receipt
     );
     let first = seen
@@ -2495,11 +2483,11 @@ async fn input_receipts_match_durable_events_and_survive_a_lost_ack() -> Test {
     assert!(first.data.get("turnID").is_none());
     h.prompt(&sid, "receipt", "lost acknowledgement retry")
         .await?;
-    assert_eq!(h.client.input(&sid, "receipt").await?, Some(receipt));
+    assert_eq!(h.receipt(&sid, "receipt").await?, Some(receipt));
     assert_eq!(h.bodies.lock().map_err(|e| e.to_string())?.len(), 1);
     assert!(matches!(
-        h.client.input("missing-session", "receipt").await,
-        Err(plasma_protocol::Error::NotFound(_))
+        h.kernel.input("missing-session", "receipt").await,
+        Err(plasma_kernel::Error::UnknownSession(_))
     ));
     h.shutdown().await;
     Ok(())
@@ -2689,12 +2677,6 @@ async fn a_posted_question_is_listed_answered_by_id_and_refused_when_late() -> T
     let id = open[0].id.clone();
     let pick = |v: &str| FormAnswer::from([("q0".to_string(), FormValue::String(v.to_string()))]);
 
-    let other = h.session().await?;
-    let wrong = h.client.reply_form(&other, &id, pick("pg")).await.err();
-    assert!(
-        matches!(wrong, Some(plasma_protocol::Error::NotFound(_))),
-        "{wrong:?}"
-    );
     assert!(matches!(
         h.client.reply_question(&id, pick("  ")).await,
         Err(plasma_protocol::Error::Invalid(_))
@@ -2744,11 +2726,9 @@ async fn resource_settings_persist_validate_and_emit_live_updates() -> Test {
     let entries = client.config(None).await?;
     let initial = entries
         .iter()
-        .find_map(|e| match e {
-            plasma_protocol::ConfigEntry::Document { info, .. } => {
-                info.resources.as_deref().cloned()
-            }
-            _ => None,
+        .find_map(|e| {
+            let plasma_protocol::ConfigEntry::Document { info, .. } = e;
+            info.resources.as_deref().cloned()
         })
         .ok_or("missing resources in ConfigInfo")?;
     assert!(!initial.enabled);

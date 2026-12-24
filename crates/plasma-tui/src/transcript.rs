@@ -1300,17 +1300,6 @@ impl Renderer {
                     })
                     .collect()
             }
-            BlockKind::Other { kind } => indent(
-                vec![clip_line(
-                    Line::from(Span::styled(
-                        clean_line(kind),
-                        self.theme.style(TextRole::Faint),
-                    )),
-                    width.saturating_sub(INDENT).max(1),
-                    self.theme,
-                )],
-                INDENT,
-            ),
         }
     }
 

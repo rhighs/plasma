@@ -7,8 +7,8 @@ pub mod tool_metadata;
 pub mod types;
 
 pub use client::{
-    Backend, BoxFuture, Client, CommandRequest, MessageListQuery, Order, PromptFile, PromptMention,
-    PromptRequest, SessionCreateRequest, SessionListQuery, SessionUpdate,
+    Backend, BoxFuture, Client, CommandRequest, MessageListQuery, Order, PromptRequest,
+    SessionCreateRequest, SessionListQuery, SessionUpdate,
 };
 pub use error::{Error, Result};
 pub use events::EventClient;

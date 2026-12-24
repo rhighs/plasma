@@ -14,16 +14,16 @@ use std::time::Duration;
 
 use crate::{Admission, Attachment, Kernel, NewSession};
 use plasma_protocol::client::{
-    Backend, BoxFuture, CommandRequest, MessageListQuery, PromptFile, PromptRequest,
-    SessionCreateRequest, SessionListQuery, SessionUpdate,
+    Backend, BoxFuture, CommandRequest, MessageListQuery, PromptRequest, SessionCreateRequest,
+    SessionListQuery, SessionUpdate,
 };
 use plasma_protocol::{
     AgentInfo, Client, CommandInfo, CompactionSettings, ConfigEntry, Error as ProtocolError,
-    EventClient, FileDiff, FileEntry, FormAnswer, FormInfo, InboxUser, InputReceipt,
-    IntegrationInfo, InterruptResponse, LocationInfo, LocationList, LocationQuery, McpConfig,
-    McpDraft, McpLogin, McpSaved, McpServer, MessagePage, ModelInfo, ModelRef, ModelSelection,
-    ModelSelectionUpdate, ResourceSettings, ResourceSettingsPatch, ResourceStatus, RetryResponse,
-    SessionInfo, SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsInfo,
+    EventClient, FileDiff, FileEntry, FormAnswer, FormInfo, InboxUser, IntegrationInfo,
+    InterruptResponse, LocationInfo, LocationList, LocationQuery, McpConfig, McpDraft, McpLogin,
+    McpSaved, McpServer, MessagePage, ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate,
+    ResourceSettings, ResourceSettingsPatch, ResourceStatus, RetryResponse, SessionInfo,
+    SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsInfo,
 };
 use plasma_provider::{Listed, Provider};
 use plasma_store::Reader;
@@ -66,7 +66,7 @@ impl Local {
     }
 
     pub fn client(&self) -> Client {
-        Client::new(self.clone())
+        Arc::new(self.clone())
     }
 
     pub fn events(&self) -> EventClient {
@@ -472,14 +472,6 @@ impl Backend for Local {
         })
     }
 
-    fn shell<'a>(
-        &'a self,
-        session_id: &'a str,
-        command: &'a str,
-    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        self.user_shell(session_id, command, false)
-    }
-
     fn user_shell<'a>(
         &'a self,
         session_id: &'a str,
@@ -495,37 +487,6 @@ impl Backend for Local {
                 .user_shell(session_id, command, background)
                 .await
                 .map_err(kernel_err)
-        })
-    }
-
-    fn switch_model<'a>(
-        &'a self,
-        session_id: &'a str,
-        model: &'a ModelRef,
-    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move {
-            let m = model_ref_slug(model);
-            self.0.k.set_model(session_id, &m).await.map_err(kernel_err)
-        })
-    }
-
-    fn input<'a>(
-        &'a self,
-        session_id: &'a str,
-        request_id: &'a str,
-    ) -> BoxFuture<'a, plasma_protocol::Result<Option<InputReceipt>>> {
-        Box::pin(async move {
-            let session = session_id.to_owned();
-            let request = request_id.to_owned();
-            let val = self
-                .0
-                .blocking(move |r| {
-                    need(r, &session)?;
-                    serde_json::to_value(r.input(&session, &request)?.val)
-                        .map_err(|e| ProtocolError::Retryable(e.to_string()).into())
-                })
-                .await?;
-            decode(val)
         })
     }
 
@@ -554,40 +515,6 @@ impl Backend for Local {
                 .map_err(kernel_err)?;
             let forms = qs.iter().map(view::question).collect();
             decode(Value::Array(forms))
-        })
-    }
-
-    fn reply_form<'a>(
-        &'a self,
-        session_id: &'a str,
-        form_id: &'a str,
-        answer: FormAnswer,
-    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move {
-            let asked = self.0.k.question(form_id).await.map_err(kernel_err)?;
-            if asked.question.session_id != session_id {
-                return Err(not_found(&format!("no open form {form_id}")));
-            }
-            let ans = serde_json::to_value(answer).unwrap_or(Value::Null);
-            self.0
-                .k
-                .answer_question(form_id, &ans)
-                .await
-                .map_err(kernel_err)
-        })
-    }
-
-    fn cancel_form<'a>(
-        &'a self,
-        session_id: &'a str,
-        form_id: &'a str,
-    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move {
-            let asked = self.0.k.question(form_id).await.map_err(kernel_err)?;
-            if asked.question.session_id != session_id {
-                return Err(not_found(&format!("no open form {form_id}")));
-            }
-            self.0.k.dismiss_question(form_id).await.map_err(kernel_err)
         })
     }
 
@@ -748,13 +675,6 @@ impl Backend for Local {
         })
     }
 
-    fn task<'a>(&'a self, task_id: &'a str) -> BoxFuture<'a, plasma_protocol::Result<TaskInfo>> {
-        Box::pin(async move {
-            let t = self.0.find_task(task_id).await?;
-            decode(self.0.task(t).await?)
-        })
-    }
-
     fn cancel_task<'a>(
         &'a self,
         task_id: &'a str,
@@ -854,35 +774,6 @@ impl Backend for Local {
                 self.0.k.retry(session_id).await.map_err(kernel_err)?;
             }
             Ok(RetryResponse { retried: true })
-        })
-    }
-
-    fn cancel_inbox<'a>(
-        &'a self,
-        session_id: &'a str,
-        inbox_id: &'a str,
-    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move {
-            if self
-                .0
-                .k
-                .cancel_queued(session_id, inbox_id)
-                .await
-                .map_err(kernel_err)?
-            {
-                return Ok(());
-            }
-            Err(not_found(&format!("prompt {inbox_id} is not queued")))
-        })
-    }
-
-    fn wait_idle<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move {
-            self.0.session(session_id).await?;
-            while self.0.k.running(session_id) {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            Ok(())
         })
     }
 
@@ -1192,19 +1083,18 @@ pub fn is_archived(s: &plasma_store::Session) -> bool {
         == Some(true)
 }
 
-async fn attachments(
-    files: &[PromptFile],
-) -> plasma_protocol::Result<(Vec<Attachment>, Vec<String>)> {
+async fn attachments(files: &[PathBuf]) -> plasma_protocol::Result<(Vec<Attachment>, Vec<String>)> {
     use tokio::io::AsyncReadExt;
     let mut out = Vec::new();
     let mut notices = Vec::new();
-    for f in files {
-        let path = url::Url::parse(&f.uri)
-            .ok()
-            .filter(|u| u.scheme() == "file")
-            .and_then(|u| u.to_file_path().ok())
-            .ok_or_else(|| bad_request(&format!("unsupported attachment {}", f.uri)))?;
-        let file = tokio::fs::File::open(&path)
+    for path in files {
+        if !path.is_absolute() {
+            return Err(bad_request(&format!(
+                "attachment {} is not an absolute path",
+                path.display()
+            )));
+        }
+        let file = tokio::fs::File::open(path)
             .await
             .map_err(|e| bad_request(&format!("cannot read {}: {e}", path.display())))?;
         let len = file.metadata().await.map_or(0, |m| m.len());
