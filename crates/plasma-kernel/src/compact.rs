@@ -1,11 +1,12 @@
-use futures_util::StreamExt;
-use plasma_provider::{Clear, Delta, Finish, Message, ModelRequest, Part, Role, Usage, Wire};
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use plasma_provider::{Clear, Finish, Message, ModelRequest, Part, Role, Usage, Wire};
 use plasma_tools::Output;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use crate::history::{self, BATCH, KEEP, KEPT_TOOLS, UNCHANGED};
-use crate::turn::usage_json;
+use crate::history::{self, BATCH, KEEP, KEPT_TOOLS, Thinking, UNCHANGED};
+use crate::step::End;
 use crate::{Kernel, Resolved, Result, ev, id, kind};
 
 const BUFFER: u64 = 33_000;
@@ -86,12 +87,37 @@ impl std::str::FromStr for Buffer {
 
 const PROMPT: &str = "Summarize this session so far so the work can continue from the summary alone. Do not call tools. Use these sections: Goal; Decisions; Files touched (paths and what changed); Current state; Open tasks; Next step. Quote exact paths, names, commands and errors. Stay under 2000 tokens.";
 
+fn claude(m: &Resolved) -> bool {
+    m.provider.wire_of(&m.id) == Wire::Anthropic
+        && m.id
+            .rsplit('/')
+            .next()
+            .is_some_and(|id| id.starts_with("claude-"))
+}
+
 pub(crate) fn clear(m: &Resolved) -> Option<Clear> {
-    (m.provider.wire_of(&m.id) == Wire::Anthropic && m.id.starts_with("claude-")).then(|| Clear {
+    claude(m).then(|| Clear {
         keep: u32::try_from(KEEP).unwrap_or(u32::MAX),
         batch: u32::try_from(BATCH).unwrap_or(u32::MAX),
         exclude: KEPT_TOOLS.map(str::to_owned).to_vec(),
     })
+}
+
+pub(crate) fn prefix_id(req: &ModelRequest) -> String {
+    let mut hash = DefaultHasher::new();
+    req.system.hash(&mut hash);
+    for t in &req.tools {
+        (&t.name, &t.description, t.schema.to_string()).hash(&mut hash);
+    }
+    format!("{:016x}", hash.finish())
+}
+
+fn thinking(m: &Resolved, req: &ModelRequest) -> Thinking {
+    if claude(m) && req.budget.is_none() {
+        Thinking::Prefix(prefix_id(req))
+    } else {
+        Thinking::Own
+    }
 }
 
 impl Kernel {
@@ -99,8 +125,10 @@ impl Kernel {
         &self,
         sid: &str,
         m: &Resolved,
+        req: &ModelRequest,
     ) -> Result<(Vec<Message>, i64, Option<Value>)> {
-        self.history_with(sid, m, clear(m).is_none()).await
+        self.history_with(sid, m, clear(m).is_none(), thinking(m, req))
+            .await
     }
 
     async fn history_with(
@@ -108,13 +136,14 @@ impl Kernel {
         sid: &str,
         m: &Resolved,
         local: bool,
+        thinking: Thinking,
     ) -> Result<(Vec<Message>, i64, Option<Value>)> {
         let sid = sid.to_owned();
         let model = m.full.clone();
         self.query(move |r| {
             let s = r.messages_since_compaction(&sid)?;
             Ok((
-                history::request(&s.val, local, &model),
+                history::request(&s.val, local, &model, &thinking),
                 s.at,
                 history::last_state_key(&s.val),
             ))
@@ -142,7 +171,13 @@ impl Kernel {
             self.query(move |r| Ok(r.messages_after(&sid, at)?.val))
                 .await?
         };
-        let growth = history::growth(&req.messages, &new, clear(m).is_none(), &m.full);
+        let growth = history::growth(
+            &req.messages,
+            &new,
+            clear(m).is_none(),
+            &m.full,
+            &thinking(m, req),
+        );
         let used = u
             .input
             .saturating_add(u.cache_read)
@@ -319,8 +354,12 @@ impl Kernel {
         cancel: &CancellationToken,
     ) -> Result<bool> {
         let overflow = reason == "overflow";
+        let thinking = match thinking(m, req) {
+            Thinking::Prefix(_) if overflow => Thinking::Omit,
+            thinking => thinking,
+        };
         let (mut messages, _, _) = self
-            .history_with(sid, m, overflow || clear(m).is_none())
+            .history_with(sid, m, overflow || clear(m).is_none(), thinking)
             .await?;
         if messages.is_empty() {
             return Ok(false);
@@ -339,39 +378,14 @@ impl Kernel {
         let step_ref = json!({ "turn_id": turn_id, "step": *step, "message_id": cid, "model": m.full, "compaction": true });
         self.append(vec![ev(sid, kind::STEP_STARTED, step_ref.clone())])
             .await?;
-        let mut text = String::new();
-        let mut usage = None;
-        let mut finish = None;
-        let call = async {
-            let mut s = plasma_provider::stream(
-                &self.inner.http,
-                &m.provider,
-                m.key.as_ref(),
-                &req,
-                self.inner.cfg.idle,
-            )
+        let (acc, end, usage) = self
+            .stream_step_with_retry(sid, turn_id, *step, cid, m, &req, false, cancel)
             .await?;
-            while let Some(d) = s.next().await {
-                match d? {
-                    Delta::Text(t) => text.push_str(&t),
-                    Delta::Usage(u) => usage = Some(u),
-                    Delta::Finish(f) => finish = Some(f),
-                    _ => {}
-                }
-            }
-            Ok::<_, plasma_provider::Error>(())
-        };
-        let res = tokio::select! {
-            biased;
-            () = cancel.cancelled() => Err(None),
-            r = call => r.map_err(Some),
-        };
         let mut data = step_ref;
-        data["usage"] = json!(usage.as_ref().map(usage_json));
-        data["cost"] = json!(usage.and_then(|u| m.provider.price(&m.id).map(|p| u.cost(&p))));
-        let summary = text.trim();
-        let (evs, err) = match res {
-            Ok(()) if finish == Some(Finish::Stop) && !summary.is_empty() => {
+        usage.record(&mut data);
+        let summary = acc.text.trim();
+        let (evs, err) = match end {
+            End::Done(Finish::Stop) if !summary.is_empty() => {
                 data["finish"] = json!("stop");
                 origin["id"] = json!(cid);
                 origin["summary"] = json!(summary);
@@ -384,12 +398,12 @@ impl Kernel {
                     None,
                 )
             }
-            r => {
-                let (msg, err) = match r {
-                    Err(Some(e)) => (e.to_string(), Some(crate::Error::Provider(e))),
-                    Err(None) => ("Step interrupted".to_owned(), None),
-                    Ok(()) => {
-                        let msg = if finish != Some(Finish::Stop) {
+            end => {
+                let (msg, err) = match end {
+                    End::Failed(e) => (e.to_string(), Some(crate::Error::Provider(e))),
+                    End::Cancelled => ("Step interrupted".to_owned(), None),
+                    End::Done(finish) => {
+                        let msg = if finish != Finish::Stop {
                             format!("summary did not finish with stop: {finish:?}")
                         } else {
                             "empty summary".to_owned()
@@ -402,18 +416,18 @@ impl Kernel {
                 (vec![ev(sid, kind::STEP_FAILED, data)], err)
             }
         };
-        let compacted = err.is_none()
-            && !cancel.is_cancelled()
-            && finish == Some(Finish::Stop)
-            && !summary.is_empty();
         self.append(evs).await?;
-        if reason == "manual"
-            && !cancel.is_cancelled()
-            && let Some(err) = err
-        {
-            return Err(err);
+        if cancel.is_cancelled() {
+            return Ok(false);
         }
-        Ok(compacted)
+        match err {
+            None => {
+                self.date_note(sid, turn_id).await?;
+                Ok(true)
+            }
+            Some(err) if overflow || reason == "manual" => Err(err),
+            Some(_) => Ok(false),
+        }
     }
 
     pub(crate) async fn unchanged(
@@ -478,8 +492,10 @@ mod tests {
     }
 
     #[test]
-    fn clear_uses_per_model_wire_of() {
-        use plasma_provider::{Auth, Effort, Model, Provider, Reasoning, Wire};
+    fn claude_rules_follow_the_model_wire_and_bare_id() {
+        use plasma_provider::{Auth, Effort, Model, ModelRequest, Provider, Reasoning, Wire};
+
+        use super::Thinking;
 
         let provider = Provider {
             name: "gateway".into(),
@@ -494,27 +510,39 @@ mod tests {
                     ..Model::default()
                 },
                 Model {
-                    id: "gpt-4o".into(),
+                    id: "anthropic/claude-opus-5-6".into(),
+                    wire: Some(Wire::Anthropic),
                     ..Model::default()
                 },
             ],
             reasoning: Reasoning::default(),
         };
-        let claude = crate::Resolved {
-            provider: provider.clone(),
-            id: "claude-sonnet-4-5".into(),
-            full: "gateway/claude-sonnet-4-5".into(),
-            effort: Effort::HIGH,
-            key: None,
+        let rules = |id: &str| {
+            let m = crate::Resolved {
+                provider: provider.clone(),
+                id: id.into(),
+                full: format!("gateway/{id}"),
+                effort: Effort::HIGH,
+                key: None,
+            };
+            let mut req = ModelRequest {
+                model: id.into(),
+                system: Some("s".into()),
+                messages: Vec::new(),
+                tools: Vec::new(),
+                max_tokens: None,
+                effort: None,
+                budget: None,
+                clear: super::clear(&m),
+                cache_key: None,
+            };
+            m.provider.tune(&mut req, &m.effort);
+            let bound = matches!(super::thinking(&m, &req), Thinking::Prefix(_));
+            (req.clear.is_some(), bound)
         };
-        let gpt = crate::Resolved {
-            provider,
-            id: "gpt-4o".into(),
-            full: "gateway/gpt-4o".into(),
-            effort: Effort::HIGH,
-            key: None,
-        };
-        assert!(super::clear(&claude).is_some());
-        assert!(super::clear(&gpt).is_none());
+        assert_eq!(rules("anthropic/claude-opus-5-6"), (true, true));
+        assert_eq!(rules("claude-sonnet-4-5"), (true, false));
+        assert_eq!(rules("vendor/claude-opus-5-6"), (false, false));
+        assert_eq!(rules("gpt-4o"), (false, false));
     }
 }

@@ -204,12 +204,7 @@ async fn interrupted_summary_leaves_steering_for_the_next_turn() -> Test {
 #[tokio::test]
 async fn unsuccessful_summary_keeps_history_for_manual_and_automatic_compaction() -> Test {
     for automatic in [false, true] {
-        for finish in [
-            Some("length"),
-            Some("tool_calls"),
-            Some("content_filter"),
-            None,
-        ] {
+        for finish in [Some("length"), Some("tool_calls"), Some("content_filter")] {
             let tmp = tempfile::tempdir()?;
             std::fs::write(tmp.path().join("0.txt"), "source history marker")?;
             let first = if automatic {

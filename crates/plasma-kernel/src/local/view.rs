@@ -202,6 +202,8 @@ fn injection(parts: &[&plasma_store::Part]) -> (&'static str, String) {
             format!("{n} file{} changed on disk", if n == 1 { "" } else { "s" }),
         ),
         Some("mcp") => ("mcp", "the MCP tools changed".to_owned()),
+        Some("date") => ("date", "the date changed".to_owned()),
+        Some("thinking") => ("thinking", "earlier thinking left out".to_owned()),
         _ => ("continue", "continue after the output limit".to_owned()),
     }
 }
@@ -634,6 +636,14 @@ mod tests {
             user(&msg(&[("mcp:0", "x", true)]))["metadata"]["kind"],
             "mcp"
         );
+        for (id, kind, summary) in [
+            ("date:0", "date", "the date changed"),
+            ("thinking:0", "thinking", "earlier thinking left out"),
+        ] {
+            let v = user(&msg(&[(id, "x", true)]));
+            assert_eq!(v["metadata"]["kind"], kind);
+            assert_eq!(v["description"], summary);
+        }
         assert_eq!(
             user(&msg(&[("text", "go on", true)]))["metadata"]["kind"],
             "continue"

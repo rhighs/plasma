@@ -67,6 +67,14 @@ impl Error {
         .iter()
         .any(|needle| lower.contains(needle))
     }
+
+    pub fn thinking_mismatch(&self) -> bool {
+        matches!(
+            self,
+            Self::Http { body: text, .. } | Self::Provider(text) | Self::Request(text)
+                if text.contains("bound to a different conversation")
+        )
+    }
 }
 
 pub(crate) fn retryable_status(status: u16) -> bool {
