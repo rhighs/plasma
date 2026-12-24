@@ -466,15 +466,15 @@ impl Run {
             }
             return self.wire.eof(&mut self.out);
         };
-        let before = self.out.len();
-        for f in self.sse.push(&chunk?)? {
+        let frames = self.sse.push(&chunk?)?;
+        if !frames.is_empty() {
+            self.deadline = Instant::now() + self.idle;
+        }
+        for f in frames {
             if self.wire.frame(&f, &mut self.out)? {
                 self.done = true;
                 break;
             }
-        }
-        if self.out.len() > before || self.done {
-            self.deadline = Instant::now() + self.idle;
         }
         Ok(())
     }

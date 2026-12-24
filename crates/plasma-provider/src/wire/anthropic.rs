@@ -235,6 +235,12 @@ impl State {
                     if let Some(n) = u.get("cache_creation_input_tokens").and_then(Value::as_u64) {
                         slot.cache_write = n;
                     }
+                    if let Some(n) = u
+                        .pointer("/output_tokens_details/thinking_tokens")
+                        .and_then(Value::as_u64)
+                    {
+                        slot.reasoning = n;
+                    }
                 }
             }
             "message_stop" => {

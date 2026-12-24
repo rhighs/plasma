@@ -522,6 +522,70 @@ async fn keepalive_only_stream_times_out() -> Test {
     Ok(())
 }
 
+fn event(v: Value) -> Vec<u8> {
+    format!("data: {v}\n\n").into_bytes()
+}
+
+#[tokio::test]
+async fn long_thinking_with_live_empty_events_completes() -> Test {
+    let mut chunks = vec![
+        event(
+            json!({ "type": "message_start", "message": { "usage": { "input_tokens": 10, "output_tokens": 1 } } }),
+        ),
+        event(
+            json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "thinking", "thinking": "", "signature": "" } }),
+        ),
+    ];
+    for _ in 0..5 {
+        chunks.push(event(json!({ "type": "ping" })));
+        chunks.extend(vec![
+            event(json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "thinking_delta", "thinking": "" } }));
+            3
+        ]);
+    }
+    chunks.extend([
+        event(json!({ "type": "content_block_stop", "index": 0 })),
+        event(json!({ "type": "content_block_start", "index": 1, "content_block": { "type": "text", "text": "" } })),
+        event(json!({ "type": "content_block_delta", "index": 1, "delta": { "type": "text_delta", "text": "hi" } })),
+        event(json!({ "type": "content_block_stop", "index": 1 })),
+        event(json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": 900 } })),
+        event(json!({ "type": "message_stop" })),
+    ]);
+    let (url, server) = serve(SSE_HEAD, chunks, Duration::from_millis(50)).await?;
+    let idle = Duration::from_millis(300);
+    let provider = provider(Wire::Anthropic, &format!("{url}/v1"));
+    let started = Instant::now();
+    let out: Vec<_> = stream(&http_client()?, &provider, None, &request(), idle)
+        .await?
+        .collect()
+        .await;
+    server.abort();
+    assert_eq!(texts(&out).1, "hi", "{out:?}");
+    assert_eq!(ok(out)?.last(), Some(&Delta::Finish(Finish::Stop)));
+    assert!(started.elapsed() > idle);
+    Ok(())
+}
+
+#[tokio::test]
+async fn thinking_tokens_are_reported() -> Test {
+    let chunks = vec![
+        event(
+            json!({ "type": "message_start", "message": { "usage": { "input_tokens": 10, "output_tokens": 1 } } }),
+        ),
+        event(
+            json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": 900, "output_tokens_details": { "thinking_tokens": 880 } } }),
+        ),
+        event(json!({ "type": "message_stop" })),
+    ];
+    let deltas = ok(replay(Wire::Anthropic, chunks, &request()).await?.0)?;
+    let last = deltas.iter().rev().find_map(|d| match d {
+        Delta::Usage(u) => Some((u.output, u.reasoning)),
+        _ => None,
+    });
+    assert_eq!(last, Some((900, 880)));
+    Ok(())
+}
+
 #[tokio::test]
 async fn steady_deltas_longer_than_idle_complete_without_timing_out() -> Test {
     let mut chunks =
