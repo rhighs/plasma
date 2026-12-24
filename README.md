@@ -106,7 +106,7 @@ Settings layer from `~/.plasma/` to `.plasma/config.toml`. Project config applie
 ## Documentation
 
 - [CLI reference](docs/cli.md)
-- [ACP v2 server](docs/acp.md)
+- [ACP server](docs/acp.md)
 - [Local model gateway](docs/serve.md)
 - [TUI cheatsheet](docs/cheatsheet.md)
 - [Terminal interface](docs/tui-interfaces.md)

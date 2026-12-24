@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 type R<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[test]
-fn plasma_acp_speaks_v2_on_stdio_and_exits_cleanly_on_eof() -> R {
+fn plasma_acp_speaks_v1_and_v2_on_stdio_and_exits_cleanly_on_eof() -> R {
     let env = common::TestEnv::new()?;
     let work = env.home().join("work");
     std::fs::create_dir_all(&work)?;
@@ -35,7 +35,7 @@ fn plasma_acp_speaks_v2_on_stdio_and_exits_cleanly_on_eof() -> R {
             "method": "initialize",
             "params": {
                 "protocolVersion": 1,
-                "info": { "name": "cli-test", "version": "1.0.0" }
+                "clientInfo": { "name": "cli-test", "version": "1.0.0" }
             }
         })
     )?;
@@ -45,7 +45,8 @@ fn plasma_acp_speaks_v2_on_stdio_and_exits_cleanly_on_eof() -> R {
     reader.read_line(&mut line)?;
     let v1: Value = serde_json::from_str(&line)?;
     assert_eq!(v1["id"], 1);
-    assert_eq!(v1["error"]["code"], -32022);
+    assert_eq!(v1["result"]["protocolVersion"], 1);
+    assert_eq!(v1["result"]["agentInfo"]["name"], "plasma");
 
     writeln!(
         stdin,
