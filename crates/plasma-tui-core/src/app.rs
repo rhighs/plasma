@@ -1066,7 +1066,6 @@ pub struct AppState {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Creating {
-    pub intent: plasma_protocol::InputIntent,
     pub since: f64,
     pub draft: crate::composer::Snapshot,
 }
@@ -1503,7 +1502,8 @@ impl AppState {
             .iter()
             .map(|entry| {
                 let receipt = self.input_receipts.get(&entry.prompt_id);
-                let intent = receipt.map_or(entry.intent, crate::prompt::intent);
+                let intent =
+                    receipt.map_or(plasma_protocol::InputIntent::Steer, crate::prompt::intent);
                 let phase = phase(receipt, intent, entry.submission);
                 let created = self
                     .queued

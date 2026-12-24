@@ -443,19 +443,14 @@ fn marker_of(state: &AppState, theme: Theme) -> String {
     }
 }
 
-fn delivery_label(state: &AppState, width: u16) -> Option<String> {
-    let label = if state.composer.mode() == Mode::Shell {
-        state.active_session()?;
-        "shell"
-    } else if plasma_tui_core::slash::draft_is_command(state) {
+fn delivery_label(state: &AppState, width: u16) -> Option<&'static str> {
+    const LABEL: &str = "shell";
+    if state.composer.mode() != Mode::Shell {
         return None;
-    } else if state.composer.delivery() == plasma_protocol::InputIntent::Queue {
-        "queue"
-    } else {
-        return None;
-    };
+    }
+    state.active_session()?;
     let room = usize::from(width.saturating_sub(5));
-    (crate::layout::measure(label) <= room).then(|| label.to_owned())
+    (crate::layout::measure(LABEL) <= room).then_some(LABEL)
 }
 
 pub(crate) fn delivery_rule(
@@ -470,7 +465,7 @@ pub(crate) fn delivery_rule(
         return Line::default();
     }
     if show_intent && let Some(label) = delivery_label(state, width) {
-        return titled_rule(&label, width, theme);
+        return titled_rule(label, width, theme);
     }
     clip_line(rule_line(width, theme), width, theme)
 }
@@ -860,26 +855,19 @@ mod completion_tests {
     use plasma_tui_core::{Msg, Overlay, update};
 
     #[test]
-    fn delivery_stays_visible_as_the_border_widens() {
+    fn the_shell_label_stays_visible_as_the_border_widens() {
         use super::delivery_rule;
         use crate::layout::measured;
         use crate::theme::{ColorTier, GlyphTier, Theme};
-        use plasma_protocol::InputIntent;
+        use plasma_tui_core::Mode;
 
-        let mut state = AppState::default();
+        let mut state = AppState {
+            active_session: Some("ses_1".into()),
+            ..AppState::default()
+        };
         let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
-        state.composer.set_delivery(InputIntent::Steer);
-        for width in [0, 10, 20, 63, 80] {
-            let line = delivery_rule(&state, width, theme, true);
-            let text: String = line
-                .spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect();
-            assert!(!text.contains("steer"), "{width}: {text}");
-            assert!(!text.contains("Delivery"), "{width}: {text}");
-        }
-        state.composer.set_delivery(InputIntent::Queue);
+        assert_eq!(super::delivery_label(&state, 80), None);
+        state.composer.editor_mut().set_mode(Mode::Shell);
         for width in [0, 9, 10, 19, 20, 34, 35, 44, 45, 62, 63, 80] {
             let line = delivery_rule(&state, width, theme, true);
             let text: String = line
@@ -888,7 +876,7 @@ mod completion_tests {
                 .map(|span| span.content.as_ref())
                 .collect();
             assert!(measured(&line) <= usize::from(width), "{width}: {text}");
-            assert_eq!(text.contains("queue"), width >= 10, "{width}: {text}");
+            assert_eq!(text.contains("shell"), width >= 10, "{width}: {text}");
         }
 
         let line = delivery_rule(&state, 40, theme, false);
@@ -897,14 +885,7 @@ mod completion_tests {
             .iter()
             .map(|span| span.content.as_ref())
             .collect();
-        assert!(!text.contains("queue"));
-
-        for draft in ["/", "//path", "/unregistered example"] {
-            state.composer.set_draft(draft);
-            assert_eq!(super::delivery_label(&state, 24).as_deref(), Some("queue"));
-        }
-        state.composer.set_draft("/help");
-        assert_eq!(super::delivery_label(&state, 80), None);
+        assert!(!text.contains("shell"));
     }
 
     #[test]
@@ -957,7 +938,7 @@ mod completion_tests {
     #[test]
     fn accepting_a_mention_mid_word_replaces_the_whole_token() {
         for (draft, cursor, expected) in [
-            ("@buil", 5, "@build "),
+            ("@bu", 3, "@build "),
             ("@build", 3, "@build "),
             ("@bu rest", 3, "@build rest"),
             ("@bu rest", 2, "@build rest"),

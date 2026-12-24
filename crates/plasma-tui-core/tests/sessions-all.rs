@@ -170,8 +170,6 @@ fn no_model_state() -> Result<plasma_tui_core::AppState, Box<dyn std::error::Err
 
 #[test]
 fn a_rejection_for_want_of_a_model_opens_the_picker_and_resends_after_the_pick() -> Test {
-    use plasma_protocol::InputIntent;
-
     const NO_MODEL: &str = "no model selected: run /models, or set model in ~/.plasma/config.toml";
     const UNKNOWN_PROVIDER: &str = "unknown provider `chatgpt`: add `[providers.chatgpt]` in config.toml or pick another model";
     for (retyped, reason, notice) in [
@@ -180,7 +178,6 @@ fn a_rejection_for_want_of_a_model_opens_the_picker_and_resends_after_the_pick()
         (false, UNKNOWN_PROVIDER, "unknown provider: /models"),
     ] {
         let mut state = no_model_state()?;
-        state.composer.set_delivery(InputIntent::Queue);
         state
             .composer
             .attach_file("src/a.rs".into(), "/work/src/a.rs".into());
@@ -191,7 +188,6 @@ fn a_rejection_for_want_of_a_model_opens_the_picker_and_resends_after_the_pick()
                 prompt_id,
                 text,
                 files,
-                intent,
                 ..
             },
         ] = effects.as_slice()
@@ -199,7 +195,6 @@ fn a_rejection_for_want_of_a_model_opens_the_picker_and_resends_after_the_pick()
             return Err("expected admission".into());
         };
         assert_eq!(files.len(), 1);
-        assert_eq!(*intent, InputIntent::Queue);
         update(
             &mut state,
             Msg::PromptRejected {
@@ -239,7 +234,6 @@ fn a_rejection_for_want_of_a_model_opens_the_picker_and_resends_after_the_pick()
         } else {
             None
         };
-        state.composer.set_delivery(InputIntent::Steer);
 
         let resent = update(
             &mut state,
@@ -254,9 +248,9 @@ fn a_rejection_for_want_of_a_model_opens_the_picker_and_resends_after_the_pick()
         assert!(matches!(
             resent.as_slice(),
             [Effect::AdmitPrompt {
-                text: resent_text, files: resent_files, intent: resent_intent,
+                text: resent_text, files: resent_files,
                 prompt_id: resent_id, session_id, ..
-            }] if resent_text == text && resent_files == files && *resent_intent == InputIntent::Steer
+            }] if resent_text == text && resent_files == files
                 && resent_id != prompt_id && session_id == "ses_1"
         ));
         assert!(state.model_retry.is_none());

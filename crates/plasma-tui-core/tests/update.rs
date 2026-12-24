@@ -1864,8 +1864,6 @@ fn a_skill_expansion_follows_the_typed_command_as_a_skill_block() -> Test {
 
 #[test]
 fn rejected_attachment_retry_uses_original_files_and_keeps_fresh_draft() -> Test {
-    use plasma_protocol::InputIntent;
-
     const TEXT: &str = "read @src/α.rs now";
     const ORIGINAL: &str = "/original/src/α.rs";
     const DIFFERENT: &str = "/new/src/α.rs";
@@ -1893,7 +1891,6 @@ fn rejected_attachment_retry_uses_original_files_and_keeps_fresh_draft() -> Test
         (TEXT, Some((TEXT, ORIGINAL)), Untouched),
     ] {
         let mut state = ready();
-        state.composer.set_delivery(InputIntent::Queue);
         state
             .composer
             .attach_file("src/α.rs".into(), ORIGINAL.into());
@@ -1904,7 +1901,6 @@ fn rejected_attachment_retry_uses_original_files_and_keeps_fresh_draft() -> Test
                 prompt_id,
                 text,
                 files,
-                intent,
                 ..
             },
         ] = effects.as_slice()
@@ -1912,7 +1908,6 @@ fn rejected_attachment_retry_uses_original_files_and_keeps_fresh_draft() -> Test
             return Err("expected admission".into());
         };
         assert_eq!(files.len(), 1);
-        assert_eq!(*intent, InputIntent::Queue);
         if let Some((fresh_text, absolute)) = fresh {
             state.composer.set_draft(fresh_text);
             state
@@ -1978,7 +1973,6 @@ fn rejected_attachment_retry_uses_original_files_and_keeps_fresh_draft() -> Test
             state.composer.draft_rollback("ses_1"),
             (fresh.is_none() && edited_after_rejection.is_none()).then_some(prompt_id.as_str()),
         );
-        state.composer.set_delivery(InputIntent::Steer);
         let blocks = state.blocks();
         let BlockKind::Rejected { retry_id, .. } = &blocks[0].kind else {
             return Err("expected rejection".into());
@@ -1992,10 +1986,9 @@ fn rejected_attachment_retry_uses_original_files_and_keeps_fresh_draft() -> Test
         );
         assert!(matches!(retry.as_slice(),
                 [Effect::AdmitPrompt {
-                    text: retried, files: retried_files, intent: retried_intent,
+                    text: retried, files: retried_files,
                     prompt_id: retried_id, session_id, ..
                 }] if retried == text && retried_files == files
-                    && *retried_intent == InputIntent::Steer
                     && retried_id != prompt_id && session_id == "ses_1"));
         if let Some(draft) = edited_after_rejection {
             assert_eq!(state.composer.snapshot(), draft);

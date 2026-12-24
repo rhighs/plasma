@@ -3699,8 +3699,7 @@ mod runtime_tests {
         use plasma_kernel::local::{Local, Opts};
         use plasma_kernel::{Config, Kernel};
         use plasma_protocol::{
-            FormValue, InputIntent, ModelRef, ModelSelectionUpdate, PromptRequest,
-            SessionCreateRequest,
+            FormValue, ModelRef, ModelSelectionUpdate, PromptRequest, SessionCreateRequest,
         };
         use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
 
@@ -3788,7 +3787,6 @@ mod runtime_tests {
             Effect::AdmitPrompt {
                 client_id: "c1".into(),
                 prompt_id: wiring::prompt_id("c1"),
-                intent: InputIntent::Queue,
                 session_id: sid.clone(),
                 text: "hello".into(),
                 files: Vec::new(),

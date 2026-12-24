@@ -114,17 +114,13 @@ async fn admission_sends_a_branded_stable_id_and_picked_files_as_uris() -> Test 
         start: 5,
         end: 17,
     }];
-    for (intent, files) in [
-        (plasma_protocol::InputIntent::Steer, Vec::new()),
-        (plasma_protocol::InputIntent::Queue, files),
-    ] {
+    for files in [Vec::new(), files] {
         let msg = execute(
             &client,
             None,
             Effect::AdmitPrompt {
                 client_id: "local-1".to_string(),
                 prompt_id: id.clone(),
-                intent,
                 session_id: "ses_new".to_string(),
                 text: "read @src/main.rs please".to_string(),
                 files,
@@ -142,9 +138,8 @@ async fn admission_sends_a_branded_stable_id_and_picked_files_as_uris() -> Test 
         assert_eq!(request.params, ["ses_new"]);
         assert_eq!(request.body["id"], Value::String(id.clone()));
         assert!(request.body.get("resume").is_none());
+        assert_eq!(request.body["delivery"], "steer");
     }
-    assert_eq!(requests[0].body["delivery"], "steer");
-    assert_eq!(requests[1].body["delivery"], "queue");
     assert!(
         requests[0].body.get("files").is_none(),
         "no empty file list is sent"
@@ -164,7 +159,6 @@ fn admit_original() -> Effect {
     Effect::AdmitPrompt {
         client_id: "local_original".into(),
         prompt_id: "msg_original".into(),
-        intent: plasma_protocol::InputIntent::Queue,
         session_id: "ses_new".into(),
         text: "preserve this submission".into(),
         files: Vec::new(),
