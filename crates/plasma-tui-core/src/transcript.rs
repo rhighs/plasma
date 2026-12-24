@@ -1888,7 +1888,7 @@ pub fn tool_detail(tool: &ToolPart) -> Option<String> {
         return shell_detail(tool);
     }
     let key = detail_key(&tool.name);
-    let value = match &tool.input {
+    match &tool.input {
         ToolInput::Ready(value) => value
             .get(key)
             .and_then(serde_json::Value::as_str)
@@ -1904,11 +1904,7 @@ pub fn tool_detail(tool: &ToolPart) -> Option<String> {
             })
             .or_else(|| json_summary(value)),
         ToolInput::Streaming(text) => partial_string(text, key),
-    }?;
-    if tool.name == "patch" {
-        return patch_target(&value);
     }
-    Some(value)
 }
 
 fn json_summary(value: &serde_json::Value) -> Option<String> {
@@ -2335,25 +2331,14 @@ fn agent_detail(tool: &ToolPart) -> Option<String> {
 
 fn detail_key(name: &str) -> &'static str {
     match name {
-        "patch" => "patchText",
         "bash" | "shell" => "command",
-        "grep" | "glob" | "search" => "pattern",
-        "agent" | "subagent" | "task" => "description",
-        "webfetch" | "web_fetch" | "fetch" => "url",
-        "websearch" | "web_search" => "query",
-        "skill" => "id",
+        "grep" | "glob" => "pattern",
+        "agent" => "description",
+        "web_fetch" => "url",
+        "web_search" => "query",
+        "skill" => "name",
         _ => "path",
     }
-}
-
-fn patch_target(patch: &str) -> Option<String> {
-    patch.lines().find_map(|line| {
-        ["*** Update File:", "*** Add File:", "*** Delete File:"]
-            .iter()
-            .find_map(|prefix| line.strip_prefix(prefix))
-            .map(|path| path.trim().to_string())
-            .filter(|path| !path.is_empty())
-    })
 }
 
 fn partial_string(text: &str, key: &str) -> Option<String> {
@@ -2690,25 +2675,42 @@ mod tests {
     fn the_detail_reads_each_tools_real_key() {
         let cases = [
             (
-                "skill",
-                json!({ "id": "frontend-design" }),
-                "frontend-design",
+                "shell",
+                json!({ "command": "cargo test", "cwd": "app" }),
+                "cargo test",
             ),
-            ("shell", json!({ "command": "cargo test" }), "cargo test"),
+            ("bash", json!({ "command": "cargo test" }), "cargo test"),
             (
-                "webfetch",
-                json!({ "url": "https://example.com" }),
+                "read",
+                json!({ "path": "src/a.rs", "limit": 5 }),
+                "src/a.rs",
+            ),
+            (
+                "write",
+                json!({ "content": "x", "path": "src/a.rs" }),
+                "src/a.rs",
+            ),
+            (
+                "edit",
+                json!({ "new": "b", "old": "a", "path": "src/a.rs" }),
+                "src/a.rs",
+            ),
+            (
+                "grep",
+                json!({ "glob": "*.rs", "path": "src", "pattern": "fn main" }),
+                "fn main",
+            ),
+            ("glob", json!({ "path": "src", "pattern": "*.rs" }), "*.rs"),
+            (
+                "web_fetch",
+                json!({ "grep": "id", "url": "https://example.com" }),
                 "https://example.com",
             ),
+            ("web_search", json!({ "query": "ratatui" }), "ratatui"),
             (
-                "subagent",
-                json!({ "agent": "explore", "description": "map auth", "prompt": "…" }),
-                "map auth",
-            ),
-            (
-                "patch",
-                json!({ "patchText": "*** Begin Patch\n*** Update File: src/d.rs\n@@\n-a\n+b\n*** End Patch" }),
-                "src/d.rs",
+                "skill",
+                json!({ "arguments": "prod to eu", "name": "deploy" }),
+                "deploy",
             ),
         ];
         for (name, input, expected) in cases {
@@ -2732,10 +2734,10 @@ mod tests {
             tool_detail(&tool("shell", ToolInput::Streaming(cut.to_string()))).as_deref(),
             Some("echo \"hi\" && ls")
         );
-        let patch = r#"{"patchText":"*** Begin Patch\n*** Add File: src/new.rs\n+fn"#;
+        let skill = r#"{"arguments":"prod to eu","name":"deploy""#;
         assert_eq!(
-            tool_detail(&tool("patch", ToolInput::Streaming(patch.to_string()))).as_deref(),
-            Some("src/new.rs")
+            tool_detail(&tool("skill", ToolInput::Streaming(skill.to_string()))).as_deref(),
+            Some("deploy")
         );
         assert_eq!(
             tool_detail(&tool("write", ToolInput::Streaming(r#"{"pa"#.to_string()))),

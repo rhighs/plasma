@@ -3,6 +3,7 @@ pub struct TranscriptScroll {
     offset: usize,
     total: usize,
     max: usize,
+    held: Option<usize>,
 }
 
 impl TranscriptScroll {
@@ -28,10 +29,20 @@ impl TranscriptScroll {
 
     pub fn follow(&mut self) {
         self.offset = 0;
+        self.held = None;
     }
 
     pub fn jump_to(&mut self, row: usize) {
         self.offset = self.max.saturating_sub(row);
+    }
+
+    pub fn hold(&mut self, row: usize) {
+        self.jump_to(row);
+        self.held = Some(self.first_row());
+    }
+
+    pub fn held(&self) -> bool {
+        self.held == Some(self.first_row())
     }
 
     pub fn measure(&mut self, total: usize, rows: usize) {

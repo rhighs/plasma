@@ -344,6 +344,7 @@ struct Cached {
     folds: u64,
     highlighted: bool,
     lines: Vec<Line<'static>>,
+    newest_call: usize,
 }
 
 pub(crate) enum HistoryAnchor {
@@ -433,6 +434,10 @@ impl Renderer {
 
     pub fn expand_all(&self) -> bool {
         self.expand_all
+    }
+
+    pub fn folds(&self) -> u64 {
+        self.folds
     }
 
     pub fn wraps(&self) -> u64 {
@@ -615,6 +620,15 @@ impl Renderer {
         Some(row)
     }
 
+    pub(crate) fn newest_call(&self, items: &[Item<'_>]) -> Option<Range<usize>> {
+        let index = items.iter().rposition(|item| {
+            matches!(item, Item::Block(block) | Item::Spawner(block, _) if matches!(block.kind, BlockKind::ToolRun(_)))
+        })?;
+        let start = *self.offsets.get(index)?;
+        let cached = self.cache.get(items[index].id())?;
+        Some(start + cached.newest_call..start + cached.lines.len())
+    }
+
     pub fn span(&self, items: &[Item<'_>], id: &BlockId) -> Option<Range<usize>> {
         if self.offsets.len() == items.len() {
             let index = items.iter().position(|item| item.id() == id)?;
@@ -776,10 +790,11 @@ impl Renderer {
             }
             let needs_hl = item_has_fence(item);
             let inner = width.saturating_sub(GUTTER);
+            let mut newest_call = 0;
             let lines = match item {
                 Item::Block(block) | Item::Spawner(block, _) => match &block.kind {
                     BlockKind::ToolRun(run) => {
-                        if let Item::Spawner(_, ids) = item {
+                        let (lines, newest) = if let Item::Spawner(_, ids) = item {
                             let rest = ToolRunBlock {
                                 calls: run
                                     .calls
@@ -795,7 +810,9 @@ impl Renderer {
                             self.render_tool_run(&rest, now, inner)
                         } else {
                             self.render_tool_run(run, now, inner)
-                        }
+                        };
+                        newest_call = newest;
+                        lines
                     }
                     BlockKind::TaskNote { .. } => self.render_task_note(block, inner),
                     BlockKind::Injection { .. } => self.render_injection(block, inner),
@@ -813,6 +830,7 @@ impl Renderer {
                     folds,
                     highlighted: !needs_hl || visible,
                     lines,
+                    newest_call,
                 },
             );
         }
@@ -955,7 +973,7 @@ impl Renderer {
                         complete: settled,
                     };
                     let inner = width.saturating_sub(GUTTER);
-                    let tail_lines = indent(self.render_tool_run(&tail_run, now, inner), GUTTER);
+                    let tail_lines = indent(self.render_tool_run(&tail_run, now, inner).0, GUTTER);
                     let rendered = Rendered {
                         id: tail_id,
                         lines: tail_lines,
@@ -1273,7 +1291,7 @@ impl Renderer {
                 ),
                 INDENT,
             ),
-            BlockKind::ToolRun(run) => self.render_tool_run(run, now, width),
+            BlockKind::ToolRun(run) => self.render_tool_run(run, now, width).0,
             BlockKind::Notice { text } => indent(
                 wrap_text(
                     text,
@@ -1535,7 +1553,12 @@ impl Renderer {
             .collect()
     }
 
-    fn render_tool_run(&self, run: &ToolRunBlock, now: f64, width: u16) -> Vec<Line<'static>> {
+    fn render_tool_run(
+        &self,
+        run: &ToolRunBlock,
+        now: f64,
+        width: u16,
+    ) -> (Vec<Line<'static>>, usize) {
         let theme = self.theme;
         let open = self.expand_all;
         let kinds: Vec<&str> = run.calls.iter().map(|call| tool_kind(&call.name)).collect();
@@ -1543,7 +1566,7 @@ impl Renderer {
         let quiet = run.calls.iter().all(is_quiet);
         let grouped = self.compact && !run.calls.is_empty() && !run.calls.iter().any(is_user_shell);
         if grouped && !open {
-            return self.render_summary(run, now, width);
+            return (self.render_summary(run, now, width), 0);
         }
         if !open && !run.live && run.calls.len() > CALL_ROWS && homogeneous && quiet {
             let mut spans = vec![
@@ -1562,7 +1585,7 @@ impl Renderer {
                     theme.style(TextRole::Faint),
                 ));
             }
-            return vec![clip_line(Line::from(spans), width, theme)];
+            return (vec![clip_line(Line::from(spans), width, theme)], 0);
         }
         let shown = if open { run.calls.len() } else { CALL_ROWS };
         let mut lines = Vec::new();
@@ -1577,6 +1600,7 @@ impl Renderer {
         }
         let always_show = |call: &ToolCall| running(call) || !is_quiet(call);
         let mut prev_multiline = false;
+        let mut newest = 0;
         for (index, call) in run.calls.iter().enumerate() {
             if index >= shown && !always_show(call) {
                 continue;
@@ -1587,6 +1611,7 @@ impl Renderer {
             if !lines.is_empty() && !after_group_header && (prev_multiline || is_multiline) {
                 lines.push(Line::default());
             }
+            newest = lines.len();
             lines.extend(call_lines);
             prev_multiline = is_multiline;
         }
@@ -1606,7 +1631,7 @@ impl Renderer {
                 theme,
             ));
         }
-        lines
+        (lines, newest)
     }
 
     fn render_summary(&self, run: &ToolRunBlock, now: f64, width: u16) -> Vec<Line<'static>> {
@@ -1614,6 +1639,24 @@ impl Renderer {
         let mut lines: Vec<Line<'static>> =
             summary_line(run, false, width, theme).into_iter().collect();
         let has_summary = !lines.is_empty();
+        let mut failed = run.calls.iter().filter(|c| !running(c) && is_failed(c));
+        lines.extend(
+            failed
+                .by_ref()
+                .take(FAILED_ROWS)
+                .map(|call| failed_row(call, width, theme)),
+        );
+        let more = failed.count();
+        if more > 0 {
+            lines.push(clip_line(
+                Line::from(Span::styled(
+                    format!("{}+{more} more", " ".repeat(usize::from(HANG))),
+                    theme.style(TextRole::Faint),
+                )),
+                width,
+                theme,
+            ));
+        }
         for call in run.calls.iter().filter(|c| running(c)) {
             lines.extend(self.render_call(call, self.expand_all, now, width, has_summary));
         }
@@ -1815,6 +1858,7 @@ const INDENT: u16 = 2;
 
 const CALL_LINES: usize = 3;
 const CALL_ROWS: usize = 5;
+const FAILED_ROWS: usize = 3;
 const OUTPUT_LINES: usize = 3;
 const DIFF_LINES: usize = 8;
 const EXPANDED_LINES: usize = 200;
@@ -2378,16 +2422,7 @@ fn exit_code(output: &str) -> (&str, Option<&str>) {
 fn shows_output(name: &str) -> bool {
     !matches!(
         name,
-        "read"
-            | "write"
-            | "edit"
-            | "patch"
-            | "agent"
-            | "subagent"
-            | "task"
-            | "question"
-            | "skill"
-            | "todo"
+        "read" | "write" | "edit" | "agent" | "question" | "skill" | "todo"
     )
 }
 
@@ -2413,9 +2448,8 @@ fn tool_label(name: &str, theme: Theme) -> String {
     }
     match name {
         "bash" | "shell" => "shell".to_string(),
-        "webfetch" | "web_fetch" | "fetch" => "fetch".to_string(),
-        "websearch" | "web_search" => "web search".to_string(),
-        "agent" | "subagent" | "task" => "agent".to_string(),
+        "web_fetch" => "fetch".to_string(),
+        "web_search" => "web search".to_string(),
         "question" => "asked".to_string(),
         other => other.to_string(),
     }
@@ -2424,12 +2458,10 @@ fn tool_label(name: &str, theme: Theme) -> String {
 fn tool_kind(name: &str) -> &str {
     match name {
         "read" => "read",
-        "write" | "edit" | "patch" => "write",
-        "grep" | "glob" | "search" | "websearch" | "web_search" => "search",
+        "write" | "edit" => "write",
+        "grep" | "glob" | "web_search" => "search",
         "bash" | "shell" => "command",
-        "webfetch" | "web_fetch" | "fetch" => "fetch",
-        "agent" | "subagent" | "task" => "agent",
-        "list" => "list",
+        "web_fetch" => "fetch",
         other => other,
     }
 }
@@ -2637,6 +2669,76 @@ fn summary_line(run: &ToolRunBlock, open: bool, width: u16, theme: Theme) -> Opt
     }
     clipped.spans.push(chevron);
     Some(clip_line(clipped, width, theme))
+}
+
+fn shown_line<'a>(lines: impl Iterator<Item = &'a str>) -> Option<String> {
+    lines
+        .map(|line| scrub(&clean_line(line)))
+        .find(|line| !line.is_empty())
+}
+
+fn error_line(text: &str) -> Option<String> {
+    let text = exit_code(text).0;
+    let named = |line: &&str| {
+        line.as_bytes()
+            .windows(5)
+            .any(|word| word.eq_ignore_ascii_case(b"error"))
+    };
+    shown_line(text.lines().filter(named)).or_else(|| shown_line(text.lines()))
+}
+
+fn failed_row(call: &ToolCall, width: u16, theme: Theme) -> Line<'static> {
+    let label = clean_line(&tool_label(&call.name, theme));
+    let what = match call
+        .detail
+        .as_deref()
+        .and_then(|text| shown_line(text.lines()))
+    {
+        Some(text)
+            if is_shell(&call.name)
+                && !plasma_tui_core::transcript::is_shell_wait_detail(&text) =>
+        {
+            format!("$ {text}")
+        }
+        Some(text) => format!("{label} {}", theme.chrome_text(&text)),
+        None => label,
+    };
+    let facts = fact_tags(call)
+        .into_iter()
+        .filter(|(_, role)| *role == TextRole::Failed)
+        .map(|(tag, _)| tag);
+    let tags: String = call_exit(call)
+        .map(|code| format!("exit {}", clean_line(&code)))
+        .into_iter()
+        .chain(facts)
+        .map(|tag| format!("  {tag}"))
+        .collect();
+    let error = [&call.error, &call.output]
+        .into_iter()
+        .flatten()
+        .find_map(|text| error_line(text))
+        .map_or_else(String::new, |line| format!("  {line}"));
+    let room =
+        usize::from(width.saturating_sub(HANG)).saturating_sub(crate::layout::measure(&tags));
+    let keep = room
+        .saturating_sub(crate::layout::measure(&error))
+        .max(room / 3);
+    clip_line(
+        Line::from(vec![
+            Span::styled(
+                format!("  {} ", theme.elbow()),
+                theme.style(TextRole::Faint),
+            ),
+            Span::styled(
+                crate::layout::fit_end(&what, keep, theme.overflow()),
+                theme.style(TextRole::Dim),
+            ),
+            Span::styled(tags, theme.style(TextRole::Failed)),
+            Span::styled(error, theme.style(TextRole::Dim)),
+        ]),
+        width,
+        theme,
+    )
 }
 
 fn did_text(calls: &[&ToolCall]) -> String {

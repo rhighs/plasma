@@ -3,7 +3,7 @@ mod common;
 use common as fixture;
 use plasma_protocol::{SessionMessage, TaskStatus};
 use plasma_tui::layout;
-use plasma_tui::runtime::{Screen, fullscreen_tail, render_screen, toggle_expand_all};
+use plasma_tui::runtime::{Screen, fullscreen_tail, output_grew, render_screen, toggle_expand_all};
 use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
 use plasma_tui::transcript::Renderer;
 use plasma_tui_core::{AppState, Msg, Overlay, update};
@@ -668,6 +668,110 @@ fn expand_all_toggles_drawn_call_output_and_keeps_scroll_valid() -> Test {
         "{closed:?}"
     );
     Ok(())
+}
+
+fn failed_calls(outputs: &[usize]) -> AppState {
+    let mut state = fixture::ready();
+    let messages = outputs
+        .iter()
+        .enumerate()
+        .flat_map(|(n, lines)| {
+            let at = 1_000.0 + n as f64 * 10.0;
+            let output = (1..=*lines)
+                .map(|line| format!("call {n} line {line}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            [
+                fixture::user(&format!("msg_u{n}"), &format!("question {n}"), at),
+                fixture::assistant(
+                    &format!("msg_a{n}"),
+                    at + 1.0,
+                    at + 3.0,
+                    vec![
+                        fixture::tool_with_facts(
+                            &format!("call_{n}"),
+                            "shell",
+                            json!({ "command": format!("make step{n}") }),
+                            false,
+                            &format!("{output}\nExit code: 3"),
+                            json!({ "exit": 3 }),
+                        ),
+                        fixture::text("Done."),
+                    ],
+                ),
+            ]
+        })
+        .collect();
+    fixture::load(&mut state, messages);
+    state
+}
+
+#[test]
+fn expanding_at_the_bottom_shows_the_newest_call_and_folding_returns_to_the_bottom() {
+    for (outputs, follows) in [([3, 3, 3, 3], true), ([3, 3, 3, 40], false)] {
+        let mut state = failed_calls(&outputs);
+        let mut renderer = Renderer::new(theme());
+        renderer.set_compact(true);
+        let draw = |renderer: &mut Renderer, state: &mut AppState, width: u16| {
+            let tail = fullscreen_tail(renderer, state, 5_000.0, width, 18);
+            tail.lines.iter().map(text).collect::<Vec<_>>()
+        };
+        let folded = draw(&mut renderer, &mut state, 90);
+
+        toggle_expand_all(&mut renderer, &mut state, 5_000.0, 90, 18);
+        let open = draw(&mut renderer, &mut state, 90);
+        let header = open.iter().position(|row| row.contains("$ make step3"));
+        assert!(header.is_some(), "{open:#?}");
+        assert!(
+            open.iter().any(|row| row.contains("call 3 line 3")),
+            "{open:#?}"
+        );
+        assert_eq!(state.scroll.following(), follows);
+        assert!(follows || header == Some(0), "{open:#?}");
+
+        draw(&mut renderer, &mut state, 60);
+        toggle_expand_all(&mut renderer, &mut state, 5_000.0, 60, 18);
+        assert!(state.scroll.following());
+        assert_eq!(draw(&mut renderer, &mut state, 90), folded);
+    }
+}
+
+#[test]
+fn expanding_while_the_newest_call_is_off_screen_stays_at_the_bottom() {
+    let mut state = fixture::ready();
+    let mut messages = vec![fixture::assistant(
+        "msg_call",
+        900.0,
+        950.0,
+        vec![fixture::tool_with_facts(
+            "call_x",
+            "shell",
+            json!({ "command": "make check" }),
+            false,
+            "one\ntwo\nthree\nExit code: 3",
+            json!({ "exit": 3 }),
+        )],
+    )];
+    messages.extend(conversation(12));
+    fixture::load(&mut state, messages);
+    let mut renderer = Renderer::new(theme());
+    renderer.set_compact(true);
+    let folded = view(&mut renderer, &mut state);
+    toggle_expand_all(&mut renderer, &mut state, 5_000.0, WIDTH, ROWS);
+    assert_eq!(view(&mut renderer, &mut state), folded);
+    assert!(state.scroll.following());
+}
+
+#[test]
+fn only_growth_at_the_same_width_and_fold_state_is_new_output() {
+    let mut renderer = Renderer::new(theme());
+    let folded = renderer.folds();
+    renderer.set_expand_all(true);
+    let open = renderer.folds();
+    assert!(!output_grew((90, folded, 20), (90, open, 40)));
+    assert!(!output_grew((90, open, 20), (60, open, 40)));
+    assert!(!output_grew((90, open, 40), (90, open, 40)));
+    assert!(output_grew((90, open, 40), (90, open, 41)));
 }
 
 #[test]

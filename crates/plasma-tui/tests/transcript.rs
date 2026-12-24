@@ -2623,11 +2623,14 @@ fn compact_calls_keep_errors_and_exit_codes_readable_at_narrow_width() -> Test {
         (None, "document not found"),
     ]) {
         let collapsed = renderer.render_item(transcript::Item::Block(block), 5_000.0, 32);
-        assert_eq!(collapsed.len(), 1, "compact failure summary: {collapsed:?}");
+        assert_eq!(collapsed.len(), 2, "compact failure summary: {collapsed:?}");
         assert!(
             line_text(&collapsed[0]).contains("1 failed"),
             "{collapsed:?}"
         );
+        let row = line_text(&collapsed[1]);
+        assert!(tag.is_none_or(|tag| row.contains(tag)), "{row:?}");
+        assert!(row.contains(&error[..5]), "{row:?}");
 
         let mut full = Renderer::new(theme());
         full.set_compact(false);
@@ -3715,14 +3718,12 @@ fn compact_mode_collapses_all_settled_non_diff_model_tools_to_one_row() -> Test 
         ("mcp__tracker__issue_get", json!({"id": "42"})),
         ("grep", json!({"pattern": "render_call_rows"})),
         ("glob", json!({"pattern": "crates/**/*.rs"})),
-        ("list", json!({"path": "crates/plasma-tui"})),
         (
             "read",
             json!({"path": "crates/plasma-tui/src/transcript.rs"}),
         ),
         ("web_search", json!({"query": "ratatui buffer lines"})),
         ("web_fetch", json!({"url": "https://example.com/docs"})),
-        ("fetch", json!({"url": "https://example.com/spec"})),
     ];
 
     for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
