@@ -1,9 +1,10 @@
 mod common;
 
 use common as fixture;
+use common::request_zone;
 use plasma_protocol::FormInfo;
 use plasma_tui::layout::{self, SegmentKind, StatusInput};
-use plasma_tui::overlays::{OVERLAY_ROWS, request_zone, view};
+use plasma_tui::overlays::{OVERLAY_ROWS, view};
 use plasma_tui::runtime::{key_context, request_head};
 use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
 use plasma_tui_core::{Msg, Overlay, update};

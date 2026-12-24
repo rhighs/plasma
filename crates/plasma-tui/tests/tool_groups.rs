@@ -378,7 +378,7 @@ fn inline_groups_multi_step_search_fetch_read_into_one_summary_row() -> Result<(
     let mut renderer = Renderer::new(Theme::new(ColorTier::Mono, GlyphTier::Blocks));
     renderer.set_compact(true);
     let blocks = state.blocks();
-    let plan = renderer.plan_inline(&blocks, &[], false, 5_000.0, 100, 10);
+    let plan = renderer.plan_inline_with_keep(&blocks, &[], false, 5_000.0, 100, 10, 10);
     assert_eq!(plan.commit.len(), 1);
     assert_eq!(plan.tail.len(), 1);
     let tail = plan.tail[0]

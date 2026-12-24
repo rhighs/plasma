@@ -481,16 +481,6 @@ impl Governor {
         )
     }
 
-    pub fn with_capacity_and_probe(
-        env: Environment,
-        cfg: ResourceConfig,
-        cap: MachineCapacity,
-        runner: Option<Runner>,
-        probe: PressureProbe,
-    ) -> Self {
-        Self::with_capacities_and_probe(env, cfg, cap, cap, runner, probe)
-    }
-
     pub fn with_capacities_and_probe(
         env: Environment,
         cfg: ResourceConfig,
@@ -1402,9 +1392,10 @@ mod tests {
         cap: MachineCapacity,
         mem_pct: Arc<AtomicU8>,
     ) -> Governor {
-        Governor::with_capacity_and_probe(
+        Governor::with_capacities_and_probe(
             env,
             cfg,
+            cap,
             cap,
             None,
             Arc::new(move || {
@@ -1660,16 +1651,18 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let started = Arc::new(Notify::new());
         let started_tx = Arc::clone(&started);
-        let gov = Governor::with_capacity_and_probe(
+        let cap = MachineCapacity {
+            total_mem_bytes: 16 * GIB,
+            total_cpus: 8,
+        };
+        let gov = Governor::with_capacities_and_probe(
             Environment::Host,
             ResourceConfig {
                 enabled: true,
                 ..ResourceConfig::default()
             },
-            MachineCapacity {
-                total_mem_bytes: 16 * GIB,
-                total_cpus: 8,
-            },
+            cap,
+            cap,
             None,
             Arc::new(move || {
                 let s = Arc::clone(&started_tx);

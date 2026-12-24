@@ -26,8 +26,8 @@ fn welcome_shows_morphing_orb_and_persists_once_messages_arrive() {
     ] {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
             let theme = Theme::new(color, glyph);
-            let frame_a = home::welcome_lines(&state, "0.2.0", 0.0, 90, theme);
-            let frame_b = home::welcome_lines(&state, "0.2.0", 1_200.0, 90, theme);
+            let frame_a = home::welcome_lines_in(&state, "0.2.0", 0.0, 90, u16::MAX, theme);
+            let frame_b = home::welcome_lines_in(&state, "0.2.0", 1_200.0, 90, u16::MAX, theme);
             let rows = plain(&frame_a);
             assert_eq!(rows.len(), plasma_tui::orb::ORB_HEIGHT, "{rows:?}");
             let joined = rows.join("\n");

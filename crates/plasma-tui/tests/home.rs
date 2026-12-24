@@ -131,7 +131,14 @@ fn busy() -> Result<AppState, Box<dyn Error>> {
 fn screen(state: &AppState, width: u16, height: u16, theme: Theme) -> Screen {
     let prompt = prompt_lines(state, width.saturating_sub(layout::COMPOSER_INSET), theme);
     let area = Rect::new(0, 0, width, height);
-    let view = layout::viewport_layout(area, u16::try_from(prompt.len()).unwrap_or(1), 0, false, 0);
+    let view = layout::viewport_with_pending(
+        area,
+        u16::try_from(prompt.len()).unwrap_or(1),
+        0,
+        false,
+        0,
+        0,
+    );
     Screen {
         tail: home::lines(state, VERSION, width, view.tail.height, theme),
         rule: Some(layout::rule_line(width, theme)),
@@ -480,7 +487,8 @@ fn home_and_welcome_align_to_gutter_across_narrow_and_wide_widths() -> Test {
         welcome_state.location.branch = Some("main".to_string());
 
         for width in [40u16, 160u16] {
-            let welcome = home::welcome_lines(&welcome_state, VERSION, 0.0, width, theme);
+            let welcome =
+                home::welcome_lines_in(&welcome_state, VERSION, 0.0, width, u16::MAX, theme);
             let expected_rows = if width == 40 {
                 4
             } else {
@@ -593,7 +601,8 @@ fn home_and_welcome_stay_bounded_at_narrow_widths_and_strip_raw_tabs() -> Test {
         );
 
         for width in [10u16, 18u16, 30u16, 39u16] {
-            let welcome = home::welcome_lines(&welcome_state, "0.2\t0", 0.0, width, theme);
+            let welcome =
+                home::welcome_lines_in(&welcome_state, "0.2\t0", 0.0, width, u16::MAX, theme);
             for line in &welcome {
                 let s = text(line);
                 assert!(
@@ -677,7 +686,8 @@ fn narrow_welcome_and_home_handle_wide_unicode_and_height_one() -> Test {
         );
 
         for width in 10u16..=15 {
-            let welcome = home::welcome_lines(&welcome_state, "0.2.0", 0.0, width, theme);
+            let welcome =
+                home::welcome_lines_in(&welcome_state, "0.2.0", 0.0, width, u16::MAX, theme);
             for line in &welcome {
                 let s = text(line);
                 assert!(
@@ -720,7 +730,7 @@ fn welcome_retains_truncated_long_cjk_directory_at_80x24() -> Test {
             }))?)),
         );
 
-        let before_load = home::welcome_lines(&state, "0.2.0", 1000.0, 80, theme);
+        let before_load = home::welcome_lines_in(&state, "0.2.0", 1000.0, 80, u16::MAX, theme);
         assert!(
             !text(&before_load[2]).contains("no model selected"),
             "warning must be gated on footer.no_model: {:?}",
@@ -728,7 +738,7 @@ fn welcome_retains_truncated_long_cjk_directory_at_80x24() -> Test {
         );
 
         state.catalog.models.loaded = true;
-        let welcome = home::welcome_lines(&state, "0.2.0", 1000.0, 80, theme);
+        let welcome = home::welcome_lines_in(&state, "0.2.0", 1000.0, 80, u16::MAX, theme);
         let rows: Vec<String> = welcome.iter().map(text).collect();
         for row in &rows {
             assert!(

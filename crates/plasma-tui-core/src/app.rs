@@ -251,7 +251,6 @@ pub struct Requests {
     forms: Vec<FormInfo>,
     inputs: BTreeMap<String, FormInput>,
     open: Option<String>,
-    scroll: usize,
 }
 
 fn meta<'a>(form: &'a FormInfo, key: &str) -> Option<&'a serde_json::Value> {
@@ -330,24 +329,6 @@ impl Requests {
             .iter()
             .map(|form| form.session_id.as_str())
             .collect()
-    }
-
-    pub fn scroll(&self) -> usize {
-        self.scroll
-    }
-
-    pub fn scroll_by(&mut self, delta: isize, total_rows: usize) {
-        let max = total_rows.saturating_sub(1);
-        let next = if delta < 0 {
-            self.scroll.saturating_sub(delta.unsigned_abs())
-        } else {
-            self.scroll.saturating_add(delta.unsigned_abs())
-        };
-        self.scroll = next.min(max);
-    }
-
-    pub fn reset_scroll(&mut self) {
-        self.scroll = 0;
     }
 
     pub fn queue_form(&mut self, form: FormInfo) {
@@ -1066,7 +1047,6 @@ pub struct AppState {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Creating {
-    pub intent: plasma_protocol::InputIntent,
     pub since: f64,
     pub draft: crate::composer::Snapshot,
 }
@@ -1503,7 +1483,8 @@ impl AppState {
             .iter()
             .map(|entry| {
                 let receipt = self.input_receipts.get(&entry.prompt_id);
-                let intent = receipt.map_or(entry.intent, crate::prompt::intent);
+                let intent =
+                    receipt.map_or(plasma_protocol::InputIntent::Steer, crate::prompt::intent);
                 let phase = phase(receipt, intent, entry.submission);
                 let created = self
                     .queued

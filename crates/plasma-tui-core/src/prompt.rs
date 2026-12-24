@@ -78,7 +78,6 @@ pub struct OutboxEntry {
     pub files: Vec<crate::AttachedFile>,
     pub generation: u64,
     pub created: f64,
-    pub intent: InputIntent,
     pub submission: PromptSubmission,
     pub direct: bool,
 }
@@ -116,7 +115,6 @@ impl Outbox {
             files,
             generation,
             created: 0.0,
-            intent: InputIntent::Steer,
             submission: PromptSubmission::Sending,
             direct: false,
         };

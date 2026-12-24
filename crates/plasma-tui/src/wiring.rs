@@ -135,7 +135,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             }
         }
         Effect::AdmitPrompt {
-            intent,
             client_id,
             prompt_id,
             session_id,
@@ -157,7 +156,7 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 files,
                 text,
                 id: Some(prompt_id),
-                delivery: Some(intent),
+                delivery: Some(plasma_protocol::InputIntent::Steer),
             };
             match client.prompt(&session_id, &request).await {
                 Ok(item)

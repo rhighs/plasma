@@ -16,7 +16,7 @@ fn event(id: impl Into<String>, kind: &str, data: Value) -> NewEvent {
 }
 
 fn rewrite_created(dir: &Path, mut map: impl FnMut(&Event) -> i64) -> Test {
-    let path = plasma_store::aggregate_path(dir, "s");
+    let path = dir.join("store/sessions/s.jsonl");
     let text = std::fs::read_to_string(&path)?;
     let mut out = String::new();
     for line in text.lines() {

@@ -41,7 +41,7 @@ struct Progress {
 }
 
 impl Progress {
-    fn event(&self, call: &str) -> Out {
+    fn event(&self, call: &str) -> Event {
         let mut meta = serde_json::Map::new();
         meta.insert("output".into(), json!(self.out));
         if let Some(q) = self.queued {
@@ -56,26 +56,18 @@ impl Progress {
             "id": call,
             "metadata": Value::Object(meta),
         });
-        Out {
-            seq: None,
-            event: envelope(&unique("live"), "session.tool.progress", now(), data, None),
-        }
+        envelope(&unique("live"), "session.tool.progress", now(), data, None)
     }
 }
 
 static LIVE: AtomicU64 = AtomicU64::new(0);
-
-pub struct Out {
-    pub seq: Option<i64>,
-    pub event: Event,
-}
 
 impl Translator {
     pub fn with_input(
         &mut self,
         reader: &plasma_store::Reader,
         e: &StoredEvent,
-    ) -> plasma_store::Result<Vec<Out>> {
+    ) -> plasma_store::Result<Vec<Event>> {
         let mut ordinal = e.data.pointer("/data/ordinal").and_then(Value::as_u64);
         if e.kind == kind::MESSAGE_PART_UPDATED
             && e.data["kind"] == "reasoning"
@@ -95,24 +87,18 @@ impl Translator {
         ) && let Some(rid) = e.data["request_id"].as_str()
             && let Some(receipt) = reader.input_at(&e.aggregate_id, rid, e.stream_seq)?.val
         {
-            for frame in &mut out {
-                frame.seq = None;
-            }
-            out.push(Out {
-                seq: Some(e.stream_seq),
-                event: envelope(
-                    &format!("{}:input", e.id),
-                    "session.input.updated",
-                    e.created,
-                    receipt,
-                    None,
-                ),
-            });
+            out.push(envelope(
+                &format!("{}:input", e.id),
+                "session.input.updated",
+                e.created,
+                receipt,
+                None,
+            ));
         }
         Ok(out)
     }
 
-    pub fn signal(&mut self, s: &Signal) -> Vec<Out> {
+    pub fn signal(&mut self, s: &Signal) -> Vec<Event> {
         match s {
             Signal::Durable(e) => self.durable(e),
             Signal::Live {
@@ -124,11 +110,11 @@ impl Translator {
         }
     }
 
-    pub fn durable(&mut self, e: &StoredEvent) -> Vec<Out> {
+    pub fn durable(&mut self, e: &StoredEvent) -> Vec<Event> {
         self.durable_with_ordinal(e, e.data.pointer("/data/ordinal").and_then(Value::as_u64))
     }
 
-    fn durable_with_ordinal(&mut self, e: &StoredEvent, ordinal: Option<u64>) -> Vec<Out> {
+    fn durable_with_ordinal(&mut self, e: &StoredEvent, ordinal: Option<u64>) -> Vec<Event> {
         let sid = e.aggregate_id.as_str();
         let d = &e.data;
         let mid = d.get("message_id").and_then(Value::as_str).unwrap_or("");
@@ -339,13 +325,9 @@ impl Translator {
             )],
             _ => Vec::new(),
         };
-        let n = out.len();
         out.into_iter()
             .enumerate()
-            .map(|(i, (t, data))| Out {
-                seq: (i + 1 == n).then_some(e.stream_seq),
-                event: envelope(&format!("{}:{i}", e.id), t, e.created, data, Some(e)),
-            })
+            .map(|(i, (t, data))| envelope(&format!("{}:{i}", e.id), t, e.created, data, Some(e)))
             .collect()
     }
 
@@ -450,15 +432,12 @@ impl Translator {
         }
     }
 
-    fn live(&mut self, sid: &str, k: &str, d: &Value) -> Vec<Out> {
+    fn live(&mut self, sid: &str, k: &str, d: &Value) -> Vec<Event> {
         if matches!(
             k,
             crate::ACTIVITY | kind::RESOURCES_UPDATED | kind::MCP_CHANGED
         ) {
-            return vec![Out {
-                seq: None,
-                event: envelope(&unique("live"), k, now(), d.clone(), None),
-            }];
+            return vec![envelope(&unique("live"), k, now(), d.clone(), None)];
         }
         if k == kind::MCP_FAILED {
             let data = json!({
@@ -466,10 +445,13 @@ impl Translator {
                 "server": d.get("server"),
                 "error": d.get("error"),
             });
-            return vec![Out {
-                seq: None,
-                event: envelope(&unique("live"), "session.mcp.failed", now(), data, None),
-            }];
+            return vec![envelope(
+                &unique("live"),
+                "session.mcp.failed",
+                now(),
+                data,
+                None,
+            )];
         }
         if k != kind::PART_DELTA {
             return Vec::new();
@@ -567,10 +549,7 @@ impl Translator {
             }
         }
         out.into_iter()
-            .map(|(t, data)| Out {
-                seq: None,
-                event: envelope(&unique("live"), t, now(), data, None),
-            })
+            .map(|(t, data)| envelope(&unique("live"), t, now(), data, None))
             .collect()
     }
 
@@ -582,7 +561,7 @@ impl Translator {
             .min()
     }
 
-    pub fn flush(&mut self, at: Instant) -> Vec<Out> {
+    pub fn flush(&mut self, at: Instant) -> Vec<Event> {
         let mut out = Vec::new();
         for (call, p) in &mut self.output {
             if p.held && p.sent.is_none_or(|t| at >= t + PROGRESS_EVERY) {
@@ -645,22 +624,14 @@ pub fn now() -> i64 {
     crate::now()
 }
 
-type Delivery = (Event, Option<i64>);
-
-pub(crate) async fn subscribe(
-    app: Arc<App>,
-    after: Option<i64>,
-) -> plasma_protocol::Result<mpsc::Receiver<Delivery>> {
+pub(crate) async fn subscribe(app: Arc<App>) -> plasma_protocol::Result<mpsc::Receiver<Event>> {
     let rx = app.k.subscribe();
-    let last = match after {
-        Some(cursor) => cursor,
-        None => app.blocking(|r| Ok(r.head()?)).await?,
-    };
+    let last = app.blocking(|r| Ok(r.head()?)).await?;
     let (tx, out) = mpsc::channel(256);
     tokio::spawn(async move {
         tokio::select! {
             () = tx.closed() => {}
-            () = follow(&app, rx, &tx, last, after.is_some()) => {}
+            () = follow(&app, rx, &tx, last) => {}
         }
     });
     Ok(out)
@@ -669,9 +640,8 @@ pub(crate) async fn subscribe(
 async fn follow(
     app: &App,
     mut rx: broadcast::Receiver<Signal>,
-    tx: &mpsc::Sender<Delivery>,
+    tx: &mpsc::Sender<Event>,
     last: i64,
-    replay: bool,
 ) {
     let mut stream = Stream {
         last,
@@ -679,10 +649,7 @@ async fn follow(
         ..Stream::default()
     };
     let connected = envelope("connected", "kernel.ready", 0, json!({}), None);
-    if tx.send((connected, None)).await.is_err() {
-        return;
-    }
-    if replay && !stream.catch_up(app, tx).await {
+    if tx.send(connected).await.is_err() {
         return;
     }
     loop {
@@ -733,26 +700,23 @@ async fn follow(
     }
 }
 
-async fn send(tx: &mpsc::Sender<Delivery>, events: impl IntoIterator<Item = Out>) -> bool {
-    for out in events {
-        if tx.send((out.event, out.seq)).await.is_err() {
+async fn send(tx: &mpsc::Sender<Event>, events: impl IntoIterator<Item = Event>) -> bool {
+    for event in events {
+        if tx.send(event).await.is_err() {
             return false;
         }
     }
     true
 }
 
-fn reset(floor: i64, head: i64) -> Out {
-    Out {
-        seq: Some(head),
-        event: envelope(
-            &unique("reset"),
-            "stream.reset",
-            now(),
-            json!({ "floor": floor, "head": head }),
-            None,
-        ),
-    }
+fn reset(floor: i64, head: i64) -> Event {
+    envelope(
+        &unique("reset"),
+        "stream.reset",
+        now(),
+        json!({ "floor": floor, "head": head }),
+        None,
+    )
 }
 
 #[derive(Default)]
@@ -780,7 +744,7 @@ impl Stream {
         Some(out)
     }
 
-    async fn catch_up(&mut self, app: &App, tx: &mpsc::Sender<Delivery>) -> bool {
+    async fn catch_up(&mut self, app: &App, tx: &mpsc::Sender<Event>) -> bool {
         loop {
             let Some((out, more)) = self.read(app, Self::pull).await else {
                 return false;
@@ -795,7 +759,7 @@ impl Stream {
         }
     }
 
-    fn pull(&mut self, r: &Reader) -> (Vec<Out>, bool) {
+    fn pull(&mut self, r: &Reader) -> (Vec<Event>, bool) {
         let events = match r.events_after(self.last, BACKLOG_PAGE) {
             Ok(Tail::Events(events)) => events,
             Ok(Tail::Reset { floor, head }) => {

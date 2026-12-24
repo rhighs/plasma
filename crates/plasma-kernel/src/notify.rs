@@ -583,19 +583,6 @@ impl Kernel {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
-
-    #[cfg(test)]
-    pub(crate) fn pending_attempts(&self, sid: &str) -> Vec<(String, u32)> {
-        self.notes()
-            .get(sid)
-            .map(|e| {
-                e.pending
-                    .iter()
-                    .map(|n| (n.id.clone(), n.attempt))
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
 }
 
 pub(crate) fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
@@ -911,7 +898,7 @@ mod tests {
         let first = taken.find("t_flushed").ok_or("missing flushed note")?;
         let second = taken.find("t_pending").ok_or("missing pending note")?;
         assert!(first < second, "{taken}");
-        assert!(k.pending_attempts(&sid).is_empty());
+        assert!(k.notes().get(&sid).is_none_or(|e| e.pending.is_empty()));
         let remaining: Vec<Option<String>> = k
             .runs()
             .get(&sid)
@@ -937,7 +924,17 @@ mod tests {
         push(&k, &sid, note("t_pending_2"));
         k.shutdown().await;
         assert!(matches!(k.take_notes(&sid).await, Err(Error::Stopped)));
-        assert_eq!(k.pending_attempts(&sid), vec![("t_pending_2".into(), 1)]);
+        let pending: Vec<(String, u32)> = k
+            .notes()
+            .get(&sid)
+            .map(|e| {
+                e.pending
+                    .iter()
+                    .map(|n| (n.id.clone(), n.attempt))
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert_eq!(pending, vec![("t_pending_2".into(), 1)]);
         assert!(
             k.runs()
                 .get(&sid)

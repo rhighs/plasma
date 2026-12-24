@@ -254,11 +254,12 @@ fn completion_popup_stays_above_composer_at_short_mobile_and_inline_heights() ->
         for (width, height) in [(36u16, 6u16), (40, 8), (48, 8), (80, 8), (32, 10), (40, 12)] {
             let prompt =
                 composer::prompt_lines(&state, width.saturating_sub(layout::COMPOSER_INSET), theme);
-            let view = layout::viewport_layout(
+            let view = layout::viewport_with_pending(
                 Rect::new(0, 0, width, height),
                 u16::try_from(prompt.len())?,
                 0,
                 false,
+                0,
                 0,
             );
             let popup_lines =
@@ -368,7 +369,7 @@ fn overlays_keep_keys_values_and_state_badges_usable_at_mobile_widths_and_short_
                 Overlay::Goal,
             ] {
                 for inner in [28u16, 32, 36, 44] {
-                    let foot = overlays::footer_for_width(kind, inner, theme);
+                    let foot = overlays::footer_for_width_scrollable(kind, false, inner, theme);
                     let s = line_text(&foot);
                     assert!(
                         measured(&foot) <= usize::from(inner),
@@ -637,7 +638,11 @@ fn welcome_banner_adapts_to_short_heights_without_slicing_orb() {
 fn termux_skips_kitty_keyboard_probe_locally_but_allows_ssh_clients() {
     let check = |pairs: &[(&str, &str)]| {
         let map: HashMap<&str, &str> = pairs.iter().copied().collect();
-        terminal::should_probe_keyboard(&|key| map.get(key).map(|value| (*value).to_string()))
+        terminal::should_probe_keyboard_with(
+            &|key| map.get(key).map(|value| (*value).to_string()),
+            || "",
+            false,
+        )
     };
 
     assert!(!check(&[

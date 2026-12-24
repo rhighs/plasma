@@ -250,7 +250,6 @@ pub enum Effect {
     AdmitPrompt {
         client_id: String,
         prompt_id: String,
-        intent: plasma_protocol::InputIntent,
         session_id: String,
         text: String,
         files: Vec<AttachedFile>,

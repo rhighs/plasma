@@ -56,14 +56,12 @@ fn idle_prompt_skips_the_pending_stack() -> Test {
 }
 
 #[test]
-fn acceptance_and_assignment_are_not_consumption_and_intent_is_snapshotted() -> Test {
+fn acceptance_and_assignment_are_not_consumption() -> Test {
     let mut state = busy()?;
-    assert_eq!(state.composer.delivery(), InputIntent::Steer);
     let effects = submitted(&mut state, "first prompt");
     let [
         Effect::AdmitPrompt {
             prompt_id,
-            intent,
             client_id,
             ..
         },
@@ -71,7 +69,6 @@ fn acceptance_and_assignment_are_not_consumption_and_intent_is_snapshotted() -> 
     else {
         return Err("missing admission effect".into());
     };
-    assert_eq!(*intent, InputIntent::Steer);
     assert_eq!(state.pending_prompts()[0].phase, PendingPhase::Submitting);
     let item = serde_json::from_value(serde_json::json!({
         "id": prompt_id, "sessionID": "ses_1", "type": "user", "payload": {"text": "first prompt"}, "delivery": "steer",
@@ -85,17 +82,8 @@ fn acceptance_and_assignment_are_not_consumption_and_intent_is_snapshotted() -> 
         },
     );
     assert!(state.blocks().is_empty());
-    state.composer.set_delivery(InputIntent::Queue);
-    assert_eq!(state.composer.delivery(), InputIntent::Queue);
-    assert_eq!(state.pending_prompts()[0].intent, InputIntent::Steer);
-    let queued = submitted(&mut state, "later prompt");
-    assert!(matches!(
-        queued.as_slice(),
-        [Effect::AdmitPrompt {
-            intent: InputIntent::Queue,
-            ..
-        }]
-    ));
+    assert_eq!(state.pending_prompts()[0].phase, PendingPhase::Steer);
+    submitted(&mut state, "later prompt");
     send_receipt(&mut state, &receipt(prompt_id, InputState::Delivered, 2));
     assert_eq!(state.pending_prompts()[0].label, "preparing");
     let consumed = receipt(prompt_id, InputState::Consumed, 3);
@@ -363,7 +351,6 @@ fn remote_rejection_demotes_existing_history_and_survives_refresh() -> Test {
 #[test]
 fn queue_order_merges_remote_and_local_chronologically_not_by_id() -> Test {
     let mut state = busy()?;
-    state.composer.set_delivery(InputIntent::Queue);
     send_json(
         &mut state,
         "remote_first",

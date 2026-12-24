@@ -57,7 +57,6 @@ pub(super) fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
             return Vec::new();
         }
         state.creating = Some(Creating {
-            intent: state.composer.delivery(),
             since: state.connection.now(),
             draft: state.composer.snapshot(),
         });
@@ -116,7 +115,6 @@ pub(super) fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
     vec![Effect::AdmitPrompt {
         client_id: submitted.client_id,
         prompt_id: submitted.prompt_id,
-        intent: submitted.intent,
         session_id,
         text: submitted.text,
         files: submitted.files,
@@ -220,12 +218,7 @@ pub(super) fn session_created(
     text: String,
 ) -> Vec<Effect> {
     state.sessions.insert(info);
-    let Creating {
-        intent,
-        since,
-        draft,
-    } = state.creating.take().unwrap_or_else(|| Creating {
-        intent: state.composer.delivery(),
+    let Creating { since, draft } = state.creating.take().unwrap_or_else(|| Creating {
         since: state.connection.now(),
         draft: Snapshot::default(),
     });
@@ -251,16 +244,11 @@ pub(super) fn session_created(
         });
         return effects;
     }
-    let mut submitted = state.composer.submit_text(&info.id, text, &draft.picked);
-    submitted.intent = intent;
-    if let Some(entry) = state.composer.pending_mut(&submitted.client_id) {
-        entry.intent = intent;
-    }
+    let submitted = state.composer.submit_text(&info.id, text, &draft.picked);
     stamp_prompt(state, &submitted.client_id, since);
     effects.push(Effect::AdmitPrompt {
         client_id: submitted.client_id,
         prompt_id: submitted.prompt_id,
-        intent: submitted.intent,
         session_id: info.id.clone(),
         text: submitted.text,
         files: submitted.files,
@@ -579,7 +567,6 @@ pub(super) fn retry_prompt(state: &mut AppState, rejection_id: &str) -> Vec<Effe
     vec![Effect::AdmitPrompt {
         client_id: submitted.client_id,
         prompt_id: submitted.prompt_id,
-        intent: submitted.intent,
         session_id,
         text: submitted.text,
         files: submitted.files,

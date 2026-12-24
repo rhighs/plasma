@@ -258,7 +258,15 @@ fn inline_streaming_commits_long_responses_and_final_answers_without_clipping_or
                 }),
             ))),
         );
-        let plan = renderer.plan_inline(&state.blocks(), &[], false, 110.0 + idx as f64, 80, 4);
+        let plan = renderer.plan_inline_with_keep(
+            &state.blocks(),
+            &[],
+            false,
+            110.0 + idx as f64,
+            80,
+            4,
+            4,
+        );
         let emitted = plain(&transcript::commit_lines(&plan));
         committed_all.extend(emitted);
         renderer.mark_committed(&plan.commit_ids());
@@ -310,7 +318,7 @@ fn inline_streaming_commits_long_responses_and_final_answers_without_clipping_or
             json!({ "sessionID": "ses_1" }),
         ))),
     );
-    let final_plan = renderer.plan_inline(&state.blocks(), &[], false, 202.0, 80, 4);
+    let final_plan = renderer.plan_inline_with_keep(&state.blocks(), &[], false, 202.0, 80, 4, 4);
     committed_all.extend(plain(&transcript::commit_lines(&final_plan)));
     renderer.mark_committed(&final_plan.commit_ids());
     renderer.mark_streamed(&final_plan.stream_advances);
@@ -407,7 +415,7 @@ fn inline_streaming_commits_long_markdown_lists_and_open_code_fences_progressive
                 complete: false,
                 version: (step + 1) as u64,
             });
-            let plan = renderer.plan_inline(&[block], &[], false, 100.0 + step as f64, 80, 4);
+            let plan = renderer.plan_inline_with_keep(&[block], &[], false, 100.0 + step as f64, 80, 4, 4);
             if !plan.stream_commit.is_empty() {
                 streamed_before_end = true;
             }
@@ -436,7 +444,7 @@ fn inline_streaming_commits_long_markdown_lists_and_open_code_fences_progressive
             complete: true,
             version: 99,
         });
-        let final_plan = renderer.plan_inline(&[complete_block], &[], false, 200.0, 80, 4);
+        let final_plan = renderer.plan_inline_with_keep(&[complete_block], &[], false, 200.0, 80, 4, 4);
         committed.extend(plain(&transcript::commit_lines(&final_plan)));
         renderer.mark_committed(&final_plan.commit_ids());
         renderer.mark_streamed(&final_plan.stream_advances);
@@ -475,7 +483,7 @@ fn inline_scrollback_keeps_streamed_explanations_under_their_list_item() {
             complete,
             version,
         });
-        let plan = renderer.plan_inline(&[block], &[], false, 100.0, 80, 2);
+        let plan = renderer.plan_inline_with_keep(&[block], &[], false, 100.0, 80, 2, 2);
         committed.extend(
             transcript::commit_lines(&plan)
                 .iter()
@@ -575,7 +583,8 @@ fn inline_streaming_overflow_commits_to_keep_budget_and_ignores_incomplete_subag
         complete: false,
         version: 1,
     });
-    let plan = sub_renderer.plan_inline(&[streaming_text], &[subagent], false, 110.0, 80, 4);
+    let plan =
+        sub_renderer.plan_inline_with_keep(&[streaming_text], &[subagent], false, 110.0, 80, 4, 4);
     assert!(
         !plan.stream_commit.is_empty(),
         "incomplete subagent must not block later streaming text from committing"
@@ -816,7 +825,7 @@ fn fullscreen_frame(
     let live = agents::working(state, now, "esc", width, theme)
         .or_else(|| agents::finished_line(state, width, theme));
     let area = Rect::new(0, 0, width, height);
-    let view = layout::viewport_layout(area, 1, 0, live.is_some(), 0);
+    let view = layout::viewport_with_pending(area, 1, 0, live.is_some(), 0, 0);
     let rows = usize::from(view.tail.height);
     let tail = fullscreen_tail(renderer, state, now, width, rows);
     let screen = Screen {

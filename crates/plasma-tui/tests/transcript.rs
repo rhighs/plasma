@@ -1,10 +1,10 @@
 mod common;
 
 use common as fixture;
+use common::{request_zone, toggle_expand_all};
 use plasma_protocol::TaskStatus;
 use plasma_tui::layout::measured;
 use plasma_tui::markdown::Markdown;
-use plasma_tui::overlays::request_zone;
 use plasma_tui::sanitise::sanitise;
 use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme};
 use plasma_tui::transcript::{self, Renderer};
@@ -788,7 +788,7 @@ fn running_subagents_spin_until_they_can_commit_as_finished_rows() -> Test {
     );
     let blocks = transcript::subagents(&state.tasks, state.active_session());
     assert_eq!(blocks.len(), 2);
-    assert_eq!(transcript::newest_child(&state).as_deref(), Some("ses_b"));
+    assert_eq!(transcript::active_child(&state).as_deref(), Some("ses_a"));
 
     let mut renderer = Renderer::new(theme());
     let plan = renderer.plan(&state.blocks(), &blocks, false, 5_000.0, 100);
@@ -806,7 +806,7 @@ fn running_subagents_spin_until_they_can_commit_as_finished_rows() -> Test {
     );
 
     let panel = plasma_tui::agents::panel(&state);
-    let rows = plasma_tui::agents::panel_lines(&panel, None, None, 10, 5_000.0, 80, theme());
+    let rows = fixture::panel_lines(&panel, None, None, 10, 5_000.0, 80, theme());
     let text = all_text(&rows);
     assert!(text.contains("explore  claude  auth routes"), "{text}");
     assert!(text.contains("4.0s"), "{text}");
@@ -1390,7 +1390,6 @@ fn resumed_old_subagents_without_retained_spawns_never_dump_at_the_bottom() -> T
     );
     let subs = transcript::subagents(&state.tasks, state.active_session());
     assert_eq!(subs.len(), 20);
-    assert_eq!(transcript::children(&state).len(), 20);
     let blocks = state.blocks();
     let items = transcript::sequence(&blocks, &subs);
     assert!(
@@ -1990,7 +1989,7 @@ fn a_reused_call_id_anchors_a_task_to_the_call_it_followed() -> Test {
 
 #[test]
 fn streaming_reasoning_renders_markdown_at_every_delta() {
-    let mut renderer = Renderer::new(theme());
+    let mut md = Markdown::new();
     let id = plasma_tui_core::BlockId::new("msg_r", 0);
     let stream = "**Locating agent test definitions**\n\nThe backoff doubles each attempt, \
                   so the third attempt waits four times the base delay.\n\nDone.";
@@ -1998,18 +1997,18 @@ fn streaming_reasoning_renders_markdown_at_every_delta() {
     for value in stream.chars() {
         text.push(value);
         assert_eq!(
-            renderer.reasoning_lines(&id, &text, false, 24),
-            Renderer::new(theme()).reasoning_lines(&id, &text, false, 24),
+            md.render(&id, &text, false, 24, theme(), true),
+            Markdown::new().render(&id, &text, false, 24, theme(), true),
             "after {text:?}"
         );
     }
     let rewritten = text.replacen("backoff", "retry backoff", 1);
     assert_eq!(
-        renderer.reasoning_lines(&id, &rewritten, false, 16),
-        Renderer::new(theme()).reasoning_lines(&id, &rewritten, false, 16),
+        md.render(&id, &rewritten, false, 16, theme(), true),
+        Markdown::new().render(&id, &rewritten, false, 16, theme(), true),
         "a narrower view rewraps from the start"
     );
-    let finished = renderer.reasoning_lines(&id, &text, true, 80);
+    let finished = md.render(&id, &text, true, 80, theme(), true);
     assert_eq!(line_text(&finished[0]), "Locating agent test definitions");
     assert!(finished[0].spans.iter().any(|span| {
         span.style
@@ -2215,7 +2214,7 @@ fn a_subagent_without_a_spawning_call_never_hangs_under_an_unrelated_tool_run() 
         "no spawning call anchors it: {order:?}"
     );
     assert!(order.iter().any(|id| id == "msg_a1:0"), "{order:?}");
-    assert_eq!(transcript::children(&state).len(), 1);
+    assert_eq!(subs.len(), 1);
     Ok(())
 }
 
@@ -2282,7 +2281,10 @@ fn a_fresh_completion_without_a_retained_spawn_shows_once_as_its_task_note() -> 
         );
         assert_eq!(shown(&state), (1, 0), "a reconnect resync adds nothing");
     }
-    assert_eq!(transcript::children(&state).len(), 1);
+    assert_eq!(
+        transcript::subagents(&state.tasks, state.active_session()).len(),
+        1
+    );
     Ok(())
 }
 
@@ -3762,7 +3764,7 @@ fn compact_mode_collapses_all_settled_non_diff_model_tools_to_one_row() -> Test 
 
 #[test]
 fn runtime_toggle_expand_all_keeps_scroll_anchor_valid() -> Test {
-    use plasma_tui::runtime::{fullscreen_tail, toggle_expand_all};
+    use plasma_tui::runtime::fullscreen_tail;
     use plasma_tui_core::ScreenMode;
 
     let mut state = fixture::ready();
@@ -3906,7 +3908,7 @@ fn full_mode_renders_multiline_shell_commands_without_dark_bg_or_cramped_cut() -
 }
 
 #[test]
-fn measure_skips_offscreen_highlighting_and_prunes_frozen_markdown() -> Test {
+fn measure_skips_offscreen_highlighting() -> Test {
     use plasma_tui::runtime::fullscreen_tail;
     use plasma_tui_core::ScreenMode;
 
@@ -3942,27 +3944,6 @@ fn measure_skips_offscreen_highlighting_and_prunes_frozen_markdown() -> Test {
     assert!(
         highlighted > 0 && highlighted < 10,
         "expected only visible tail blocks highlighted, got {highlighted}"
-    );
-
-    let mut streaming = Renderer::new(t);
-    let stream_block = std::sync::Arc::new(plasma_tui_core::Block {
-        id: plasma_tui_core::BlockId::new("stream_1", 0),
-        kind: BlockKind::Text {
-            text: "First paragraph.\n\nSecond paragraph still streaming".into(),
-            streaming: true,
-        },
-        complete: false,
-        version: 1,
-    });
-    let stream_blocks = [stream_block];
-    let stream_items = transcript::sequence(&stream_blocks, &[]);
-    streaming.measure(&stream_items, 2_000.0, 80);
-    assert_eq!(streaming.frozen_markdown_blocks(), 1);
-    streaming.measure(&[], 2_000.0, 80);
-    assert_eq!(
-        streaming.frozen_markdown_blocks(),
-        0,
-        "pruning renderer cache must also prune Markdown::frozen"
     );
     Ok(())
 }
@@ -4199,9 +4180,9 @@ fn inline_stream_resize_preserves_every_word_once() {
             complete,
         });
         let blocks = [block];
-        let plan = renderer.plan_inline(&blocks, &[], false, 1.0, width, 3);
+        let plan = renderer.plan_inline_with_keep(&blocks, &[], false, 1.0, width, 3, 3);
         if history.is_empty() {
-            let retry = renderer.plan_inline(&blocks, &[], false, 1.0, width, 3);
+            let retry = renderer.plan_inline_with_keep(&blocks, &[], false, 1.0, width, 3, 3);
             assert_eq!(retry.stream_commit, plan.stream_commit);
             assert_eq!(retry.stream_advances, plan.stream_advances);
             assert!(

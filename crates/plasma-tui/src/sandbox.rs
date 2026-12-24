@@ -134,7 +134,6 @@ pub(crate) fn intercept(effect: &Effect) -> Option<Msg> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use plasma_protocol::InputIntent;
     use plasma_tui_core::AttachedFile;
 
     #[test]
@@ -197,7 +196,6 @@ mod tests {
             client_id: "client".into(),
             prompt_id: "p".into(),
             session_id: "s".into(),
-            intent: InputIntent::Queue,
             text: "look at @example".into(),
             files,
         };

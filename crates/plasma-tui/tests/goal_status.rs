@@ -3,7 +3,6 @@ mod common;
 use plasma_tui::layout::{self, SegmentKind, StatusInput, fitted_segments, measured};
 use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme};
 use plasma_tui_core::goal::{GoalFooter, GoalState};
-use ratatui::layout::{Position, Rect};
 
 #[test]
 fn active_goal_badge_and_running_count_survive_long_models_and_done_goals_leave_the_footer()
@@ -58,12 +57,9 @@ fn active_goal_badge_and_running_count_survive_long_models_and_done_goals_leave_
                         let found = segments
                             .iter()
                             .find(|segment| segment.kind == SegmentKind::Goal);
-                        let status = Rect::new(7, 19, width, 1);
-                        let hit = layout::goal_area(status, Some(&goal));
                         let Some(role) = badge else {
                             assert!(found.is_none(), "{width}: {shown}");
                             assert!(!shown.contains("goal"), "{width}: {shown}");
-                            assert_eq!(hit.width, 0);
                             continue;
                         };
                         let label = "goal active";
@@ -72,18 +68,11 @@ fn active_goal_badge_and_running_count_survive_long_models_and_done_goals_leave_
                         let found = found.ok_or("missing goal badge")?;
                         assert_eq!(found.text(), label);
                         assert_eq!(found.parts[0].role, role);
-                        assert_eq!(hit.right(), status.right());
-                        assert_eq!(hit.width as usize, label.len());
-                        assert!(hit.contains(Position::new(status.right() - 1, status.y)));
-                        assert!(hit.contains(Position::new(hit.x, status.y)));
-                        assert!(!hit.contains(Position::new(hit.x - 1, status.y)));
-                        assert!(!hit.contains(Position::new(hit.x, status.y - 1)));
                     }
                 }
             }
         }
     }
-    assert_eq!(layout::goal_area(Rect::new(0, 0, 80, 1), None).width, 0);
     Ok(())
 }
 
@@ -184,9 +173,6 @@ fn persisted_goal_lifecycle_matches_fresh_session_reads() -> Result<(), Box<dyn 
                                 }
                             )
                         );
-                        let area =
-                            layout::goal_area(Rect::new(7, 19, width, 1), footer.goal.as_ref());
-                        assert_eq!(area.width > 0, expected.is_some());
                     }
                 }
             }

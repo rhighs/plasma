@@ -845,11 +845,6 @@ impl Kernel {
         self.inner.bus.subscribe()
     }
 
-    #[doc(hidden)]
-    pub fn bus_receivers(&self) -> usize {
-        self.inner.bus.receiver_count()
-    }
-
     pub async fn reader(&self) -> Result<Reader> {
         let (tx, rx) = oneshot::channel();
         self.inner

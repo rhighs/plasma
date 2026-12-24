@@ -69,7 +69,7 @@ fn background_shell_rows_have_distinct_graphics_from_subagent_rows_across_all_ti
     ] {
         for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
             let theme = Theme::new(color, glyphs);
-            let lines = agents::panel_lines(&panel, None, None, 10, 5_000.0, 96, theme);
+            let lines = fixture::panel_lines(&panel, None, None, 10, 5_000.0, 96, theme);
             let sub_line = lines
                 .iter()
                 .find(|l| row_text(l).contains("inspect tests"))
@@ -209,7 +209,8 @@ fn shell_view_streams_growing_log_shows_full_multiline_command_and_pins_scroll()
                 let top_text: String = top_view.iter().map(row_text).collect::<Vec<_>>().join("\n");
                 assert!(top_text.contains("set -e"), "{top_text}");
 
-                let footer = shell_view::footer_line(true, short_scroll.following(), width, theme);
+                let footer =
+                    shell_view::footer_line_for(true, true, short_scroll.following(), width, theme);
                 assert!(measured(&footer) <= usize::from(width));
             }
         }
@@ -434,8 +435,8 @@ fn queued_foreground_and_background_shells_render_waiting_state_across_all_tiers
             let working_text = row_text(&working);
             assert!(working_text.contains(&expected_sep), "{working_text:?}");
 
-            let panel_lines = agents::panel_lines(&panel, None, None, 10, 7_000.0, 96, theme);
-            let bg_line = panel_lines
+            let lines = fixture::panel_lines(&panel, None, None, 10, 7_000.0, 96, theme);
+            let bg_line = lines
                 .iter()
                 .find(|l| row_text(l).contains("cargo build"))
                 .ok_or("queued bg row")?;

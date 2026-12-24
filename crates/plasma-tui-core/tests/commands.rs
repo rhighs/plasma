@@ -125,8 +125,6 @@ fn unknown_slash_names_and_absolute_paths_are_sent_as_prompts() {
         "/help/file",
     ] {
         let mut state = ready();
-        state.composer.set_draft(text);
-        assert!(!plasma_tui_core::slash::draft_is_command(&state));
         let effects = submitted(&mut state, text);
         assert!(
             matches!(effects.as_slice(), [Effect::AdmitPrompt { text: sent, .. }] if sent == text),
@@ -143,7 +141,6 @@ fn folded_paste_is_classified_by_the_command_it_submits() {
     let draft = format!("/help {}", "x".repeat(plasma_tui_core::PASTE_CHARS));
     state.composer.paste(&draft);
     assert_ne!(state.composer.draft(), draft);
-    assert!(plasma_tui_core::slash::draft_is_command(&state));
     assert_eq!(
         update(&mut state, Msg::SubmitPrompt),
         [Effect::FetchCommands]
@@ -155,7 +152,10 @@ fn folded_paste_is_classified_by_the_command_it_submits() {
         .composer
         .editor_mut()
         .set_mode(plasma_tui_core::Mode::Shell);
-    assert!(!plasma_tui_core::slash::draft_is_command(&state));
+    assert!(matches!(
+        update(&mut state, Msg::SubmitPrompt).as_slice(),
+        [Effect::RunShell { command, .. }] if command == "/help"
+    ));
 }
 
 #[test]

@@ -120,7 +120,7 @@ fn background_shell_commands_anchor_to_session_panel_status_and_tasks_overlay() 
     ] {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
             let theme = Theme::new(color, glyph);
-            let lines = agents::panel_lines(&panel, Some(1), None, 10, 6_000.0, 90, theme);
+            let lines = fixture::panel_lines(&panel, Some(1), None, 10, 6_000.0, 90, theme);
             let joined: Vec<String> = lines
                 .iter()
                 .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
@@ -338,7 +338,7 @@ fn subagent_tokens_follow_live_steps_and_count_each_output_once() {
     update(&mut state, live(10, None, false));
     assert_eq!(shown(&state), (None, Some(2_000)));
     let render = |state: &plasma_tui_core::AppState| {
-        agents::panel_lines(
+        fixture::panel_lines(
             &agents::panel(state),
             None,
             None,
@@ -445,7 +445,7 @@ fn a_long_subagent_shows_its_newest_prompt_and_all_its_output_under_that_label()
     let panel = agents::panel(&state);
     assert_eq!(panel.agents[1].input, Some(120_000));
     assert_eq!(panel.agents[1].output, Some(40_000));
-    let text = agents::panel_lines(
+    let text = fixture::panel_lines(
         &panel,
         None,
         None,
@@ -470,7 +470,7 @@ fn subagent_usage_distinguishes_missing_and_zero_across_live_steps_and_refresh()
     load_usage_task(&mut state, task.clone());
     let check = |state: &plasma_tui_core::AppState, expected, text: &str| {
         assert_eq!(shown_usage(state), expected);
-        let line = agents::panel_lines(
+        let line = fixture::panel_lines(
             &agents::panel(state),
             None,
             None,
@@ -905,7 +905,7 @@ fn subagent_time_stays_at_the_right_edge_beside_token_counts() {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
             for width in [20, 40, 80, 120] {
                 for (now, elapsed) in [(3_000.0, "2.0s"), (4_000.0, "3.0s")] {
-                    let lines = agents::panel_lines(
+                    let lines = fixture::panel_lines(
                         &rows,
                         None,
                         None,
@@ -927,7 +927,7 @@ fn subagent_time_stays_at_the_right_edge_beside_token_counts() {
                         changed.agents[1].title = "short".into();
                         changed.agents[1].input = Some(9);
                         changed.agents[1].output = Some(100_000);
-                        let changed = agents::panel_lines(
+                        let changed = fixture::panel_lines(
                             &changed,
                             Some(1),
                             None,
@@ -980,7 +980,7 @@ fn queued_and_blocked_agents_do_not_count_as_running() {
     ] {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
             let theme = Theme::new(tier, glyph);
-            let lines = agents::panel_lines(&panel, None, None, 10, 200.0, 100, theme);
+            let lines = fixture::panel_lines(&panel, None, None, 10, 200.0, 100, theme);
             let text: Vec<String> = lines
                 .iter()
                 .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
@@ -1024,7 +1024,7 @@ fn rows_read_their_task_state_and_stop_only_reaches_unfinished_subagents() {
         .collect();
     assert_eq!(stoppable, ["asks", "held", "ran"]);
     let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
-    let text: Vec<String> = agents::panel_lines(&panel, None, None, 10, 200.0, 100, theme)
+    let text: Vec<String> = fixture::panel_lines(&panel, None, None, 10, 200.0, 100, theme)
         .iter()
         .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
         .collect();
@@ -1036,7 +1036,7 @@ fn rows_read_their_task_state_and_stop_only_reaches_unfinished_subagents() {
         .agents
         .iter()
         .position(|r| r.stoppable() == Some("asks"));
-    let focused: Vec<String> = agents::panel_lines(&panel, at, None, 10, 200.0, 100, theme)
+    let focused: Vec<String> = fixture::panel_lines(&panel, at, None, 10, 200.0, 100, theme)
         .iter()
         .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
         .collect();
@@ -1137,7 +1137,7 @@ fn a_nested_agent_tree_marks_the_open_child_once() {
     assert!(panel.agents[2].current);
     for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
         let theme = Theme::new(ColorTier::Mono, glyphs);
-        let lines = agents::panel_lines(&panel, None, None, 10, 200.0, 100, theme);
+        let lines = fixture::panel_lines(&panel, None, None, 10, 200.0, 100, theme);
         let arrow = format!("{} ", theme.arrow());
         assert_eq!(
             lines
@@ -1420,7 +1420,7 @@ fn running_subagent_panel_shows_active_retrying_and_stalled_across_all_tiers() {
     ] {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
             let theme = Theme::new(color, glyph);
-            let lines = agents::panel_lines(&panel, None, None, 10, now, 120, theme);
+            let lines = fixture::panel_lines(&panel, None, None, 10, now, 120, theme);
             let find = |needle: &str| {
                 lines
                     .iter()
@@ -1538,7 +1538,7 @@ fn running_subagent_panel_shows_active_retrying_and_stalled_across_all_tiers() {
         ))),
     );
     let recovered = agents::panel(&state);
-    let lines = agents::panel_lines(
+    let lines = fixture::panel_lines(
         &recovered,
         None,
         None,
@@ -1669,7 +1669,7 @@ fn subagent_panel_shows_short_model_names_and_updates_live() {
     ] {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
             let theme = Theme::new(color, glyph);
-            let lines = agents::panel_lines(&panel, None, None, 10, now, 100, theme);
+            let lines = fixture::panel_lines(&panel, None, None, 10, now, 100, theme);
             for line in &lines {
                 assert!(
                     layout::measure(&line.to_string()) <= 100,
@@ -1768,7 +1768,7 @@ fn subagent_panel_shows_short_model_names_and_updates_live() {
         updated_panel.agents[1].model.as_deref(),
         Some("anthropic/claude-sonnet-4-5#high")
     );
-    let updated_lines = agents::panel_lines(
+    let updated_lines = fixture::panel_lines(
         &updated_panel,
         None,
         None,
@@ -1796,7 +1796,7 @@ fn subagent_panel_shows_short_model_names_and_updates_live() {
         ] {
             for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
                 let theme = Theme::new(color, glyph);
-                let lines = agents::panel_lines(&updated_panel, None, None, 10, now, width, theme);
+                let lines = fixture::panel_lines(&updated_panel, None, None, 10, now, width, theme);
                 for line in &lines {
                     let rendered = line.to_string();
                     assert!(
@@ -1823,7 +1823,7 @@ fn subagent_panel_shows_short_model_names_and_updates_live() {
         }
     }
 
-    let at_56 = agents::panel_lines(
+    let at_56 = fixture::panel_lines(
         &updated_panel,
         None,
         None,
@@ -1888,7 +1888,7 @@ fn subagent_panel_shows_short_model_names_and_updates_live() {
             },
         ],
     };
-    let manual_lines = agents::panel_lines(
+    let manual_lines = fixture::panel_lines(
         &manual,
         None,
         None,

@@ -31,7 +31,6 @@ pub enum Mode {
 pub struct Submitted {
     pub client_id: String,
     pub prompt_id: String,
-    pub intent: plasma_protocol::InputIntent,
     pub session_id: String,
     pub text: String,
     pub files: Vec<AttachedFile>,
@@ -615,7 +614,6 @@ pub struct Composer {
     histories: BTreeMap<String, Vec<Draft>>,
     session: Option<String>,
     outbox: Outbox,
-    delivery: Option<plasma_protocol::InputIntent>,
     picked: Vec<(String, String)>,
     pastes: BTreeMap<u64, String>,
     next_paste: u64,
@@ -628,14 +626,6 @@ impl Snapshot {
 }
 
 impl Composer {
-    pub fn delivery(&self) -> plasma_protocol::InputIntent {
-        self.delivery.unwrap_or(plasma_protocol::InputIntent::Steer)
-    }
-
-    pub fn set_delivery(&mut self, intent: plasma_protocol::InputIntent) {
-        self.delivery = Some(intent);
-    }
-
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -928,15 +918,10 @@ impl Composer {
     }
 
     fn enqueue(&mut self, session_id: &str, text: String, files: Vec<AttachedFile>) -> Submitted {
-        let mut entry = self.outbox.enqueue(session_id, text, files);
-        entry.intent = self.delivery();
-        if let Some(pending) = self.outbox.get_mut(&entry.client_id) {
-            pending.intent = entry.intent;
-        }
+        let entry = self.outbox.enqueue(session_id, text, files);
         Submitted {
             client_id: entry.client_id,
             prompt_id: entry.prompt_id,
-            intent: entry.intent,
             session_id: entry.session_id,
             text: entry.text,
             files: entry.files,

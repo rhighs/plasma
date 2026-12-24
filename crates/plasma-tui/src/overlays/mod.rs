@@ -267,11 +267,7 @@ fn footer_pairs(kind: plasma_tui_core::Overlay, theme: Theme) -> Vec<(String, &'
     pairs
 }
 
-pub fn footer_for_width(kind: plasma_tui_core::Overlay, width: u16, theme: Theme) -> Line<'static> {
-    fit_key_hints(&footer_pairs(kind, theme), width, theme)
-}
-
-fn footer_for_width_scrollable(
+pub fn footer_for_width_scrollable(
     kind: plasma_tui_core::Overlay,
     scrollable: bool,
     width: u16,
@@ -283,21 +279,6 @@ fn footer_for_width_scrollable(
         pairs.insert(at, (format!("{}{}", theme.up(), theme.down()), "scroll"));
     }
     fit_key_hints(&pairs, width, theme)
-}
-
-pub fn request_zone(
-    requests: &Requests,
-    scope: &[String],
-    width: u16,
-    theme: Theme,
-) -> Vec<Line<'static>> {
-    request_zone_in(
-        requests,
-        scope,
-        width,
-        usize::from(crate::layout::REQUEST_ROWS),
-        theme,
-    )
 }
 
 pub fn request_zone_for_state(
@@ -436,20 +417,14 @@ fn request_zone_with_origin(
             let rest = lines.split_off(head.min(lines.len()));
             let body = max_rows.saturating_sub(tail + lines.len()).max(1);
             let focus = focus.start.saturating_sub(head)..focus.end.saturating_sub(head);
-            let skip = requests
-                .scroll()
-                .min(focus.start)
-                .max(focus.end.saturating_sub(body));
+            let skip = focus.end.saturating_sub(body);
             let mut rows = lines;
             rows.extend(rest.skip_lines(skip, body));
             rows.extend(hints);
             rows.truncate(max_rows);
             rows
         }
-        _ => {
-            let scroll = requests.scroll().min(lines.len().saturating_sub(max_rows));
-            lines.skip_lines(scroll, max_rows)
-        }
+        _ => lines.skip_lines(0, max_rows),
     };
     if hidden_row {
         shown.push(clip_line(

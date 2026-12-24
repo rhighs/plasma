@@ -26,7 +26,7 @@ All frames use synchronized terminal updates and coalesce stream deltas to at mo
 
 ### Viewport layout
 
-Both screen modes share one top-to-bottom stack (`layout::viewport_layout`):
+Both screen modes share one top-to-bottom stack (`layout::viewport_with_pending`):
 
 | Region | Contents | Sizing |
 | --- | --- | --- |
