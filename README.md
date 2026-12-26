@@ -103,6 +103,14 @@ plasma config
 
 Settings layer from `~/.plasma/` to `.plasma/config.toml`. Project config applies MCP servers, `[web]`, skills, and prompt files; `[providers]`, `[resources]`, `[sandbox]`, and `[tui]` stay global. Tool calls run without permission prompts; see [settings](docs/settings.md).
 
+## Memory
+
+Plasma works with [Superaligned](https://github.com/superaligned-to/superaligned), one memory you can share with Claude Code, Codex and Cursor. It runs on your own machine:
+
+```bash
+superaligned connect plasma
+```
+
 ## Documentation
 
 - [CLI reference](docs/cli.md)
